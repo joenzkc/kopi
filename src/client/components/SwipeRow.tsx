@@ -161,19 +161,28 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
     };
   }, []);
 
-  const action = offset > 0 ? right : left;
+  // The side the row last moved to. It stays put while the row springs back to 0, so the colour strip shrinks
+  // on the side it came from instead of jumping across.
+  const side = useRef<1 | -1>(1);
+  if (offset !== 0) side.current = offset > 0 ? 1 : -1;
+  const action = side.current > 0 ? right : left;
   const color = action?.tone === 'negative' ? 'var(--negative)' : action?.tone === 'muted' ? 'var(--bg-subtle)' : 'var(--accent)';
   const textColor = action?.tone === 'muted' ? 'var(--text-muted)' : action?.tone === 'negative' ? 'var(--bg-canvas)' : 'var(--accent-fg)';
   return (
     <div ref={root} className={`swipe-row ${className}`} data-collapsing={collapsing || undefined} data-swiping={dragging || undefined}>
       <div className="swipe-row-clip">
-        <div aria-hidden="true" className="swipe-background" style={{ background: action && offset !== 0 ? color : surface, color: textColor, justifyContent: offset > 0 ? 'flex-start' : 'flex-end' }}>
+        {/* Only as wide as the gap the row leaves, so no colour shows around the row's edges. */}
+        <div aria-hidden="true" className="swipe-background"
+          style={{ background: color, color: textColor, width: Math.abs(offset), [side.current > 0 ? 'left' : 'right']: 0, justifyContent: side.current > 0 ? 'flex-start' : 'flex-end' }}>
           <span className="swipe-action-content"><span className="swipe-action-icon" data-armed={armed || undefined}>{action?.icon}</span>{action?.label}</span>
         </div>
         {left?.mode === 'reveal' && (
           <div inert={!open || working} aria-hidden={!open || undefined} className="swipe-delete" style={{ width: REVEAL_WIDTH, visibility: open ? 'visible' : 'hidden' }}>
-            <Button type="button" className="flex h-full w-full flex-col items-center justify-center gap-1 text-label font-semibold" style={{ background: 'var(--negative)', color: 'var(--bg-canvas)' }}
-              onClick={() => void perform.current(left, -1)} aria-label="Delete transaction">{left.icon}{left.label}</Button>
+            {/* Same look as the label shown while dragging, so nothing changes when it snaps open. */}
+            <Button type="button" className="swipe-action-content h-full" style={{ background: 'var(--negative)', color: 'var(--bg-canvas)' }}
+              onClick={() => void perform.current(left, -1)} aria-label="Delete transaction">
+              <span className="swipe-action-icon">{left.icon}</span>{left.label}
+            </Button>
           </div>
         )}
         <div ref={foreground} className="swipe-foreground" style={{ background: surface, transform: `translate3d(${offset}px, 0, 0)` }}

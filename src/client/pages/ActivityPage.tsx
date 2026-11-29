@@ -602,8 +602,9 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
               {formatSignedMoney(g.total, baseCurrency)}
             </span>
           </div>
+          {/* Rows run edge to edge (cancelling the page gutter), so a swiped row slides off the screen edge like a native list. */}
           {g.items.map((t) => (
-            <SwipeRow key={t.id} className="rounded-2xl"
+            <SwipeRow key={t.id} className="-mx-5 md:-mx-10"
               right={!t.reconciled ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) } : undefined}
               left={canDeleteTransaction(t) ? { label: 'Delete', icon: <Trash2 />, tone: 'negative', mode: 'reveal', onAction: () => removeTransaction(t),
                 onComplete: () => { setTxs((rows) => rows.filter((row) => row.id !== t.id)); onChanged('Transaction deleted'); } } : undefined}>
@@ -613,7 +614,7 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
                   transactionTrigger.current = event.currentTarget;
                   setEditTx(t);
                 }}
-                className="flex w-full items-center gap-3 py-2 text-left"
+                className="flex w-full items-center gap-3 px-5 py-2 text-left md:px-10"
                 title="Edit transaction"
               >
                 <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
