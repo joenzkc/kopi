@@ -10,6 +10,7 @@ import { CategoryHistory } from './budget/CategoryHistory';
 import { EditTransactionSheet } from './EditTransactionSheet';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -433,9 +434,10 @@ export function BudgetCategorySheet({
               value={moveDir}
               onValueChange={(value) => setMoveDir(value as MoveDir)}
               aria-label="Move direction"
-              className="grid grid-cols-2 gap-1 rounded-2xl p-1"
+              className="relative grid grid-cols-2 gap-1 rounded-2xl p-1"
               style={{ backgroundColor: 'var(--bg-subtle)' }}
             >
+              <SegmentThumb index={moveDir === 'in' ? 0 : 1} />
               {(
                 [
                   ['in', `Into ${category.name}`],
@@ -447,8 +449,8 @@ export function BudgetCategorySheet({
                   <RadioGroupItem
                     key={id}
                     value={id}
-                    className="h-10 truncate rounded-xl px-2 text-label transition"
-                    style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+                    className="relative h-10 truncate rounded-xl px-2 text-label transition-colors duration-150"
+                    style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
                   >
                     {text}
                   </RadioGroupItem>

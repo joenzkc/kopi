@@ -5,6 +5,7 @@ import { ACCENTS, BASES, DEFAULT_APPEARANCE, accentHex, contrast, readableOn, re
 import { Tile } from './Tile';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -144,7 +145,8 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
       {/* Tiles */}
       <div className="flex flex-col gap-2.5">
         <h3 className="text-label">Category icons</h3>
-        <RadioGroup value={appearance.tiles} onValueChange={(tiles) => set({ tiles: tiles as Appearance['tiles'] })} aria-label="Category icon style" className="grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+        <RadioGroup value={appearance.tiles} onValueChange={(tiles) => set({ tiles: tiles as Appearance['tiles'] })} aria-label="Category icon style" className="relative grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          <SegmentThumb index={(['colour', 'tinted', 'mono'] as const).indexOf(appearance.tiles)} color="var(--accent-fill)" />
           {(
             [
               ['colour', 'Colourful'],
@@ -158,8 +160,8 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
                 key={id}
                 value={id}
                 onClick={on ? () => set({ tiles: id }) : undefined}
-                className="h-10 rounded-xl text-label transition"
-                style={{ backgroundColor: on ? 'var(--accent-fill)' : 'transparent', color: on ? 'var(--accent-fill-fg)' : 'var(--text-muted)' }}
+                className="relative h-10 rounded-xl text-label transition-colors duration-150"
+                style={{ color: on ? 'var(--accent-fill-fg)' : 'var(--text-muted)' }}
               >
                 {label}
               </RadioGroupItem>

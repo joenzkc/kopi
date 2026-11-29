@@ -813,3 +813,67 @@ html {
     opacity: 0;
   }
 }
+
+/* Segmented controls: the selected option's highlight slides (and resizes) to the option you pick
+   (components/ui/segment-thumb.tsx places it on the measured option). */
+.segment-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.segment-thumb[data-settled] {
+  transition: transform 280ms var(--ease-out), width 280ms var(--ease-out), height 280ms var(--ease-out), background-color 150ms ease;
+}
+
+/* A list whose contents were swapped wholesale (e.g. Home's accounts after picking a group). */
+.fade-in {
+  animation: tab-fade 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .segment-thumb[data-settled] {
+    transition: background-color 150ms ease;
+  }
+}
+
+/* Phone nav: the current tab's pill. The outer span is one of the bar's five equal columns (inside its 6px padding)
+   and slides by whole columns; the inner span is the pill, centred in the column behind the icon. */
+.nav-indicator {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 6px;
+  width: calc((100% - 12px) / 5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  transition: transform 340ms var(--ease-out), opacity 200ms ease;
+}
+
+.nav-indicator > span {
+  width: 3.5rem;
+  height: 2.75rem;
+  border-radius: 999px;
+  transition: scale 200ms var(--ease-out);
+}
+
+.nav-indicator[data-hidden] {
+  opacity: 0;
+}
+
+.nav-indicator[data-hidden] > span {
+  scale: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-indicator {
+    transition: opacity 160ms ease;
+  }
+
+  .nav-indicator > span {
+    transition: none;
+  }
+}

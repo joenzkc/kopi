@@ -6,6 +6,7 @@ import { Sheet } from './Sheet';
 import { Tile } from './Tile';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { Alert } from '@client/components/ui/alert';
@@ -87,7 +88,6 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
   }
 
   const chip = (on: boolean): React.CSSProperties => ({
-    backgroundColor: on ? 'var(--accent)' : 'transparent',
     color: on ? 'var(--accent-fg)' : 'var(--text-muted)',
   });
 
@@ -105,11 +105,12 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
           <span className="text-label" style={{ color: 'var(--text-muted)' }}>
             Match
           </span>
-          <RadioGroup value={match} onValueChange={(value) => setMatch(value as typeof match)} aria-label="Match type" className="grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <RadioGroupItem value="exact" className="h-10 rounded-xl text-label transition-colors duration-150" style={chip(match === 'exact')}>
+          <RadioGroup value={match} onValueChange={(value) => setMatch(value as typeof match)} aria-label="Match type" className="relative grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+            <SegmentThumb index={match === 'exact' ? 0 : 1} />
+            <RadioGroupItem value="exact" className="relative h-10 rounded-xl text-label transition-colors duration-150" style={chip(match === 'exact')}>
               Exactly this
             </RadioGroupItem>
-            <RadioGroupItem value="contains" className="h-10 rounded-xl text-label transition-colors duration-150" style={chip(match === 'contains')}>
+            <RadioGroupItem value="contains" className="relative h-10 rounded-xl text-label transition-colors duration-150" style={chip(match === 'contains')}>
               Contains…
             </RadioGroupItem>
           </RadioGroup>

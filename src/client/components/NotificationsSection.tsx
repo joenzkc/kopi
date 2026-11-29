@@ -11,6 +11,7 @@ import { friendlyDate } from '../lib/recent';
 import { ConfirmAction } from './settings/SettingsUI';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
@@ -432,9 +433,10 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
               onValueChange={(value) => void updatePrefs({ emailMode: value as NotificationPrefs['emailMode'] })}
               aria-label="Email notification filter"
               disabled={!prefs.enabled}
-              className="grid grid-cols-3 gap-1 rounded-xl p-1"
+              className="relative grid grid-cols-3 gap-1 rounded-xl p-1"
               style={{ backgroundColor: 'var(--bg-surface)' }}
             >
+              <SegmentThumb index={(['all', 'review_only', 'imported_only'] as const).indexOf(prefs.emailMode)} />
               {(
                 [
                   ['all', 'All'],
@@ -448,9 +450,8 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                     key={mode}
                     value={mode}
                     onClick={on ? () => void updatePrefs({ emailMode: mode }) : undefined}
-                    className="h-8 rounded-lg text-label transition"
+                    className="relative h-8 rounded-lg text-label transition-colors duration-150"
                     style={{
-                      backgroundColor: on ? 'var(--accent)' : 'transparent',
                       color: on ? 'var(--accent-fg)' : 'var(--text-muted)',
                     }}
                   >

@@ -5,6 +5,7 @@ import { Label } from '@client/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { cn } from '@client/lib/utils';
 import { shortSymbol, tileVars } from './format';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 
 /** Rounded tile showing a ticker (Tile.tsx shows one letter; tickers read better in full). */
 export function SymbolTile({ symbol, tile, size = 42 }: { symbol: string; tile: number; size?: number }) {
@@ -56,7 +57,7 @@ export function Segmented<V extends string>({
       onValueChange={(v) => onChange(v as V)}
       aria-label={ariaLabel}
       className={cn(
-        'grid gap-1 p-1',
+        'relative grid gap-1 p-1',
         size === 'sm' ? 'inline-grid grid-flow-col rounded-full' : 'rounded-2xl',
         className,
       )}
@@ -65,6 +66,7 @@ export function Segmented<V extends string>({
         gridTemplateColumns: size === 'sm' ? undefined : `repeat(${options.length}, minmax(0, 1fr))`,
       }}
     >
+      <SegmentThumb index={options.findIndex((o) => o.value === value)} />
       {options.map((o) => {
         const on = o.value === value;
         return (
@@ -72,10 +74,10 @@ export function Segmented<V extends string>({
             key={o.value}
             value={o.value}
             className={cn(
-              'truncate text-label transition-colors duration-150',
+              'relative truncate text-label transition-colors duration-150',
               size === 'sm' ? 'h-9 rounded-full px-3.5' : 'h-10 rounded-xl px-2',
             )}
-            style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
           >
             {o.label}
           </RadioGroupItem>

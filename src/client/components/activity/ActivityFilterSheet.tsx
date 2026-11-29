@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, RecentTransaction } from '@shared/types';
 import { Sheet } from '../Sheet';
 import { Button } from '@client/components/ui/button';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Select, type SelectGroup, type SelectOption } from '@client/components/ui/select';
 
 export type ActivityKind = 'all' | 'out' | 'in' | 'transfers';
@@ -109,7 +110,8 @@ export function ActivityFilterSheet({
           <span className="text-label" style={{ color: 'var(--text-muted)' }}>
             Type
           </span>
-          <div role="radiogroup" aria-label="Type" className="grid grid-cols-4 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          <div role="radiogroup" aria-label="Type" className="relative grid grid-cols-4 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+            <SegmentThumb index={kinds.indexOf(filters.kind)} />
             {kinds.map((k) => {
               const on = filters.kind === k;
               return (
@@ -119,8 +121,8 @@ export function ActivityFilterSheet({
                   role="radio"
                   aria-checked={on}
                   onClick={() => onChange({ ...filters, kind: k })}
-                  className="h-10 min-w-0 truncate rounded-xl px-1 text-label transition-colors duration-150"
-                  style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+                  className="relative h-10 min-w-0 truncate rounded-xl px-1 text-label transition-colors duration-150"
+                  style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
                 >
                   {k === 'all' ? 'All' : k === 'out' ? 'Out' : k === 'in' ? 'In' : 'Transfers'}
                 </Button>

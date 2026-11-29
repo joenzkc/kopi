@@ -1,5 +1,5 @@
 import { useFinancialValues } from '../lib/valueVisibility';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, PiggyBank, Plus, Repeat } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../lib/api';
@@ -13,6 +13,7 @@ import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 
 export { ProgressBar, spentRatio };
 
@@ -51,6 +52,17 @@ function shortMonth(month: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString('en-SG', { month: 'short' });
 }
 
+/** Slides a month in from the side it lies on: later months from the right, earlier from the left. Web Animations
+ *  rather than a CSS class, so it doesn't replay when the Budget tab is shown again. */
+function slideIn(el: HTMLElement | null, dir: 1 | -1) {
+  if (!el?.animate) return;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.animate(
+    reduced ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translate3d(${dir * 24}px, 0, 0)` }, { opacity: 1, transform: 'none' }],
+    { duration: reduced ? 160 : 260, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' },
+  );
+}
+
 function isEmpty(c: BudgetCategory): boolean {
   return c.budgeted === 0 && c.spent === 0 && c.balance === 0;
 }
@@ -73,6 +85,21 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
   const [history, setHistory] = useState<BudgetHistoryResponse | null>(null);
 
   const money = useCallback((cents: number) => formatMoney(cents / 100, baseCurrency), [baseCurrency, formatMoney]);
+
+  // Changing month: the label slides in at once from the side the new month lies on, and the month's figures
+  // follow from the same side when they arrive. Reloads of the same month don't move.
+  const monthDir = useRef<1 | -1 | 0>(0);
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const slidMonth = useRef(month);
+  const goToMonth = (next: string) => {
+    if (next === month) return;
+    monthDir.current = next > month ? 1 : -1;
+    setMonth(next);
+  };
+  useLayoutEffect(() => {
+    if (monthDir.current) slideIn(labelRef.current, monthDir.current);
+  }, [month]);
 
   const loadSeq = useRef(0);
   const load = useCallback(async (m: string) => {
@@ -113,6 +140,12 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
       cancelled = true;
     };
   }, [wide, data]);
+
+  useLayoutEffect(() => {
+    if (!data || slidMonth.current === data.month) return;
+    slidMonth.current = data.month;
+    if (monthDir.current) slideIn(contentRef.current, monthDir.current);
+  }, [data]);
 
   const months = loadedData?.months ?? [];
   const canPrev = months.length === 0 || months.includes(shiftMonth(month, -1));
@@ -194,7 +227,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
     <div className="flex items-center justify-between gap-2">
       <Button
         type="button"
-        onClick={() => setMonth((m) => shiftMonth(m, -1))}
+        onClick={() => goToMonth(shiftMonth(month, -1))}
         disabled={!canPrev}
         aria-label="Previous month"
         className="press flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-30"
@@ -203,16 +236,16 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
         <ChevronLeft className="h-5 w-5" />
       </Button>
       <div className="flex flex-col items-center">
-        <span className="text-heading">{monthLabel(month)}</span>
+        <span ref={labelRef} className="text-heading">{monthLabel(month)}</span>
         {!isCurrent && (
-          <Button type="button" onClick={() => setMonth(currentMonthKey())} className="text-label" style={{ color: 'var(--accent-text)' }}>
+          <Button type="button" onClick={() => goToMonth(currentMonthKey())} className="text-label" style={{ color: 'var(--accent-text)' }}>
             Back to this month
           </Button>
         )}
       </div>
       <Button
         type="button"
-        onClick={() => setMonth((m) => shiftMonth(m, 1))}
+        onClick={() => goToMonth(shiftMonth(month, 1))}
         disabled={!canNext}
         aria-label="Next month"
         className="press flex h-11 w-11 items-center justify-center rounded-full disabled:opacity-30"
@@ -310,7 +343,8 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
 
   const filterControl = (
     <>
-      <RadioGroup value={filter} onValueChange={(value) => setFilter(value as Filter)} aria-label="Filter categories" className="grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+      <RadioGroup value={filter} onValueChange={(value) => setFilter(value as Filter)} aria-label="Filter categories" className="relative grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+        <SegmentThumb index={(['all', 'overspent', 'available'] as const).indexOf(filter)} />
         {(
           [
             ['all', 'All'],
@@ -323,8 +357,8 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
             <RadioGroupItem
               key={id}
               value={id}
-              className="h-10 rounded-xl text-label transition"
-              style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+              className="relative h-10 rounded-xl text-label transition-colors duration-150"
+              style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
             >
               {label}
             </RadioGroupItem>
@@ -519,6 +553,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
       <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-8" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
         <div className="flex min-w-0 flex-col gap-5">
           {monthNav}
+          <div ref={contentRef} className="flex min-w-0 flex-col gap-5">
           {summaryCard}
           {overspentBanner}
           {filterControl}
@@ -602,6 +637,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
           {addGroupButton}
           {showEmptyToggle}
           {incomeSection}
+          </div>
         </div>
 
         <div className="sticky top-6">
@@ -637,18 +673,20 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
   return renderPage(
     <div className="flex flex-col gap-5" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
       {monthNav}
-      {summaryCard}
-      {overspentBanner}
-      {filterControl}
-      {emptyMessage}
-      {groupCards}
-      {addGroupButton}
-      {showEmptyToggle}
-      {incomeSection}
+      <div ref={contentRef} className="flex flex-col gap-5">
+        {summaryCard}
+        {overspentBanner}
+        {filterControl}
+        {emptyMessage}
+        {groupCards}
+        {addGroupButton}
+        {showEmptyToggle}
+        {incomeSection}
 
-      <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
-        Tap a category to change its budget, move money or rename it. Changes save to Actual.
-      </p>
+        <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
+          Tap a category to change its budget, move money or rename it. Changes save to Actual.
+        </p>
+      </div>
 
       {editing && (
         <BudgetCategorySheet

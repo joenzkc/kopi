@@ -19,6 +19,7 @@ import { LinkPayeeSheet } from './LinkPayeeSheet';
 import { DiscardChangesPrompt } from './Sheet';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Toggle } from '@client/components/ui/toggle';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
@@ -581,9 +582,10 @@ export function TransactionFlow({
       value={kind}
       onValueChange={(value) => chooseKind(value as FlowKind)}
       aria-label="Transaction type"
-      className="grid shrink-0 gap-1 rounded-2xl p-1"
+      className="relative grid shrink-0 gap-1 rounded-2xl p-1"
       style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, backgroundColor: 'var(--bg-surface)' }}
     >
+      <SegmentThumb index={options.findIndex((k) => k.id === kind)} />
       {options.map((k) => {
         const on = kind === k.id;
         return (
@@ -596,8 +598,8 @@ export function TransactionFlow({
                 event.currentTarget.click();
               }
             }}
-            className="h-10 rounded-xl text-label transition-colors duration-150"
-            style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+            className="relative h-10 rounded-xl text-label transition-colors duration-150"
+            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
           >
             {k.label}
           </RadioGroupItem>

@@ -8,6 +8,7 @@ import { Sheet } from '../components/Sheet';
 import { Tile } from '../components/Tile';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Checkbox } from '@client/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
@@ -55,7 +56,8 @@ function Segmented({
   label: string;
 }) {
   return (
-    <RadioGroup value={value ? 'tracking' : 'budget'} onValueChange={(kind) => onChange(kind === 'tracking')} aria-label={label} className="grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+    <RadioGroup value={value ? 'tracking' : 'budget'} onValueChange={(kind) => onChange(kind === 'tracking')} aria-label={label} className="relative grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+      <SegmentThumb index={value ? 1 : 0} />
       {[
         { off: false, text: 'Budget' },
         { off: true, text: 'Tracking' },
@@ -65,8 +67,8 @@ function Segmented({
           <RadioGroupItem
             key={o.text}
             value={o.off ? 'tracking' : 'budget'}
-            className="h-10 rounded-xl text-label transition"
-            style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+            className="relative h-10 rounded-xl text-label transition-colors duration-150"
+            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
           >
             {o.text}
           </RadioGroupItem>

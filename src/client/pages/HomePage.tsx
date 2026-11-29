@@ -372,7 +372,7 @@ export function HomePage({
         </div>
       )}
       {/* scroll-px keeps the first card aligned with the heading when the row snaps into place */}
-      <div key={activeGroup} className="no-scrollbar -mx-5 flex snap-x scroll-px-5 gap-2.5 overflow-x-auto px-5 pb-1 md:mx-0 md:grid md:scroll-px-0 md:grid-cols-3 md:overflow-visible md:px-0 md:@min-[52rem]:grid-cols-4">
+      <div key={activeGroup} className="fade-in no-scrollbar -mx-5 flex snap-x scroll-px-5 gap-2.5 overflow-x-auto px-5 pb-1 md:mx-0 md:grid md:scroll-px-0 md:grid-cols-3 md:overflow-visible md:px-0 md:@min-[52rem]:grid-cols-4">
         {shownAccounts.map((acc) => {
           const linked = acc.linkedPortfolioValue !== undefined;
           const value = linked ? acc.linkedPortfolioValue! : (acc.workingBalance ?? 0) / 100;

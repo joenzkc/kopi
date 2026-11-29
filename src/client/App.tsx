@@ -41,7 +41,7 @@ interface ActualMeta {
   payees: ActualPayee[];
 }
 
-type NavItem = { id: AppTab; label: string; icon: React.ComponentType<{ className?: string }> };
+type NavItem = { id: AppTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> };
 
 const HOME: NavItem = { id: 'home', label: 'Home', icon: House };
 const ACTIVITY: NavItem = { id: 'activity', label: 'Activity', icon: ListOrdered };
@@ -261,6 +261,9 @@ export function App() {
     [loadPending, loadMeta, showToast],
   );
 
+  // Where the phone nav's pill last sat, so it can wait there (faded) while a page outside the bar is open.
+  const lastNavIndex = useRef(0);
+
   // Remembers where Settings was opened from, so the profile button can toggle back to it.
   const beforeSettings = useRef<AppTab>('home');
 
@@ -417,6 +420,9 @@ export function App() {
   const heading = tab === 'home' ? meta.activeBudgetName || 'Kopi' : tab === 'account' ? shownAccount?.name || TITLES.account : TITLES[tab];
   // The Account page isn't in the nav; keep the tab it was opened from highlighted.
   const navTab = tab === 'account' && account ? account.from : tab;
+  const navIndex = MOBILE_NAV.findIndex((item) => item?.id === navTab);
+  if (navIndex >= 0) lastNavIndex.current = navIndex;
+  const shownNavIndex = navIndex >= 0 ? navIndex : lastNavIndex.current;
   const syncLine = syncedAt === null || syncing ? 'Syncing…' : offline ? 'Actual offline' : `Synced ${sinceLabel(now - syncedAt)}`;
 
   return (
@@ -505,7 +511,8 @@ export function App() {
                 {syncLine}
               </p>
             )}
-            <h1 className="truncate text-title">{heading}</h1>
+            {/* Keyed so a new page's title settles in with its content (the same rise as .tab-panel). */}
+            <h1 key={`${tab}:${heading}`} className="view-in truncate text-title">{heading}</h1>
           </div>
           <div className="flex items-center gap-2">
             <Button
@@ -667,6 +674,16 @@ export function App() {
           WebkitBackdropFilter: 'blur(14px)',
         }}
       >
+        {/* The current tab's pill. It slides to the tab you pick, and fades out on pages that aren't in this bar
+            (Settings, Accounts, Bills), staying where it was so it slides from there when you come back. */}
+        <span
+          aria-hidden="true"
+          className="nav-indicator"
+          data-hidden={navIndex < 0 || undefined}
+          style={{ transform: `translateX(${shownNavIndex * 100}%)` }}
+        >
+          <span style={{ backgroundColor: 'var(--accent-soft)' }} />
+        </span>
         {MOBILE_NAV.map((item) => {
           if (!item) {
             return (
@@ -675,7 +692,7 @@ export function App() {
                 type="button"
                 onClick={() => openFlow({ mode: 'add' })}
                 aria-label="Add transaction"
-                className="press mx-auto flex h-[54px] w-[54px] items-center justify-center rounded-full"
+                className="press relative mx-auto flex h-[54px] w-[54px] items-center justify-center rounded-full"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
               >
                 <Plus className="h-6 w-6" strokeWidth={2.6} />
@@ -691,10 +708,10 @@ export function App() {
               onClick={() => navigate(item.id)}
               aria-label={item.id === 'activity' && pendingCount > 0 ? `${item.label}, ${pendingCount} pending ${pendingCount === 1 ? 'item' : 'items'} to review` : item.label}
               aria-current={active ? 'page' : undefined}
-              className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full"
+              className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full transition-colors duration-200"
               style={{ color: active ? 'var(--accent-text)' : 'var(--text-muted)' }}
             >
-              <Icon className="h-[22px] w-[22px]" />
+              <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 2} />
               {item.id === 'activity' && pendingCount > 0 && (
                 <Badge
                   variant="destructive"
