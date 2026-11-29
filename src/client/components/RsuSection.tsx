@@ -307,7 +307,8 @@ function GrantRow({
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} style={{ borderTop: first ? 'none' : '1px solid var(--border-subtle)' }}>
       <CollapsibleTrigger asChild>
-        <Button type="button" className="press flex w-full items-center gap-3 py-3 text-left" aria-label={`${g.symbol} ${g.grant_name || 'grant'}, show vesting`}>
+        <Button type="button" className="press flex w-full items-center gap-3 py-3 text-left">
+          <span className="sr-only">{g.symbol} grant, show vesting: </span>
           <SymbolTile symbol={g.symbol} tile={RSU_TILE} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-body">{g.grant_name || g.name}</span>
@@ -360,7 +361,6 @@ function GrantRow({
                 key={t.id}
                 type="button"
                 onClick={() => onEditTranche(g, t)}
-                aria-label={`Edit ${formatShortDate(t.vest_date)} vest`}
                 className="press flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
               >
                 <span className="flex min-w-0 flex-1 flex-col">

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Drawer } from '@base-ui/react/drawer';
 import type { SnapshotPoint } from '@shared/types';
 import { Button } from '@client/components/ui/button';
+import { Alert } from '@client/components/ui/alert';
 import { useFinancialValues } from '../lib/valueVisibility';
+import { useOverlayHistory } from '../lib/overlayHistory';
 
 interface SheetProps {
   open: boolean;
@@ -11,9 +13,37 @@ interface SheetProps {
   title: string;
   subtitle?: string;
   financialForm?: boolean;
+  /** Guard user dismissal while edits are unsaved. Set open=false after saving to close directly. */
+  dirty?: boolean;
   /** Render in place as a side panel (wide screens' list + detail) instead of a modal sheet. */
   inline?: boolean;
   children: ReactNode;
+}
+
+/** Shared inline confirmation; keep the form mounted so keeping edits preserves its state. */
+export function DiscardChangesPrompt({ onDiscard, onKeepEditing }: { onDiscard: () => void; onKeepEditing: () => void }) {
+  const titleId = useId();
+  const keepRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement;
+    keepRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <Alert role="alertdialog" aria-labelledby={titleId} className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--negative-soft)' }}>
+      <h3 id={titleId} className="text-heading">Discard changes?</h3>
+      <div className="flex gap-2">
+        <Button ref={keepRef} type="button" variant="secondary" className="min-h-11 flex-1 rounded-xl px-3 text-label" onClick={onKeepEditing}>
+          Keep editing
+        </Button>
+        <Button type="button" className="min-h-11 flex-1 rounded-xl px-3 text-label" style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }} onClick={onDiscard}>
+          Discard
+        </Button>
+      </div>
+    </Alert>
+  );
 }
 
 function HiddenForm({ children }: { children: ReactNode }) {
@@ -30,14 +60,16 @@ function HiddenForm({ children }: { children: ReactNode }) {
  * Bottom sheet on phones (swipe down or tap outside to dismiss), centred panel on desktop.
  * Base UI Drawer: modal focus trap, scroll lock, nested-sheet aware; motion lives in index.css (.sheet-*).
  */
-export function Sheet({ open, onClose, title, subtitle, financialForm, inline, children }: SheetProps) {
+export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = false, inline, children }: SheetProps) {
   const { valuesHidden } = useFinancialValues();
   const popupRef = useRef<HTMLDivElement>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Pages often mount a sheet already open (`{x && <Sheet open …/>}`) and unmount it on close.
   // The drawer only animates a closed→open change, so open one frame after mount, and on dismiss
   // play the exit first and only then tell the page (which may unmount us).
   const [shown, setShown] = useState(false);
+  const [closing, setClosing] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
   const dismissing = useRef(false);
@@ -51,11 +83,53 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, inline, c
   useEffect(() => {
     if (!open) {
       setShown(false);
+      setConfirmDiscard(false);
       return;
     }
+    setClosing(false);
     const id = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(id);
   }, [open]);
+
+  function dismiss() {
+    setConfirmDiscard(false);
+    if (inline) onClose();
+    else {
+      dismissing.current = true;
+      setClosing(true);
+      setShown(false);
+      if (!shown) finishDismiss();
+    }
+  }
+
+  function finishDismiss() {
+    if (!dismissing.current) return;
+    dismissing.current = false;
+    onClose();
+    // The page can refuse to close (e.g. while saving): if it still wants us open, come back.
+    setTimeout(() => {
+      if (mounted.current && openRef.current) {
+        setClosing(false);
+        setShown(true);
+      }
+    }, 0);
+  }
+
+  useOverlayHistory(open && !inline && !closing, () => {
+    if (dirty) {
+      setConfirmDiscard(true);
+      return false;
+    }
+    dismiss();
+    return true;
+  });
+
+  const body = (
+    <>
+      {confirmDiscard && <DiscardChangesPrompt onDiscard={dismiss} onKeepEditing={() => setConfirmDiscard(false)} />}
+      <div hidden={confirmDiscard}>{financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}</div>
+    </>
+  );
 
   if (inline) {
     if (!open) return null;
@@ -77,7 +151,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, inline, c
           </div>
           <Button
             type="button"
-            onClick={onClose}
+            onClick={() => dirty ? setConfirmDiscard(true) : dismiss()}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
             aria-label="Close"
@@ -85,7 +159,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, inline, c
             <X className="h-4 w-4" />
           </Button>
         </div>
-        <div className="sheet-body">{financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}</div>
+        <div className="sheet-body">{body}</div>
       </section>
     );
   }
@@ -93,19 +167,17 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, inline, c
   return (
     <Drawer.Root
       open={shown}
-      onOpenChange={(next) => {
+      onOpenChange={(next, details) => {
         if (next) return;
-        dismissing.current = true;
-        setShown(false);
+        if (dirty) {
+          details.cancel();
+          setConfirmDiscard(true);
+          return;
+        }
+        dismiss();
       }}
       onOpenChangeComplete={(isOpen) => {
-        if (isOpen || !dismissing.current) return;
-        dismissing.current = false;
-        onClose();
-        // The page can refuse to close (e.g. while saving): if it still wants us open, come back.
-        setTimeout(() => {
-          if (mounted.current && openRef.current) setShown(true);
-        }, 0);
+        if (!isOpen) finishDismiss();
       }}
       swipeDirection="down"
     >
@@ -144,7 +216,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, inline, c
               />
             </div>
             <Drawer.Content className="sheet-body">
-              {financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}
+              {body}
             </Drawer.Content>
           </Drawer.Popup>
         </Drawer.Viewport>

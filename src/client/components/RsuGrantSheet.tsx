@@ -13,6 +13,7 @@ import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
 import { Select } from '@client/components/ui/select';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
+import { Alert } from '@client/components/ui/alert';
 import { DeleteButton, Field, SubmitButton } from './portfolio/parts';
 import { SymbolSearch, type SearchHit } from './portfolio/SymbolSearch';
 import { accountOptions, currencyOptions, todayLocalIso } from './portfolio/format';
@@ -62,10 +63,18 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
 
   const [tranches, setTranches] = useState<DraftTranche[]>([]);
   const [saving, setSaving] = useState(false);
+  const [confirmRegenerate, setConfirmRegenerate] = useState(false);
+  const [initialDraft, setInitialDraft] = useState('');
+  const draft = JSON.stringify([symbol, name, providerId, grantName, grantDate, grantPrice, currency, taxWithholdPct, includeInTotal, actualAccountId, notes, totalUnits, vestStartDate, preset, customYears, customFreq, customCliff, roundWhole, tranches.map(({ key: _key, ...t }) => t)]);
 
   useEffect(() => {
     if (!open) return;
+    setConfirmRegenerate(false);
     if (editing) {
+      const draftTranches = editing.tranches.map((t, i) => ({
+        key: t.id || `tr-${i}`, id: t.id, vest_date: t.vest_date, units: String(t.units), status: t.status,
+        vested_price: t.vested_price, withheld_units: t.withheld_units, notes: t.notes,
+      }));
       setSymbol(editing.symbol);
       setName(editing.name);
       setProviderId(editing.provider_id);
@@ -80,18 +89,13 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
       setTotalUnits(String(editing.totalUnits));
       setVestStartDate(editing.grant_date);
       setManualOverride(true);
-      setTranches(
-        editing.tranches.map((t, i) => ({
-          key: t.id || `tr-${i}`,
-          id: t.id,
-          vest_date: t.vest_date,
-          units: String(t.units),
-          status: t.status,
-          vested_price: t.vested_price,
-          withheld_units: t.withheld_units,
-          notes: t.notes,
-        })),
-      );
+      setPreset('standard_4yr_cliff_qtr');
+      setCustomYears('4');
+      setCustomFreq('quarterly');
+      setCustomCliff('12');
+      setRoundWhole(true);
+      setTranches(draftTranches);
+      setInitialDraft(JSON.stringify([editing.symbol, editing.name, editing.provider_id, editing.grant_name, editing.grant_date, editing.grant_price > 0 ? String(editing.grant_price) : '', editing.currency, String(editing.tax_withhold_pct), editing.include_in_total, editing.actual_account_id || '', editing.notes || '', String(editing.totalUnits), editing.grant_date, 'standard_4yr_cliff_qtr', '4', 'quarterly', '12', true, draftTranches.map(({ key: _key, ...t }) => t)]));
     } else {
       const today = todayLocalIso();
       setSymbol('');
@@ -114,6 +118,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
       setRoundWhole(true);
       setManualOverride(false);
       setTranches([]);
+      setInitialDraft(JSON.stringify(['', '', '', '', today, '', 'USD', '0', true, '', '', '', today, 'standard_4yr_cliff_qtr', '4', 'quarterly', '12', true, []]));
     }
   }, [open, editing]);
 
@@ -166,18 +171,36 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
       frequency: customFreq,
       roundWholeShares: roundWhole,
     });
-    setManualOverride(false);
-    setTranches(
-      generated.map((t, i) => ({
+    // Keep every past vest and any row carrying recorded status, price, tax or notes.
+    const recorded = tranches.filter((t) => t.vest_date <= todayLocalIso() || t.status !== 'scheduled' || t.vested_price !== null || t.withheld_units > 0 || Boolean(t.notes));
+    const recordedDates = new Set(recorded.map((t) => t.vest_date));
+    const remainingUnits = unitsNum - recorded.reduce((sum, t) => sum + Number(t.units), 0);
+    const upcoming = generated.filter((t) => !recordedDates.has(t.vest_date));
+    if (remainingUnits < 0 || (remainingUnits > 0 && upcoming.length === 0)) {
+      onError('The new schedule cannot fit the recorded shares. Adjust total shares or vest dates first.');
+      return;
+    }
+    const weight = upcoming.reduce((sum, t) => sum + t.units, 0);
+    let allocated = 0;
+    const precision = roundWhole && Number.isInteger(remainingUnits) ? 1 : 10000;
+    const replacement = remainingUnits > 0 ? upcoming.map((t, i) => {
+      const units = i === upcoming.length - 1
+        ? Math.round((remainingUnits - allocated) * precision) / precision
+        : Math.floor((remainingUnits * t.units / weight) * precision) / precision;
+      allocated += units;
+      return {
         key: `gen-${Date.now()}-${i}`,
         vest_date: t.vest_date,
-        units: String(t.units),
+        units: String(units),
         status: t.status,
         vested_price: null,
         withheld_units: 0,
         notes: null,
-      })),
-    );
+      };
+    }).filter((t) => Number(t.units) > 0) : [];
+    setManualOverride(true);
+    setTranches([...recorded, ...replacement].sort((a, b) => a.vest_date.localeCompare(b.vest_date)));
+    setConfirmRegenerate(false);
   }
 
   function pickSearchHit(hit: SearchHit) {
@@ -318,6 +341,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
     <Sheet
       financialForm
       open={open}
+      dirty={draft !== initialDraft}
       onClose={onClose}
       title={editing ? `${editing.symbol} grant` : 'Add RSU grant'}
       subtitle="Valued at the live share price. Past vest dates vest automatically."
@@ -415,12 +439,22 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
           <div className="flex items-center justify-between gap-2">
             <span className="text-heading">Vesting schedule</span>
             {editing && (
-              <Button type="button" onClick={regenerateNow} className="flex items-center gap-1.5 text-label" style={{ color: 'var(--accent-text)' }}>
+              <Button type="button" onClick={() => setConfirmRegenerate(true)} className="flex items-center gap-1.5 text-label" style={{ color: 'var(--accent-text)' }}>
                 <RefreshCw className="h-3.5 w-3.5" />
                 Regenerate
               </Button>
             )}
           </div>
+
+          {confirmRegenerate && (
+            <Alert className="flex flex-col gap-3">
+              <p>Rebuild the vesting schedule? Unrecorded dates and shares will be replaced. Past vests and recorded status, prices, tax and notes will be kept, with remaining shares spread over the new dates.</p>
+              <div className="flex gap-2">
+                <Button type="button" variant="secondary" onClick={() => setConfirmRegenerate(false)} className="h-11 flex-1 rounded-xl text-label">Cancel</Button>
+                <Button type="button" variant="default" onClick={regenerateNow} className="h-11 flex-1 rounded-xl text-label">Rebuild schedule</Button>
+              </div>
+            </Alert>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="Total shares" htmlFor="g-total">
@@ -566,17 +600,20 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved, onErr
                           : { label: 'Upcoming', color: 'var(--border-strong)' };
                   return (
                     <div key={t.key} className="flex items-center gap-1.5 py-1.5 pl-2.5 pr-0.5">
-                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: st.color }} title={st.label}>
-                        <span className="sr-only">{st.label}</span>
-                      </span>
-                      <Input
-                        type="date"
-                        required
-                        aria-label={`Vest ${i + 1} date`}
-                        value={t.vest_date}
-                        onChange={(e) => updateTranche(t.key, { vest_date: e.target.value })}
-                        className="min-w-0 flex-1 px-2"
-                      />
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex items-center gap-1 px-2 text-caption" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: st.color }} aria-hidden="true" />
+                          {st.label}
+                        </span>
+                        <Input
+                          type="date"
+                          required
+                          aria-label={`Vest ${i + 1} date`}
+                          value={t.vest_date}
+                          onChange={(e) => updateTranche(t.key, { vest_date: e.target.value })}
+                          className="min-w-0 px-2"
+                        />
+                      </div>
                       <Input
                         type="number"
                         required

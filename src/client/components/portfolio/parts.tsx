@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@client/components/ui/button';
 import { Label } from '@client/components/ui/label';
@@ -122,6 +122,7 @@ export function Field({
 /** Full-width destructive action that asks for a second tap instead of a browser confirm. */
 export function DeleteButton({ label, onConfirm, disabled }: { label: string; onConfirm: () => void; disabled?: boolean }) {
   const [armed, setArmed] = useState(false);
+  const armedAt = useRef(0);
   useEffect(() => {
     if (!armed) return;
     const t = setTimeout(() => setArmed(false), 3500);
@@ -133,9 +134,13 @@ export function DeleteButton({ label, onConfirm, disabled }: { label: string; on
       disabled={disabled}
       onClick={() => {
         if (armed) {
+          if (Date.now() - armedAt.current < 500) return;
           setArmed(false);
           onConfirm();
-        } else setArmed(true);
+        } else {
+          armedAt.current = Date.now();
+          setArmed(true);
+        }
       }}
       className="press flex h-12 w-full items-center justify-center gap-2 rounded-2xl text-body font-semibold transition-colors duration-150 disabled:opacity-50"
       style={{

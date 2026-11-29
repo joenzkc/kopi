@@ -94,7 +94,7 @@ export function EditTransactionSheet({ transaction, accounts, categories, payees
   }
 
   return (
-    <Sheet open financialForm onClose={() => { if (!busy) onClose(); }} title="Edit transaction" subtitle={transaction.accountName}>
+    <Sheet open financialForm dirty={hasChanges} onClose={() => { if (!busy) onClose(); }} title="Edit transaction" subtitle={transaction.accountName}>
       <form onSubmit={save}>
         <fieldset disabled={busy} className="space-y-4">
           <div>

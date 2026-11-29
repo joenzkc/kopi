@@ -87,7 +87,7 @@ export function Select<V extends string = string>({
       <BaseSelect.Trigger
         aria-label={rest['aria-label']}
         className={cn(
-          'group flex min-w-0 select-none items-center gap-2 text-left outline-none transition-[background-color,border-color,box-shadow] duration-150 ease-out',
+          'group flex min-w-0 select-none items-center gap-2 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out',
           'data-disabled:cursor-not-allowed data-disabled:opacity-50',
           variant === 'field'
             ? 'select-field w-full justify-between'

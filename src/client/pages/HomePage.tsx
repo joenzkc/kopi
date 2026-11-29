@@ -201,16 +201,9 @@ export function HomePage({
           {formatMoney(whole, cur).replace(/\.00$/, '')}
           {!valuesHidden && <span style={{ color: 'var(--text-muted)' }}>{cents}</span>}
         </div>
-        <Badge
-          className="mt-1 self-start px-2.5 py-1 text-caption font-bold tabular-nums"
-          style={
-            dayUp
-              ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
-              : { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
-          }
-        >
-          {dayUp ? '▲' : '▼'} {formatWhole(Math.abs(nw.dayChangeBase), cur)} · {formatPct(nw.dayChangePct).replace(/^[+-]/, '')} today
-        </Badge>
+        <p className="mt-1 text-caption tabular-nums" style={{ color: dayUp ? 'var(--positive)' : 'var(--negative)' }}>
+          {dayUp ? '+' : '−'}{formatWhole(Math.abs(nw.dayChangeBase), cur)} ({formatPct(nw.dayChangePct)}) today
+        </p>
       </section>
 
       {!valuesHidden && data.snapshots.length >= 2 && (
@@ -295,7 +288,7 @@ export function HomePage({
           <span className="text-stat tabular-nums" style={{ color: budget.totalBalance < 0 ? 'var(--negative)' : undefined }}>
             {formatMoney(budget.totalBalance / 100, cur)}
             <span className="ml-1.5 text-body" style={{ color: 'var(--text-muted)' }}>
-              available
+              Balance
             </span>
           </span>
           {budget.toBudget !== 0 && (
@@ -303,7 +296,7 @@ export function HomePage({
               className="px-2.5 py-0.5 text-caption font-bold tabular-nums"
               style={
                 budget.toBudget > 0
-                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
+                  ? { backgroundColor: 'var(--budget-ok)', color: 'var(--bg-canvas)' }
                   : { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
               }
             >
@@ -313,7 +306,7 @@ export function HomePage({
         </div>
         <ProgressBar
           ratio={budget.totalBudgeted > 0 ? Math.min(1, budget.totalSpent / budget.totalBudgeted) : 0}
-          color={budget.totalSpent > budget.totalBudgeted ? 'var(--negative)' : 'var(--accent)'}
+          color={budget.totalSpent > budget.totalBudgeted ? 'var(--negative)' : 'var(--budget-ok)'}
           label="Spent of budgeted this month"
         />
         <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -380,16 +373,10 @@ export function HomePage({
       )}
       {/* scroll-px keeps the first card aligned with the heading when the row snaps into place */}
       <div key={activeGroup} className="no-scrollbar -mx-5 flex snap-x scroll-px-5 gap-2.5 overflow-x-auto px-5 pb-1 md:mx-0 md:grid md:scroll-px-0 md:grid-cols-3 md:overflow-visible md:px-0 md:@min-[52rem]:grid-cols-4">
-        {shownAccounts.map((acc, i) => {
+        {shownAccounts.map((acc) => {
           const linked = acc.linkedPortfolioValue !== undefined;
           const value = linked ? acc.linkedPortfolioValue! : (acc.workingBalance ?? 0) / 100;
-          const style: React.CSSProperties =
-            i === 0
-              ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
-              : linked
-                ? { backgroundColor: 'var(--tile-bg-4)', color: 'var(--tile-fg-4)' }
-                : { backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' };
-          const tag = linked ? 'LIVE' : acc.offbudget ? 'TRACKING' : 'BUDGET';
+          const style: React.CSSProperties = { backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-subtle)' };
           const sub = linked
             ? `Actual ${formatWhole((acc.workingBalance ?? 0) / 100, cur)}`
             : acc.offbudget
@@ -403,15 +390,15 @@ export function HomePage({
               key={acc.id}
               onClick={() => onOpenAccount(acc.id)}
               title={`${acc.name} transactions`}
-              className="press flex h-28 w-[168px] shrink-0 snap-start flex-col justify-between rounded-[22px] p-3.5 text-left transition-[translate] duration-150 hover:-translate-y-0.5 md:w-auto"
+              className="press flex h-28 w-[168px] shrink-0 snap-start flex-col justify-between rounded-[22px] p-3.5 text-left md:w-auto"
               style={style}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="truncate text-label">{acc.name}</span>
-                <span className="shrink-0 text-caption font-bold opacity-75">{tag}</span>
+                {linked && <span className="shrink-0 text-caption opacity-75">Live price</span>}
               </div>
               <div className="flex flex-col gap-0.5">
-                <span className="text-stat tabular-nums" style={value < 0 && i !== 0 && !linked ? { color: 'var(--negative)' } : undefined}>
+                <span className="text-stat tabular-nums" style={value < 0 ? { color: 'var(--negative)' } : undefined}>
                   {formatWhole(value, cur)}
                 </span>
                 <span className="truncate text-caption opacity-75">{sub}</span>
@@ -423,7 +410,7 @@ export function HomePage({
     </section>
   );
 
-  const comingUpSection = data.upcomingSchedules.length > 0 && (
+  const comingUpSection = (
     <section className="flex flex-col gap-1">
       <div className="mb-1 flex items-baseline justify-between">
         <h2 className="text-heading">Coming up</h2>
@@ -431,9 +418,14 @@ export function HomePage({
           All bills
         </Button>
       </div>
+      {data.upcomingSchedules.length === 0 && (
+        <p className="py-3 text-body" style={{ color: 'var(--text-muted)' }}>
+          No bills due in the next 14 days. View all bills to manage upcoming payments.
+        </p>
+      )}
       {data.upcomingSchedules.slice(0, 4).map((s) => {
         const badge = formatDueBadge(s.daysUntilNext);
-        const name = s.name || s.payeeName || 'Scheduled transaction';
+        const name = s.name || s.payeeName || 'Bill';
         return (
           <Button
             key={s.id}

@@ -12,7 +12,7 @@ export function spentRatio(spent: number, balance: number): number {
 export function barColor(balance: number, ratio: number): string {
   if (balance < 0) return 'var(--negative)';
   if (ratio >= 0.9) return 'var(--warning)';
-  return 'var(--accent)';
+  return 'var(--budget-ok)';
 }
 
 /** Spent-of-available bar; hidden with the rest of the financial values. */

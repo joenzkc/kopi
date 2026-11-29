@@ -93,6 +93,9 @@
   --text-secondary: #C4C8CF;
   --text-muted: #9BA1AC;
   --accent: #C8F25A;
+  --accent-fill: #C8F25A;
+  --accent-fill-fg: #0D0E11;
+  --budget-ok: #C8F25A;
   --accent-hover: #CEF36B;
   --accent-fg: #0D0E11;
   --accent-text: #C8F25A;
@@ -141,6 +144,16 @@
     cursor: pointer;
   }
 
+  button,
+  [role='button'],
+  a,
+  label,
+  summary,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+
   :focus-visible {
     outline: 2px solid var(--accent-text);
     outline-offset: 2px;
@@ -186,6 +199,19 @@ html {
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
 
+/* Keep wrappers visible when their unstyled input receives keyboard focus. */
+.focus-ring-within:has(:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+@supports not selector(:has(:focus-visible)) {
+  .focus-ring-within:focus-within {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
+  }
+}
+
 /* Shared component styles live in the components layer so per-element utilities (e.g. pl-9, w-auto) can override them. */
 @layer components {
   .card {
@@ -229,6 +255,13 @@ html {
 
   .btn-secondary:hover:not(:disabled) {
     background-color: var(--bg-hover);
+  }
+
+  .btn-primary:disabled,
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
   }
 
   .input-field {
@@ -295,6 +328,11 @@ html {
 
   .select-inline[data-popup-open] {
     background-color: var(--bg-hover);
+  }
+
+  .select-inline:focus-visible {
+    outline: 2px solid var(--accent-text);
+    outline-offset: 2px;
   }
 
   @media (hover: hover) and (pointer: fine) {

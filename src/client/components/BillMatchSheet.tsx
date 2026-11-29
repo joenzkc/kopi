@@ -1,6 +1,6 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import { useState } from 'react';
-import { CalendarCheck, Mail } from 'lucide-react';
+import { CalendarCheck, Check, Mail } from 'lucide-react';
 import type { EmailEventRecord } from '@shared/types';
 import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
@@ -55,7 +55,8 @@ export function BillMatchSheet({ event, accountName, currency, busy, onClose, on
               className="mt-3 flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-3">
               {candidates.map((candidate) => (
                 <RadioGroupItem key={candidate.transactionId} value={candidate.transactionId} disabled={busy}
-                  className="flex min-h-11 items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-body data-[state=checked]:bg-[var(--bg-hover)]">
+                  className="flex min-h-11 items-center justify-between gap-2 rounded-xl border border-transparent px-3 py-2 text-left text-body data-[state=checked]:border-[var(--accent)] data-[state=checked]:bg-[var(--bg-hover)]">
+                  <span className="flex w-4 shrink-0 items-center" aria-hidden="true">{candidate.transactionId === match.transactionId && <Check className="h-4 w-4" style={{ color: 'var(--accent-text)' }} />}</span>
                   <span>{candidate.scheduleName} · {friendlyDate(candidate.date)}</span>
                   <span className="shrink-0 font-semibold tabular-nums">{formatSignedMoney(candidate.amountCents / 100, currency)}</span>
                 </RadioGroupItem>

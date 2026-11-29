@@ -4,7 +4,7 @@ import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import type { ApiKeyRecord } from '@shared/types';
 import { apiFetch } from '../../lib/api';
-import { relativeTime } from '../../lib/recent';
+import { friendlyDate, relativeTime } from '../../lib/recent';
 import { ConfirmAction, CopyField, Disclosure, SettingsCard, describeDevice } from './SettingsUI';
 import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
@@ -132,7 +132,7 @@ export function SecuritySection({ webAuthnSupportedOrigin, onToast }: SecuritySe
                 <span className="flex min-w-0 flex-col">
                   <span className="truncate text-body font-semibold">{pk.device_name}</span>
                   <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                    Added {pk.created_at.slice(0, 10)}
+                    Added {friendlyDate(pk.created_at.slice(0, 10))}
                   </span>
                 </span>
                 <ConfirmAction
@@ -249,14 +249,13 @@ export function SecuritySection({ webAuthnSupportedOrigin, onToast }: SecuritySe
                 </span>
               </span>
               {!s.current && (
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void act(() => apiFetch(`/api/auth/sessions/${encodeURIComponent(s.id)}`, { method: 'DELETE' }), 'Signed out that device')}
-                  variant="secondary" className="h-10 shrink-0 rounded-xl px-3 text-label disabled:opacity-50"
-                >
-                  Sign out
-                </Button>
+                <ConfirmAction
+                  label="Sign out"
+                  confirmLabel="Sign out device"
+                  message={`Sign out ${describeDevice(s.user_agent)}? It will need your password or a passkey to get back in.`}
+                  busy={busy}
+                  onConfirm={() => act(() => apiFetch(`/api/auth/sessions/${encodeURIComponent(s.id)}`, { method: 'DELETE' }), 'Signed out that device')}
+                />
               )}
             </div>
           ))}

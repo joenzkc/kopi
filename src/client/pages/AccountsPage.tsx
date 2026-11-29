@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronRight, CreditCard, Pencil, Plus, X } from 'lucide-react';
 import type { AccountLink, ActualAccount, ActualCategory } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { parseAmountCents } from '../lib/amount';
 import { Sheet } from '../components/Sheet';
 import { Tile } from '../components/Tile';
 import { Button } from '@client/components/ui/button';
@@ -108,6 +109,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
   const [linkIssuer, setLinkIssuer] = useState('');
   const [linkKind, setLinkKind] = useState<'card' | 'account' | 'wallet'>('card');
   const [linkLast4, setLinkLast4] = useState('');
+  const [unlinking, setUnlinking] = useState<AccountLink | null>(null);
 
   const money = useCallback((cents: number) => formatMoney(cents / 100, baseCurrency), [baseCurrency, formatMoney]);
 
@@ -147,6 +149,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
     setLinkIssuer('');
     setLinkKind('card');
     setLinkLast4('');
+    setUnlinking(null);
   }
 
   async function run(action: () => Promise<unknown>, success: string, after?: () => void) {
@@ -169,11 +172,11 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
   function createAccount(e: React.FormEvent) {
     e.preventDefault();
     const name = newName.trim();
-    const bal = newBalance.trim() ? Number(newBalance) : 0;
+    const balanceCents = newBalance.trim() ? parseAmountCents(newBalance) : 0;
     if (!name) return setSheetError('Give the account a name.');
-    if (!Number.isFinite(bal)) return setSheetError('Starting balance must be a number.');
+    if (balanceCents === null) return setSheetError('Starting balance must be a number.');
     void run(
-      () => apiFetch('/api/accounts', { method: 'POST', body: JSON.stringify({ name, offbudget: newOff, initialBalance: bal, accountGroupId: newGroup || null }) }),
+      () => apiFetch('/api/accounts', { method: 'POST', body: JSON.stringify({ name, offbudget: newOff, initialBalance: balanceCents / 100, accountGroupId: newGroup || null }) }),
       `Added "${name}"`,
       () => {
         setAddOpen(false);
@@ -261,7 +264,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
   }
 
   function unlink(link: AccountLink) {
-    void run(() => apiFetch(`/api/accounts/links/${encodeURIComponent(link.fingerprint)}`, { method: 'DELETE' }), `Unlinked ${link.label}`);
+    void run(() => apiFetch(`/api/accounts/links/${encodeURIComponent(link.fingerprint)}`, { method: 'DELETE' }), `Unlinked ${link.label}`, () => setUnlinking(null));
   }
 
   function addLink() {
@@ -445,13 +448,13 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
       )}
 
       {/* ---------- Add account ---------- */}
-      <Sheet financialForm open={addOpen} onClose={() => setAddOpen(false)} title="Add account" subtitle="Creates the account in Actual">
+      <Sheet financialForm open={addOpen} dirty={newName !== '' || newBalance !== '' || newOff || newGroup !== ''} onClose={() => setAddOpen(false)} title="Add account" subtitle="Creates the account in Actual">
         <form onSubmit={createAccount} className="flex flex-col gap-4">
           <div>
             <Label htmlFor="acc-name" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Name
             </Label>
-            <Input id="acc-name" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Everyday Savings" maxLength={100} />
+            <Input id="acc-name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Everyday Savings" maxLength={100} />
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-label" style={{ color: 'var(--text-secondary)' }}>
@@ -469,7 +472,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
             </Label>
             <Input
               id="acc-balance"
-              inputMode="decimal"
+              inputMode="text"
               value={newBalance}
               onChange={(e) => setNewBalance(e.target.value)}
               placeholder="0.00"
@@ -491,7 +494,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
       </Sheet>
 
       {/* ---------- Manage account ---------- */}
-      <Sheet open={Boolean(selected)} onClose={() => setSelectedId(null)} title={selected?.name || 'Account'} subtitle={selected ? `Balance ${money(selectedBalance)}` : undefined}>
+      <Sheet open={Boolean(selected)} dirty={Boolean(selected && (editName !== selected.name || editOff !== selected.offbudget || linkIssuer !== '' || linkLast4 !== '' || transferTo !== '' || transferCat !== ''))} onClose={() => setSelectedId(null)} title={selected?.name || 'Account'} subtitle={selected ? `Balance ${money(selectedBalance)}` : undefined}>
         {selected && (
           <div className="flex flex-col gap-5">
             {selected.closed ? (
@@ -597,7 +600,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
                           </span>
                           <Button
                             type="button"
-                            onClick={() => unlink(l)}
+                            onClick={() => setUnlinking(l)}
                             disabled={busy}
                             aria-label={`Unlink ${l.label}`}
                             className="flex h-9 w-9 items-center justify-center rounded-full"
@@ -607,6 +610,15 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
                           </Button>
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {unlinking && (
+                    <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--negative-soft)' }}>
+                      <p className="text-caption">Unlink {unlinking.label}? Future alerts will need to be reviewed to choose an account.</p>
+                      <div className="flex gap-2">
+                        <Button type="button" variant="secondary" disabled={busy} onClick={() => setUnlinking(null)} className="h-11 flex-1 rounded-xl text-label">Keep linked</Button>
+                        <Button type="button" disabled={busy} onClick={() => unlink(unlinking)} className="h-11 flex-1 rounded-xl text-label" style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}>Unlink card</Button>
+                      </div>
                     </div>
                   )}
                   <div className="grid grid-cols-[1fr_auto_5.5rem] gap-2">
@@ -748,6 +760,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
       {/* ---------- New / edit group ---------- */}
       <Sheet
         open={Boolean(groupSheet)}
+        dirty={groupName !== (groupSheet?.mode === 'edit' ? groupSheet.group.name : '')}
         onClose={() => setGroupSheet(null)}
         title={groupSheet?.mode === 'edit' ? 'Edit group' : 'New group'}
         subtitle="Groups are shared with the sidebar in Actual"
@@ -760,7 +773,6 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
               </Label>
               <Input
                 id="group-name"
-                autoFocus
                 value={groupName}
                 onChange={(e) => setGroupName(e.target.value)}
                 placeholder="e.g. Savings"

@@ -35,6 +35,8 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
   const [vestedPrice, setVestedPrice] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [initialDraft, setInitialDraft] = useState('');
+  const draft = JSON.stringify([vestDate, units, status, withheldUnits, vestedPrice, notes]);
 
   useEffect(() => {
     if (!open || !grant) return;
@@ -45,6 +47,7 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
       setWithheldUnits(String(tranche.withheld_units ?? 0));
       setVestedPrice(tranche.vested_price !== null ? String(tranche.vested_price) : '');
       setNotes(tranche.notes || '');
+      setInitialDraft(JSON.stringify([tranche.vest_date, String(tranche.units), tranche.status, String(tranche.withheld_units ?? 0), tranche.vested_price !== null ? String(tranche.vested_price) : '', tranche.notes || '']));
     } else {
       setVestDate(todayLocalIso());
       setUnits('');
@@ -52,6 +55,7 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
       setWithheldUnits('0');
       setVestedPrice('');
       setNotes('');
+      setInitialDraft(JSON.stringify([todayLocalIso(), '', 'scheduled', '0', '', '']));
     }
   }, [open, grant, tranche]);
 
@@ -142,6 +146,7 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
     <Sheet
       financialForm
       open={open}
+      dirty={draft !== initialDraft}
       onClose={onClose}
       title={tranche ? `${grant.symbol} vest · ${formatShortDate(tranche.vest_date)}` : `Add vest · ${grant.symbol}`}
       subtitle={grant.grant_name || grant.name}

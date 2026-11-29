@@ -19,6 +19,7 @@ import { AllocationCard, PortfolioHero, type AllocationSlice } from '../componen
 import { TYPE_META, type ChangeMode, type PortfolioFilter } from '../components/portfolio/format';
 import { Button } from '@client/components/ui/button';
 import { Skeleton } from '@client/components/ui/skeleton';
+import { Card } from '@client/components/ui/card';
 import { X } from 'lucide-react';
 
 interface PortfolioPageProps {
@@ -54,6 +55,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   const { formatSignedMoney } = useFinancialValues();
   const [data, setData] = useState<PortfolioResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [filter, setFilter] = useState<PortfolioFilter>('all');
   const [mode, setModeState] = useState<ChangeMode>(readMode);
@@ -73,16 +75,18 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
 
   const load = useCallback(
     async (forceRefresh = false) => {
+      setLoading(true);
+      setError(null);
       try {
         const res = await apiFetch<PortfolioResponse>(`/api/portfolio${forceRefresh ? '?refresh=1' : ''}`);
         setData(res);
       } catch (err) {
-        onToast(err instanceof Error ? err.message : 'Failed to load portfolio', 'error');
+        setError(err instanceof Error ? err.message : 'Failed to load portfolio');
       } finally {
         setLoading(false);
       }
     },
-    [onToast],
+    [],
   );
 
   useEffect(() => {
@@ -149,6 +153,15 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
     );
   }
 
+  if (error && !data) {
+    return (
+      <Card className="rounded-3xl p-6 text-center">
+        <p className="text-body font-semibold" style={{ color: 'var(--negative)' }}>{error}</p>
+        <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">Retry</Button>
+      </Card>
+    );
+  }
+
   const holdings = data?.holdings || [];
   const grants = data?.rsuGrants || [];
   const rsuSummary = data?.rsuSummary || EMPTY_RSU_SUMMARY;
@@ -170,6 +183,12 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
 
   return (
     <div className="flex flex-col gap-6">
+      {error && (
+        <Card className="rounded-3xl p-4">
+          <p className="text-body" style={{ color: 'var(--negative)' }}>Could not refresh portfolio: {error}</p>
+          <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">Retry</Button>
+        </Card>
+      )}
       <div className="grid gap-6 md:grid-cols-2 md:items-start">
         <PortfolioHero totals={data?.totals ?? null} baseCurrency={cur} unvestedRsuValue={rsuSummary.unvestedNetValueBase} onShowRsus={showRsus} />
         <AllocationCard slices={slices} baseCurrency={cur} filter={filter} onFilter={setFilter} />

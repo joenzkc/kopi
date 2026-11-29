@@ -11,13 +11,13 @@ function SwitchThumb({ className }: { className?: string }) {
     <span
       data-slot="switch-track"
       className={cn(
-        'flex h-7 w-12 justify-start rounded-full bg-accent p-[3px] transition group-data-[state=checked]/switch:justify-end group-data-[state=checked]/switch:bg-primary',
+        'flex h-7 w-12 justify-start rounded-full bg-accent p-[3px] transition group-data-[state=checked]/switch:justify-end group-data-[state=checked]/switch:bg-[var(--accent-fill)]',
         className,
       )}
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className="h-[22px] w-[22px] rounded-full bg-muted-foreground data-[state=checked]:bg-primary-foreground"
+        className="h-[22px] w-[22px] rounded-full bg-muted-foreground data-[state=checked]:bg-[var(--accent-fill-fg)]"
       />
     </span>
   );

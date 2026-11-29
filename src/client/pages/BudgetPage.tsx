@@ -1,5 +1,5 @@
 import { useFinancialValues } from '../lib/valueVisibility';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, ChevronLeft, ChevronRight, PiggyBank, Plus, Repeat } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../lib/api';
@@ -11,7 +11,6 @@ import { NewBudgetItemSheet, type NewBudgetItem } from '../components/budget/New
 import { historyBarColor } from '../components/budget/CategoryHistory';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
 
@@ -59,7 +58,8 @@ function isEmpty(c: BudgetCategory): boolean {
 export function BudgetPage({ baseCurrency, accounts, categories, payees, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
   const { formatMoney } = useFinancialValues();
   const [month, setMonth] = useState(currentMonthKey);
-  const [data, setData] = useState<BudgetMonthResponse | null>(null);
+  const [loadedData, setData] = useState<BudgetMonthResponse | null>(null);
+  const data = loadedData?.month === month ? loadedData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -74,21 +74,28 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
 
   const money = useCallback((cents: number) => formatMoney(cents / 100, baseCurrency), [baseCurrency, formatMoney]);
 
+  const loadSeq = useRef(0);
   const load = useCallback(async (m: string) => {
+    const seq = ++loadSeq.current;
     setLoading(true);
+    setError(null);
     try {
       const res = await apiFetch<BudgetMonthResponse>(`/api/budget?month=${m}`);
+      if (seq !== loadSeq.current) return;
       setData(res);
       setError(null);
     } catch (err) {
+      if (seq !== loadSeq.current) return;
+      setData(null);
       setError(err instanceof Error ? err.message : 'Could not load budget');
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void load(month);
+    return () => { loadSeq.current++; };
   }, [load, month, refreshTrigger, dataVersion]);
 
   // Refetched whenever the month's data reloads, so edits show up in the history too.
@@ -107,7 +114,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
     };
   }, [wide, data]);
 
-  const months = data?.months ?? [];
+  const months = loadedData?.months ?? [];
   const canPrev = months.length === 0 || months.includes(shiftMonth(month, -1));
   const canNext = months.length === 0 || months.includes(shiftMonth(month, 1));
   const isCurrent = month === currentMonthKey();
@@ -175,6 +182,14 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
     [load, month, onToast],
   );
 
+  // Keep the announcement mounted across loading, error and responsive layouts.
+  const renderPage = (content: ReactNode) => (
+    <>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">{monthLabel(month)}</span>
+      {content}
+    </>
+  );
+
   const monthNav = (
     <div className="flex items-center justify-between gap-2">
       <Button
@@ -209,7 +224,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
   );
 
   if (error && !data) {
-    return (
+    return renderPage(
       <div className="flex flex-col gap-5">
         {monthNav}
         <Card className="rounded-3xl p-6 text-center">
@@ -223,7 +238,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
   }
 
   if (!data) {
-    return (
+    return renderPage(
       <div className="flex flex-col gap-5" aria-busy="true">
         {monthNav}
         <Skeleton className="h-44 rounded-3xl" />
@@ -248,21 +263,9 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
               {money(Math.abs(tb))}
             </span>
           </div>
-          <Badge
-            className="px-2.5 py-1 text-caption font-bold"
-            style={
-              tb > 0
-                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
-                : tb < 0
-                  ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
-                  : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
-            }
-          >
-            {tb > 0 ? 'Ready to assign' : tb < 0 ? 'Lower a budget' : 'All assigned'}
-          </Badge>
         </div>
         <div className="flex flex-col gap-2">
-          <ProgressBar ratio={overallRatio} color={overallRatio >= 1 ? 'var(--negative)' : 'var(--accent)'} label="Spent of budgeted this month" />
+          <ProgressBar ratio={overallRatio} color={overallRatio >= 1 ? 'var(--negative)' : 'var(--budget-ok)'} label="Spent of budgeted this month" />
           <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
             {money(data.totalSpent)} spent of {money(data.totalBudgeted)} budgeted
           </span>
@@ -271,7 +274,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
           {[
             { label: 'Budgeted', value: data.totalBudgeted },
             { label: 'Spent', value: data.totalSpent },
-            { label: 'Available', value: data.totalBalance },
+            { label: 'Balance', value: data.totalBalance },
           ].map((s) => (
             <Card key={s.label} variant="subtle" className="flex flex-col gap-0.5 rounded-2xl p-3">
               <span className="text-label" style={{ color: 'var(--text-muted)' }}>{s.label}</span>
@@ -361,7 +364,6 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
                   key={c.id}
                   type="button"
                   onClick={() => setEditingId(c.id)}
-                  aria-label={`Edit ${c.name} budget`}
                   className="press flex w-full items-center gap-3 py-3 text-left"
                   style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}
                 >
@@ -376,6 +378,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
                         className="shrink-0 text-body font-semibold tabular-nums"
                         style={{ color: over ? 'var(--negative)' : c.balance === 0 ? 'var(--text-muted)' : 'var(--text-primary)' }}
                       >
+                        <span className="sr-only">Balance </span>
                         {over ? `−${money(-c.balance)}` : money(c.balance)}
                       </span>
                     </div>
@@ -512,7 +515,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
       );
     };
 
-    return (
+    return renderPage(
       <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-8" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
         <div className="flex min-w-0 flex-col gap-5">
           {monthNav}
@@ -536,12 +539,15 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
                     <div className={`${cols} px-4 py-3`}>
                       <h2 className="truncate text-heading">{g.name}</h2>
                       <span className="text-right text-label tabular-nums" style={muted}>
+                        <span className="sr-only">Budgeted </span>
                         {money(g.budgeted)}
                       </span>
                       <span className="text-right text-label tabular-nums" style={muted}>
+                        <span className="sr-only">Spent </span>
                         {money(g.spent)}
                       </span>
                       <span className="text-right text-label tabular-nums" style={{ color: g.balance < 0 ? 'var(--negative)' : 'var(--text-muted)' }}>
+                        <span className="sr-only">Balance </span>
                         {signed(g.balance)}
                       </span>
                     </div>
@@ -562,13 +568,13 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
                             <span className="truncate text-body">{c.name}</span>
                             {c.carryover && <Repeat className="h-3.5 w-3.5 shrink-0" aria-label="Rolls over" style={muted} />}
                           </span>
-                          <span className="text-right text-body tabular-nums">{money(c.budgeted)}</span>
-                          <span className="text-right text-body tabular-nums">{money(c.spent)}</span>
+                          <span className="text-right text-body tabular-nums"><span className="sr-only">Budgeted </span>{money(c.budgeted)}</span>
+                          <span className="text-right text-body tabular-nums"><span className="sr-only">Spent </span>{money(c.spent)}</span>
                           <span
                             className="text-right text-body font-semibold tabular-nums"
                             style={{ color: c.balance < 0 ? 'var(--negative)' : c.balance === 0 ? 'var(--text-muted)' : 'var(--text-primary)' }}
                           >
-                            {signed(c.balance)}
+                            <span className="sr-only">Balance </span>{signed(c.balance)}{c.balance < 0 && <span className="sr-only">, overspent</span>}
                           </span>
                           <span className="hidden @min-[40rem]:block">
                             <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />
@@ -628,7 +634,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
       </div>
     );
   }
-  return (
+  return renderPage(
     <div className="flex flex-col gap-5" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
       {monthNav}
       {summaryCard}

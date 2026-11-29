@@ -34,7 +34,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
   const [newName, setNewName] = useState<string | null>(null);
   const [match, setMatch] = useState<'exact' | 'contains'>('exact');
   const [containsText, setContainsText] = useState('');
-  const [merge, setMerge] = useState(true);
+  const [merge, setMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,7 +46,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
     setNewName(null);
     setMatch('exact');
     setContainsText(guess);
-    setMerge(true);
+    setMerge(false);
     setError(null);
   }, [open, raw]);
 
@@ -92,7 +92,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
   });
 
   return (
-    <Sheet open={open} onClose={onClose} title="Link payee" subtitle="Saved as an Actual rule, so imports are renamed automatically">
+    <Sheet open={open} dirty={Boolean(targetId || newName || match !== 'exact' || merge || query !== suggestContains(raw) || containsText !== suggestContains(raw))} onClose={() => { if (!busy) onClose(); }} title="Link payee" subtitle="Saved as an Actual rule, so imports are renamed automatically">
       <div className="flex flex-col gap-4">
         <div className="rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
           <span className="text-label" style={{ color: 'var(--text-muted)' }}>
@@ -131,7 +131,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
           <span className="text-label" style={{ color: 'var(--text-muted)' }}>
             Rename to
           </span>
-          <Label className="flex h-11 items-center gap-2 rounded-xl border px-3" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+          <Label className="focus-ring-within flex h-11 items-center gap-2 rounded-xl border px-3" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
             <Search className="h-4 w-4 shrink-0" />
             <Input
               variant="unstyled"
@@ -188,7 +188,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, mergePayeeId, onLin
             <span>
               Also rename past transactions
               <span className="block text-caption" style={{ color: 'var(--text-muted)' }}>
-                Merges the “{raw}” payee into {targetLabel ? `“${targetLabel}”` : 'the one you pick'} in Actual.
+                Merges the “{raw}” payee into {targetLabel ? `“${targetLabel}”` : 'the one you pick'} in Actual. This cannot be undone.
               </span>
             </span>
           </Label>

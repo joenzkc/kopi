@@ -21,7 +21,7 @@ function Progress({
       <ProgressPrimitive.Indicator
         data-slot="progress-indicator"
         className={cn('h-full rounded-full transition-[width]', indicatorClassName)}
-        style={{ width: `${((value ?? 0) / max) * 100}%`, ...indicatorStyle }}
+        style={{ width: `${((value ?? 0) / max) * 100}%`, backgroundColor: 'var(--accent-fill)', ...indicatorStyle }}
       />
     </ProgressPrimitive.Root>
   );

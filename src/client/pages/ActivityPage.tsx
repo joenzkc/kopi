@@ -327,7 +327,7 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
       ? [{ key: 'acct', label: accountName(filters.accountId) || 'Account', clear: () => setFilters((f) => ({ ...f, accountId: null })) }]
       : []),
   ];
-  const summaryLink = 'press -mx-1.5 inline-flex min-h-9 items-center gap-1 rounded-lg px-1.5 transition-colors duration-150';
+  const summaryLink = 'press -mx-1.5 inline-flex min-h-11 items-center gap-1 rounded-lg px-1.5 transition-colors duration-150';
 
   return (
     <div className="flex flex-col gap-5">
@@ -359,7 +359,7 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{formatMoney(month.out, baseCurrency)}</span>
           </Button>
         </p>
-        <div className="flex h-12 items-center gap-1 rounded-2xl pl-3.5 pr-0.5" style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
+        <div className="focus-ring-within flex h-12 items-center gap-1 rounded-2xl pl-3.5 pr-0.5" style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}>
           <Label className="flex h-full min-w-0 flex-1 items-center gap-2">
             <Search className="h-4 w-4 shrink-0" />
             <Input

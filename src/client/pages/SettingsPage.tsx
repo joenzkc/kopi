@@ -81,8 +81,12 @@ export function SettingsPage({
   }
 
   async function handleLogout() {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-    onLoggedOut();
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+      onLoggedOut();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to sign out', 'error');
+    }
   }
 
   const shownBudget = pendingBudget ?? budgetSyncId;
@@ -103,9 +107,10 @@ export function SettingsPage({
                 value={baseCurrency}
                 disabled={saving}
                 options={CURRENCIES.map((c) => ({ value: c, label: c }))}
-                onValueChange={(v) => {
+                onValueChange={async (v) => {
+                  const previous = baseCurrency;
                   setBaseCurrency(v);
-                  void save({ baseCurrency: v }, `Base currency set to ${v}`);
+                  if (!await save({ baseCurrency: v }, `Base currency set to ${v}`)) setBaseCurrency(previous);
                 }}
               />
             </div>

@@ -31,9 +31,12 @@ export function SymbolSearch({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const q = query.trim();
+    setError(null);
     if (q.length < 2) {
       setResults([]);
       setSearching(false);
@@ -48,7 +51,10 @@ export function SymbolSearch({
         );
         if (!cancelled) setResults(res.results);
       } catch {
-        if (!cancelled) setResults([]);
+        if (!cancelled) {
+          setResults([]);
+          setError('Could not search symbols. Try again or enter the details below.');
+        }
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -57,7 +63,7 @@ export function SymbolSearch({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, type]);
+  }, [query, type, retry]);
 
   const showList = query.trim().length >= 2 && (searching || results.length > 0);
 
@@ -75,6 +81,12 @@ export function SymbolSearch({
           className="pl-9"
         />
       </div>
+      {error && (
+        <div className="flex items-center gap-2 text-caption" role="status" style={{ color: 'var(--text-secondary)' }}>
+          <span>{error}</span>
+          <Button type="button" className="min-h-11 shrink-0 px-2 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => setRetry((n) => n + 1)}>Retry</Button>
+        </div>
+      )}
       {showList && (
         <div className="divider-list max-h-56 overflow-y-auto rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
           {searching && results.length === 0 && (

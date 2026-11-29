@@ -113,6 +113,20 @@ export function readableOn(fill: string): string {
   return contrast('#0D0E11', fill) >= contrast('#FFFFFF', fill) ? '#0D0E11' : '#FFFFFF';
 }
 
+function hue(hex: string): number {
+  const [r, g, b] = rgb(hex);
+  const max = Math.max(r, g, b);
+  const delta = max - Math.min(r, g, b);
+  if (!delta) return 0;
+  const sector = max === r ? (g - b) / delta : max === g ? (b - r) / delta + 2 : (r - g) / delta + 4;
+  return (sector * 60 + 360) % 360;
+}
+
+function closeHue(a: string, b: string): boolean {
+  const distance = Math.abs(hue(a) - hue(b));
+  return Math.min(distance, 360 - distance) <= 25;
+}
+
 export function accentHex(a: Appearance): string {
   if (a.accent === 'custom') return a.custom.toUpperCase();
   return ACCENTS.find((x) => x.id === a.accent)?.hex || ACCENTS[0].hex;
@@ -128,10 +142,15 @@ export type Tokens = Record<string, string>;
 export function computeTokens(a: Appearance, base: BaseDef): Tokens {
   const accent = accentHex(a);
   const accentFg = readableOn(accent);
-  const accentText = ensureContrast(accent, base.surface, 4.5);
+  const accentText = ensureContrast(accent, base.subtle, 4.5);
+  const accentFill = ensureContrast(accent, base.hover, 3);
   const status = base.dark
     ? { pos: '#5EE38F', neg: '#FF9A9A', warn: '#FFC247', info: '#8EC5FF' }
     : { pos: '#15803D', neg: '#B42318', warn: '#A15C07', info: '#1D4ED8' };
+  // Healthy budgets must stay distinct from caution/overspending, including custom accents.
+  const budgetAccent = closeHue(accent, status.warn) || closeHue(accent, status.neg) ? ACCENTS[0].hex : accent;
+  // Also used for healthy balance text, so exceed the 3:1 graphical minimum.
+  const budgetOk = ensureContrast(budgetAccent, base.hover, 4.5);
   const soft = (c: string) => mix(c, base.surface, base.dark ? 0.16 : 0.12);
 
   const t: Tokens = {
@@ -147,6 +166,9 @@ export function computeTokens(a: Appearance, base: BaseDef): Tokens {
     '--text-secondary': base.secondary,
     '--text-muted': base.muted,
     '--accent': accent,
+    '--accent-fill': accentFill,
+    '--accent-fill-fg': readableOn(accentFill),
+    '--budget-ok': budgetOk,
     '--accent-hover': mix(accent, base.dark ? '#FFFFFF' : '#000000', 0.88),
     '--accent-fg': accentFg,
     '--accent-text': accentText,

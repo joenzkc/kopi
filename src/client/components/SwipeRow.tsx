@@ -20,8 +20,36 @@ function runDistance(action: SwipeAction, width: number): number {
   if (action.mode !== 'reveal') return width * 0.4;
   return action.fullSwipe ? width * FULL_SWIPE : REVEAL_WIDTH * 0.6;
 }
-const SWIPE_START = 'kopi:swipe-start';
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+type ActiveRow = { close: () => void; isOpen: () => boolean };
+const activeRows = new Map<HTMLElement, ActiveRow>();
+function closeOtherRows(inside?: Node | null) {
+  for (const [element, row] of [...activeRows]) {
+    if (!inside || !element.contains(inside)) row.close();
+  }
+}
+const outsideRows = (event: PointerEvent) => closeOtherRows(event.target as Node);
+const scrollRows = () => {
+  for (const row of [...activeRows.values()]) if (row.isOpen()) row.close();
+};
+const escapeRows = (event: KeyboardEvent) => {
+  if (event.key === 'Escape') closeOtherRows();
+};
+function registerRow(element: HTMLElement, row: ActiveRow) {
+  if (activeRows.size === 0) {
+    document.addEventListener('pointerdown', outsideRows, true);
+    document.addEventListener('scroll', scrollRows, true);
+    document.addEventListener('keydown', escapeRows);
+  }
+  activeRows.set(element, row);
+}
+function unregisterRow(element: HTMLElement | null) {
+  if (!element || !activeRows.delete(element) || activeRows.size > 0) return;
+  document.removeEventListener('pointerdown', outsideRows, true);
+  document.removeEventListener('scroll', scrollRows, true);
+  document.removeEventListener('keydown', escapeRows);
+}
 
 /** Touch-only shortcuts. The foreground remains ordinary, keyboard-accessible content. */
 export function SwipeRow({ children, right, left, disabled = false, className = '', surface = 'var(--bg-canvas)' }: {
@@ -48,6 +76,7 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
   const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const close = useRef(() => {});
   close.current = () => {
+    unregisterRow(root.current);
     openRef.current = false;
     setOpen(false);
     if (!workingRef.current) { setDragging(false); setOffset(0); setArmed(false); }
@@ -56,6 +85,7 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
   const perform = useRef(async (_action: SwipeAction, _direction: number) => {});
   perform.current = async (action, direction) => {
     if (workingRef.current) return;
+    unregisterRow(root.current);
     workingRef.current = true;
     setWorking(true);
     setDragging(false);
@@ -81,7 +111,8 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
 
   useEffect(() => {
     const el = foreground.current;
-    if (!el) return;
+    const row = root.current;
+    if (!el || !row) return;
     let startX = 0, startY = 0, origin = 0, dx = 0, lastX = 0, lastAt = 0, velocity = 0;
     let lock: 'waiting' | 'horizontal' | 'vertical' | null = null;
     let hapticFired = false;
@@ -97,7 +128,8 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
       origin = openRef.current ? -REVEAL_WIDTH : 0;
       hapticFired = false;
       lock = 'waiting';
-      window.dispatchEvent(new CustomEvent(SWIPE_START, { detail: root.current }));
+      closeOtherRows(row);
+      registerRow(row, { close: () => close.current(), isOpen: () => openRef.current });
     };
     const move = (event: TouchEvent) => {
       if (!lock || lock === 'vertical') return;
@@ -134,7 +166,7 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
       setOffset(x);
     };
     const end = () => {
-      if (lock !== 'horizontal') { reset(); return; }
+      if (lock !== 'horizontal') { reset(); if (!openRef.current) unregisterRow(row); return; }
       suppressClick.current = Date.now() + 800;
       const x = origin + dx;
       const action = x > 0 ? latest.current.right : latest.current.left;
@@ -159,19 +191,10 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
     el.addEventListener('touchmove', move, { passive: false });
     el.addEventListener('touchend', end);
     el.addEventListener('touchcancel', cancel);
-    const other = (event: Event) => { if ((event as CustomEvent).detail !== root.current) close.current(); };
-    const outside = (event: Event) => { if (!root.current?.contains(event.target as Node)) close.current(); };
-    const scroll = () => { if (openRef.current) close.current(); };
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close.current(); };
-    window.addEventListener(SWIPE_START, other);
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('scroll', scroll, true);
-    document.addEventListener('keydown', escape);
     return () => {
       el.removeEventListener('touchstart', start); el.removeEventListener('touchmove', move);
       el.removeEventListener('touchend', end); el.removeEventListener('touchcancel', cancel);
-      window.removeEventListener(SWIPE_START, other); document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('scroll', scroll, true); document.removeEventListener('keydown', escape);
+      unregisterRow(row);
     };
   }, []);
 

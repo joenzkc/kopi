@@ -38,6 +38,8 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
   const [actualAccountId, setActualAccountId] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [initialDraft, setInitialDraft] = useState('');
+  const draft = JSON.stringify([assetType, symbol, name, providerId, quantity, avgCost, currency, actualAccountId, notes]);
 
   useEffect(() => {
     if (!open) return;
@@ -51,6 +53,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       setCurrency(editing.currency);
       setActualAccountId(editing.actual_account_id || '');
       setNotes(editing.notes || '');
+      setInitialDraft(JSON.stringify([editing.asset_type, editing.symbol, editing.name, editing.provider_id, String(editing.quantity), String(editing.avg_cost), editing.currency, editing.actual_account_id || '', editing.notes || '']));
     } else {
       const cash = initialType === 'cash';
       setAssetType(initialType);
@@ -62,6 +65,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       setCurrency(cash ? cur : 'USD');
       setActualAccountId('');
       setNotes('');
+      setInitialDraft(JSON.stringify([initialType, cash ? cur : '', '', cash ? `cash:${cur}` : '', '', cash ? '1' : '', cash ? cur : 'USD', '', '']));
     }
   }, [open, editing, initialType, cur]);
 
@@ -159,7 +163,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       : 'Live prices from Yahoo Finance';
 
   return (
-    <Sheet financialForm open={open} onClose={onClose} title={title} subtitle={subtitle}>
+    <Sheet financialForm open={open} dirty={draft !== initialDraft} onClose={onClose} title={title} subtitle={subtitle}>
       <form onSubmit={handleSave} className="flex flex-col gap-4">
         {editing && <HoldingSummary holding={editing} baseCurrency={cur} />}
 

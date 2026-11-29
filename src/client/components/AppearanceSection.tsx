@@ -10,6 +10,7 @@ import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
+import { Progress } from '@client/components/ui/progress';
 
 interface AppearanceSectionProps {
   appearance: Appearance;
@@ -55,6 +56,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
             <div className="text-stat tabular-nums">S$5,678</div>
           </div>
         </div>
+        <Progress value={65} aria-label="Budget on track" indicatorStyle={{ backgroundColor: 'var(--budget-ok)' }} />
         {['Food & Dining', 'Transport', 'Utilities'].map((c, i) => (
           <div key={c} className="flex items-center gap-3">
             <Tile colorKey={c} label={c} size={32} />
@@ -157,7 +159,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
                 value={id}
                 onClick={on ? () => set({ tiles: id }) : undefined}
                 className="h-10 rounded-xl text-label transition"
-                style={{ backgroundColor: on ? 'var(--accent)' : 'transparent', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
+                style={{ backgroundColor: on ? 'var(--accent-fill)' : 'transparent', color: on ? 'var(--accent-fill-fg)' : 'var(--text-muted)' }}
               >
                 {label}
               </RadioGroupItem>

@@ -56,9 +56,10 @@ export function NewBudgetItemSheet({ item, groups, onClose, onCreated }: NewBudg
   return (
     <Sheet
       open
+      dirty={name !== '' || (item.kind === 'category' && groupId !== item.groupId)}
       onClose={onClose}
       title={isCategory ? 'New category' : 'New group'}
-      subtitle={isCategory ? 'A bucket you can budget money into' : 'Groups hold related categories'}
+      subtitle={isCategory ? 'A category you can budget money into' : 'Groups hold related categories'}
     >
       <form onSubmit={submit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
@@ -72,7 +73,6 @@ export function NewBudgetItemSheet({ item, groups, onClose, onCreated }: NewBudg
             placeholder={isCategory ? 'e.g. Gifts' : 'e.g. Savings goals'}
             autoComplete="off"
             maxLength={100}
-            autoFocus
           />
         </div>
 
@@ -98,7 +98,7 @@ export function NewBudgetItemSheet({ item, groups, onClose, onCreated }: NewBudg
           </Alert>
         )}
 
-        <Button type="submit" variant="default" disabled={busy || !trimmed} className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
+        <Button type="submit" variant="default" disabled={busy} className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
           {busy ? 'Adding…' : isCategory ? 'Add category' : 'Add group'}
         </Button>
       </form>

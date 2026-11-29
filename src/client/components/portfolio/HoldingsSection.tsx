@@ -153,7 +153,6 @@ function HoldingRow({
     <Button
       type="button"
       onClick={() => onOpen(h)}
-      aria-label={`Edit ${isCash ? h.name : h.symbol}`}
       className="press flex w-full items-center gap-3 py-3 text-left"
       style={{ borderTop: first ? 'none' : '1px solid var(--border-subtle)' }}
     >

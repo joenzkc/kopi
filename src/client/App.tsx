@@ -4,6 +4,7 @@ import type { ActualAccount, ActualBudget, ActualCategory, ActualCategoryGroup, 
 import { apiFetch } from './lib/api';
 import { applyAppearance, loadCachedAppearance } from './lib/theme';
 import { invalidateRecent } from './lib/recent';
+import { listenToPageHistory, pushPageHistory } from './lib/overlayHistory';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, type AppTab } from './pages/HomePage';
 import { ActivityPage } from './pages/ActivityPage';
@@ -80,20 +81,23 @@ const PAGE_WIDTH: Record<AppTab, string> = {
 
 const VALID_TABS = new Set<AppTab>(['home', 'activity', 'budget', 'accounts', 'invest', 'bills', 'settings']);
 
-function readInitialTab(): AppTab {
-  if (typeof window === 'undefined') return 'home';
-  const param = new URLSearchParams(window.location.search).get('tab');
-  if (param && VALID_TABS.has(param as AppTab)) {
-    const cleanUrl = `${window.location.pathname}${window.location.hash}`;
-    window.history.replaceState(null, '', cleanUrl);
-    return param as AppTab;
+type AccountLocation = { id: string; from: AppTab };
+
+function readLocation(): { tab: AppTab; account: AccountLocation | null } {
+  const params = new URLSearchParams(window.location.search);
+  const tab = params.get('tab');
+  const id = params.get('account');
+  if (tab === 'account' && id) {
+    const from = params.get('from') as AppTab;
+    return { tab, account: { id, from: VALID_TABS.has(from) ? from : 'home' } };
   }
-  return 'home';
+  return { tab: tab && VALID_TABS.has(tab as AppTab) ? tab as AppTab : 'home', account: null };
 }
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
-  const [tab, setTab] = useState<AppTab>(() => readInitialTab());
+  const [initialLocation] = useState(readLocation);
+  const [tab, setTab] = useState<AppTab>(initialLocation.tab);
   const [meta, setMeta] = useState<ActualMeta>({
     connected: false,
     budgets: [],
@@ -111,7 +115,7 @@ export function App() {
   const [flow, setFlow] = useState<FlowRequest | null>(null);
   const [flowKey, setFlowKey] = useState(0);
   // The account whose history the Account page shows, and the tab its back link returns to.
-  const [account, setAccount] = useState<{ id: string; from: AppTab } | null>(null);
+  const [account, setAccount] = useState<AccountLocation | null>(initialLocation.account);
   // A bill to open on the Bills page (tapped in Home's Coming up); nonce lets the same bill open twice.
   const [billRequest, setBillRequest] = useState<{ id: string; nonce: number } | null>(null);
   // Accounts page edit mode; the toggle sits in the page header next to the eye button.
@@ -265,8 +269,10 @@ export function App() {
   const [visited, setVisited] = useState<ReadonlySet<AppTab>>(() => new Set([tab]));
   const scrollByTab = useRef<Partial<Record<AppTab, number>>>({});
   const tabRef = useRef(tab);
+  const accountRef = useRef(account);
+  accountRef.current = account;
 
-  const navigate = useCallback((t: AppTab) => {
+  const applyTab = useCallback((t: AppTab) => {
     const prev = tabRef.current;
     if (t === prev) {
       window.scrollTo({ top: 0, behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -279,6 +285,38 @@ export function App() {
     setVisited((v) => (v.has(t) ? v : new Set(v).add(t)));
     setTab(t);
   }, []);
+
+  const navigate = useCallback((t: AppTab, nextAccount?: AccountLocation) => {
+    if (t === 'account') nextAccount ??= account ?? undefined;
+    if (t === 'account' && !nextAccount) return;
+    if (t !== tabRef.current || (nextAccount && nextAccount.id !== new URLSearchParams(window.location.search).get('account'))) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('tab', t);
+      url.searchParams.delete('account');
+      url.searchParams.delete('from');
+      if (nextAccount) {
+        url.searchParams.set('account', nextAccount.id);
+        url.searchParams.set('from', nextAccount.from);
+        setAccount(nextAccount);
+        accountRef.current = nextAccount;
+      }
+      pushPageHistory({ ...window.history.state, kopiNavigation: true }, url);
+    }
+    applyTab(t);
+  }, [applyTab, account]);
+
+  useEffect(() => {
+    return listenToPageHistory(() => {
+      const location = readLocation();
+      const currentAccount = tabRef.current === 'account' ? accountRef.current : null;
+      if (location.tab === tabRef.current && location.account?.id === currentAccount?.id && location.account?.from === currentAccount?.from) return;
+      if (location.account) {
+        accountRef.current = location.account;
+        setAccount(location.account);
+      }
+      applyTab(location.tab);
+    });
+  }, [applyTab]);
 
   useLayoutEffect(() => {
     window.scrollTo({ top: scrollByTab.current[tab] ?? 0 });
@@ -314,9 +352,9 @@ export function App() {
   const openAccount = useCallback(
     (id: string) => {
       const from = tabRef.current;
-      setAccount((prev) => ({ id, from: from === 'account' ? prev?.from ?? 'home' : from }));
       scrollByTab.current.account = 0;
-      navigate('account');
+      const previous = readLocation().account;
+      navigate('account', { id, from: from === 'account' ? previous?.from ?? 'home' : from });
     },
     [navigate],
   );
@@ -334,6 +372,17 @@ export function App() {
     setFlow(req);
   }, []);
 
+  const offline = syncedAt !== null && !meta.connected;
+  const lastOffline = useRef<boolean | null>(null);
+  const [connectionAnnouncement, setConnectionAnnouncement] = useState('');
+  useEffect(() => {
+    if (syncedAt === null) return;
+    if (lastOffline.current !== null && lastOffline.current !== offline) {
+      setConnectionAnnouncement(offline ? 'Actual offline' : 'Actual back online');
+    }
+    lastOffline.current = offline;
+  }, [offline, syncedAt]);
+
   if (!auth) {
     return (
       <div className="flex min-h-dvh items-center justify-center" style={{ backgroundColor: 'var(--bg-canvas)' }}>
@@ -346,17 +395,19 @@ export function App() {
     return <AuthPage needsSetup={auth.needsSetup} hasPasskeys={auth.hasPasskeys} onAuthenticated={() => void loadAuth()} />;
   }
 
-  const showRefresh = tab === 'home' || tab === 'invest' || tab === 'budget';
   // Home's title is the budget it shows (the date is already on the phone); other tabs use their name.
   const shownAccount = account ? meta.accounts.find((a) => a.id === account.id) : undefined;
   const heading = tab === 'home' ? meta.activeBudgetName || 'Kopi' : tab === 'account' ? shownAccount?.name || TITLES.account : TITLES[tab];
   // The Account page isn't in the nav; keep the tab it was opened from highlighted.
   const navTab = tab === 'account' && account ? account.from : tab;
-  const offline = syncedAt !== null && !meta.connected;
   const syncLine = syncedAt === null ? 'Syncing…' : offline ? 'Actual offline' : `Synced ${sinceLabel(now - syncedAt)}`;
 
   return (
     <div className="min-h-dvh md:flex" style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}>
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[300] focus:rounded-xl focus:bg-[var(--bg-surface)] focus:p-3 focus:text-[var(--text-primary)]">
+        Skip to main content
+      </a>
+      <div role="status" aria-live="polite" className="sr-only">{connectionAnnouncement}</div>
       {/* Desktop sidebar */}
       <aside className="hidden md:sticky md:top-0 md:flex md:h-dvh md:w-64 md:shrink-0 md:flex-col md:gap-6 md:px-4 md:py-6">
         <div className="flex items-center gap-2.5 px-2">
@@ -364,7 +415,7 @@ export function App() {
           <div>
             <div className="text-heading">kopi</div>
             {/* Desktop's only sync status; the per-page line in the header is for phones. */}
-            <div className="flex items-center gap-1.5 text-caption tabular-nums" style={{ color: offline ? 'var(--warning)' : 'var(--text-muted)' }} aria-live="polite">
+            <div className="flex items-center gap-1.5 text-caption tabular-nums" style={{ color: offline ? 'var(--warning)' : 'var(--text-muted)' }}>
               <span
                 aria-hidden="true"
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -416,7 +467,7 @@ export function App() {
               // Back link in the sync line's place; negative margins keep a 44px target without moving the title.
               <Button
                 type="button"
-                onClick={() => navigate(account.from)}
+                onClick={() => window.history.state?.kopiNavigation ? window.history.back() : navigate(account.from)}
                 className="press -my-3.5 -ml-1 flex min-h-11 items-center gap-0.5 pr-2 text-caption font-semibold"
                 style={{ color: 'var(--accent-text)' }}
               >
@@ -428,7 +479,6 @@ export function App() {
                 aria-hidden={tab === 'settings' || undefined}
                 className={`flex items-center gap-1.5 text-caption tabular-nums md:hidden ${tab === 'settings' ? 'invisible' : ''}`}
                 style={{ color: offline ? 'var(--warning)' : 'var(--text-muted)' }}
-                aria-live="polite"
               >
                 <span
                   aria-hidden="true"
@@ -441,17 +491,15 @@ export function App() {
             <h1 className="truncate text-title">{heading}</h1>
           </div>
           <div className="flex items-center gap-2">
-            {showRefresh && (
-              <Button
-                type="button"
-                onClick={() => setRefreshTrigger((n) => n + 1)}
-                aria-label="Refresh prices and balances"
-                className="press hidden h-11 w-11 items-center justify-center rounded-full md:flex"
-                style={{ backgroundColor: 'var(--bg-surface)' }}
-              >
-                <RefreshCw className="h-[18px] w-[18px]" />
-              </Button>
-            )}
+            <Button
+              type="button"
+              onClick={() => void refreshAll()}
+              aria-label="Refresh data"
+              className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+              style={{ backgroundColor: 'var(--bg-surface)' }}
+            >
+              <RefreshCw className="h-[18px] w-[18px]" />
+            </Button>
             {tab === 'accounts' && (
               <Toggle
                 pressed={accountsEditing}
@@ -488,7 +536,7 @@ export function App() {
           </div>
         </header>
 
-        <main className={`mx-auto w-full ${PAGE_WIDTH[tab]} flex-1 px-5 pb-36 pt-3 md:px-10 md:pb-12`}>
+        <main id="main-content" tabIndex={-1} className={`mx-auto w-full ${PAGE_WIDTH[tab]} flex-1 px-5 pb-36 pt-3 md:px-10 md:pb-12`}>
           <TabPanel id="home" active={tab} visited={visited}>
             <HomePage
               onNavigate={navigate}
@@ -537,7 +585,7 @@ export function App() {
             <PortfolioPage accounts={meta.accounts} onToast={showToast} refreshTrigger={refreshTrigger} />
           </TabPanel>
           <TabPanel id="bills" active={tab} visited={visited}>
-            <SchedulesPage accounts={meta.accounts} payees={meta.payees} baseCurrency={baseCurrency} onToast={showToast} openRequest={billRequest} />
+            <SchedulesPage accounts={meta.accounts} payees={meta.payees} baseCurrency={baseCurrency} onToast={showToast} refreshTrigger={refreshTrigger} dataVersion={dataVersion} openRequest={billRequest} />
           </TabPanel>
           <TabPanel id="settings" active={tab} visited={visited}>
             <SettingsPage
@@ -607,7 +655,7 @@ export function App() {
               key={item.id}
               type="button"
               onClick={() => navigate(item.id)}
-              aria-label={item.label}
+              aria-label={item.id === 'activity' && pendingCount > 0 ? `${item.label}, ${pendingCount} pending ${pendingCount === 1 ? 'item' : 'items'} to review` : item.label}
               aria-current={active ? 'page' : undefined}
               className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full"
               style={{ color: active ? 'var(--accent-text)' : 'var(--text-muted)' }}

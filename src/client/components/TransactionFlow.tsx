@@ -9,10 +9,14 @@ import type {
   RecentTransaction,
 } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { parseAmountCents } from '../lib/amount';
+import { useMediaQuery } from '../lib/useMediaQuery';
+import { useOverlayHistory } from '../lib/overlayHistory';
 import { HIDDEN_VALUE, financialFormats, useFinancialValues } from '../lib/valueVisibility';
 import { fetchRecent, friendlyDate, invalidateRecent, localISODate, senderLabel, shiftDays } from '../lib/recent';
 import { Tile } from './Tile';
 import { LinkPayeeSheet } from './LinkPayeeSheet';
+import { DiscardChangesPrompt } from './Sheet';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
@@ -48,15 +52,21 @@ const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'] as 
 
 function displayAmount(raw: string): string {
   if (!raw) return '0';
-  const [int, dec] = raw.split('.');
+  const normalized = /^\d+,\d{1,2}$/.test(raw) ? raw.replace(',', '.') : raw.replace(/,/g, '');
+  const [int, dec] = normalized.split('.');
   const grouped = (int || '0').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return dec !== undefined ? `${grouped}.${dec}` : grouped;
+  return dec !== undefined ? `${grouped}.${dec}` : grouped + (raw.endsWith(',') ? ',' : '');
 }
 
 /** The keypad amount can be a sum like "12.5+8-3". Adds it up (a trailing operator is ignored), rounded to cents. */
 function evaluateAmount(expr: string): number {
-  const total = (expr.match(/[+-]?[^+-]+/g) ?? []).reduce((sum, part) => sum + (Number.parseFloat(part) || 0), 0);
-  return Math.round(total * 100) / 100;
+  let cents = 0;
+  for (const part of expr.match(/[+-]?[^+-]+/g) ?? []) {
+    const amount = parseAmountCents(part.replace(/^\+/, ''));
+    if (amount === null) return 0;
+    cents += amount;
+  }
+  return Number.isSafeInteger(cents) ? cents / 100 : 0;
 }
 
 /** "12.5+8-" → "12.5 + 8 −", each number grouped like the main amount. */
@@ -114,6 +124,7 @@ export function TransactionFlow({
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed), [accounts]);
   const defaultAccountId = openAccounts.find((a) => !a.offbudget)?.id || openAccounts[0]?.id || '';
   const today = localISODate();
+  const finePointer = useMediaQuery('(pointer: fine)');
 
   // Account balances follow the global eye. The transaction itself doesn't: an amount you're typing is never
   // masked, and an imported email's values stay covered only until you reveal them for this review.
@@ -157,9 +168,21 @@ export function TransactionFlow({
   const [done, setDone] = useState<{ title: string; line1: string; line2: string } | null>(null);
   // Closing flips this; the parent's onClose runs once the exit transition has finished (onOpenChangeComplete).
   const [open, setOpen] = useState(true);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const payeeInputRef = useRef<HTMLInputElement>(null);
   const linkPayeeOpenerRef = useRef<HTMLButtonElement>(null);
+  const dirty = step !== 'done' && Boolean(amt || payeeName.trim() || query.trim() || notes.trim() || categoryId || toAccountId);
+
+  useOverlayHistory(open, () => {
+    if (busy) return false;
+    if (dirty) {
+      setConfirmDiscard(true);
+      return false;
+    }
+    setOpen(false);
+    return true;
+  });
 
   useEffect(() => {
     fetchRecent()
@@ -200,9 +223,10 @@ export function TransactionFlow({
       const head = a.slice(0, start);
       const cur = a.slice(start);
       if (k === '.') return cur.includes('.') ? a : head + (cur || '0') + '.';
+      if (k === ',') return cur.includes('.') || !cur || cur.endsWith(',') ? a : a + ',';
       const dot = cur.indexOf('.');
       if (dot >= 0 && cur.length - dot > 2) return a;
-      if (cur.replace('.', '').length >= 9) return a;
+      if (cur.replace(/[.,]/g, '').length >= 9) return a;
       if (cur === '0') return head + k;
       return a + k;
     });
@@ -216,17 +240,31 @@ export function TransactionFlow({
   }, [n, review, payeeName, isTransfer, toAccountId]);
 
   function handleAmountKey(e: React.KeyboardEvent) {
-    if (step !== 'amount' || hideEntry || e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (step !== 'amount' || hideEntry || confirmDiscard || e.defaultPrevented || e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
     const target = e.target;
     if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest('input, textarea, select')) return;
 
     if (/^[0-9]$/.test(e.key)) press(e.key);
-    else if (e.key === '.' || e.key === ',') press('.');
+    else if (e.key === '.' || e.key === ',') press(e.key);
     else if (e.key === '+' || e.key === '-') press(e.key);
     else if (e.key === 'Backspace') press('back');
     else if (e.key === 'Enter' && !target.closest('button, a, [role="button"]')) goFromAmount();
     else return;
     e.preventDefault();
+  }
+
+  function handleAmountPaste(e: React.ClipboardEvent) {
+    if (step !== 'amount' || hideEntry || confirmDiscard) return;
+    const target = e.target;
+    if (!(target instanceof HTMLElement) || target.isContentEditable || target.closest('input, textarea, select')) return;
+    e.preventDefault();
+    const cents = parseAmountCents(e.clipboardData.getData('text'));
+    if (cents === null || cents < 0) {
+      setError('Enter a valid amount.');
+      return;
+    }
+    setAmt(totalText(cents / 100));
+    setError(null);
   }
 
   useLayoutEffect(() => {
@@ -542,6 +580,8 @@ export function TransactionFlow({
   const accountLabel = kind === 'income' || transferIncoming ? 'Into account' : isTransfer ? 'From account' : 'Account';
 
   const amountSummary = isTransfer ? entry.formatMoney(n, baseCurrency) : entry.formatSignedMoney(signed, baseCurrency);
+  const amountDisplay = hideEntry ? HIDDEN_VALUE : isSum ? (n > 0 ? displayAmount(totalText(n)) : '0') : displayAmount(amt);
+  const amountFontSize = amountDisplay.length > 20 ? '1rem' : amountDisplay.length > 15 ? '1.375rem' : amountDisplay.length > 12 ? '1.75rem' : amountDisplay.length > 9 ? '2.25rem' : undefined;
   const transferAction = incomingReview ? 'Transfer from account' : 'Transfer to account';
   const intoAccount = kind === 'income' || transferIncoming;
   const dialogTitle = review ? 'Review email transaction' : 'New transaction';
@@ -565,11 +605,15 @@ export function TransactionFlow({
         // Focus the panel itself (not the first field) so opening the flow doesn't summon a touch keyboard.
         initialFocus={dialogRef}
         onKeyDown={handleAmountKey}
+        onPaste={handleAmountPaste}
         aria-label={dialogTitle}
         className="rise-in flow-popup relative flex h-full w-full flex-col overflow-hidden md:h-[min(860px,92dvh)] md:max-w-[440px] md:rounded-[28px] md:border"
         style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)', borderColor: 'var(--border-subtle)' }}
       >
         <Dialog.Title className="sr-only">{dialogTitle}</Dialog.Title>
+        <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">{visibleStep === 'done' ? done?.title : ''}</p>
+        {confirmDiscard && <div className="p-4"><DiscardChangesPrompt onDiscard={() => setOpen(false)} onKeepEditing={() => setConfirmDiscard(false)} /></div>}
+        <div className="flex min-h-0 flex-1 flex-col" style={{ display: confirmDiscard ? 'none' : undefined }}>
         {/* ---------- AMOUNT ---------- */}
         {visibleStep === 'privateReview' && (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -608,8 +652,8 @@ export function TransactionFlow({
                       {kind === 'income' ? '+' : kind === 'expense' ? '−' : ''}
                       {sym}
                     </span>
-                    <span className="truncate text-entry">
-                      {hideEntry ? HIDDEN_VALUE : isSum ? (n > 0 ? displayAmount(totalText(n)) : '0') : displayAmount(amt)}
+                    <span className="whitespace-nowrap text-entry" style={{ fontSize: amountFontSize }}>
+                      {amountDisplay}
                     </span>
                   </div>
                   {/* The sum behind the total. Its line is always there so the amount doesn't jump when it appears. */}
@@ -659,6 +703,7 @@ export function TransactionFlow({
                   </Button>
                 ))}
               </div>
+              {error && <Alert variant="destructive">{error}</Alert>}
               <Button
                 type="button"
                 onClick={goFromAmount}
@@ -682,7 +727,7 @@ export function TransactionFlow({
             <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-5 safe-pb">
               {!pickingTransferAccount && (
                 <Label
-                  className="flex h-12 items-center gap-2 rounded-2xl border-2 px-3.5"
+                  className="focus-ring-within flex h-12 items-center gap-2 rounded-2xl border-2 px-3.5"
                   style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--accent-text)', color: 'var(--text-muted)' }}
                 >
                   <Search className="h-4 w-4 shrink-0" />
@@ -1037,7 +1082,7 @@ export function TransactionFlow({
                         );
                       })}
                       <Label
-                        className="relative flex h-9 items-center rounded-xl border px-3 text-label"
+                        className="focus-ring-within relative flex h-9 items-center rounded-xl border px-3 text-label"
                         style={chip(date !== today && date !== shiftDays(today, -1))}
                       >
                         {date !== today && date !== shiftDays(today, -1) ? friendlyDate(date) : 'Other'}
@@ -1047,13 +1092,16 @@ export function TransactionFlow({
                           aria-label="Pick a date"
                           value={date}
                           max={today}
+                          onClick={(e) => {
+                            try { e.currentTarget.showPicker?.(); } catch { /* Native input remains available if the picker cannot open. */ }
+                          }}
                           onChange={(e) => e.target.value && setDate(e.target.value)}
                           className="absolute inset-0 cursor-pointer opacity-0"
                         />
                       </Label>
                     </div>
                   </div>
-                  <Label className="flex min-h-[54px] items-center justify-between gap-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <Label className="focus-ring-within flex min-h-[54px] items-center justify-between gap-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                     <span className="text-body" style={{ color: 'var(--text-muted)' }}>
                       Notes
                     </span>
@@ -1111,13 +1159,13 @@ export function TransactionFlow({
             {header('Category', () => setStep('details'))}
             <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-5 safe-pb">
               <Label
-                className="flex h-12 items-center gap-2 rounded-2xl border px-3.5"
+                className="focus-ring-within flex h-12 items-center gap-2 rounded-2xl border px-3.5"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 <Search className="h-4 w-4 shrink-0" />
                 <Input
                   variant="unstyled"
-                  autoFocus
+                  autoFocus={finePointer}
                   aria-label="Search categories"
                   value={catQuery}
                   onChange={(e) => setCatQuery(e.target.value)}
@@ -1208,6 +1256,7 @@ export function TransactionFlow({
             </div>
           </div>
         )}
+        </div>
       </Dialog.Popup>
       </Dialog.Viewport>
       {review && !hideEntry && rawPayee && (
@@ -1230,8 +1279,13 @@ export function TransactionFlow({
     <Dialog.Root
       open={open}
       disablePointerDismissal
-      onOpenChange={(next) => {
-        if (!next) setOpen(false);
+      onOpenChange={(next, details) => {
+        if (next) return;
+        if (busy) { details.cancel(); return; }
+        if (dirty) {
+          details.cancel();
+          setConfirmDiscard(true);
+        } else setOpen(false);
       }}
       onOpenChangeComplete={(isOpen) => {
         if (!isOpen) onClose();

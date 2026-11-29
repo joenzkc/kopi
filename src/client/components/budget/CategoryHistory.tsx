@@ -13,7 +13,7 @@ export function historyBarColor(p: BudgetHistoryPoint): string {
   // Ended overspent, as Actual counts it (carry-in included).
   if (p.balance < 0) return 'var(--negative)';
   // Something happened and it didn't end overspent: spending, a refund, or money set aside with nothing spent.
-  if (p.spent !== 0 || p.budgeted !== 0) return 'var(--accent)';
+  if (p.spent !== 0 || p.budgeted !== 0) return 'var(--budget-ok)';
   return 'var(--bg-subtle)';
 }
 
@@ -57,7 +57,6 @@ export function CategoryHistory({ months, points, baseCurrency }: { months: stri
                         height: `${Math.max(0, (p.spent / scale) * 100)}%`,
                         minHeight: 4,
                         backgroundColor: historyBarColor(p),
-                        opacity: m === thisMonth ? 0.55 : 1,
                       }}
                     />
                     {p.budgeted > 0 && (

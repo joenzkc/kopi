@@ -1,7 +1,6 @@
 import { ChevronRight } from 'lucide-react';
 import type { PortfolioResponse } from '@shared/types';
 import { HIDDEN_VALUE, useFinancialValues } from '../../lib/valueVisibility';
-import { Badge } from '@client/components/ui/badge';
 import { Button } from '@client/components/ui/button';
 import { TYPE_META, tileVars, type AllocationKey, type PortfolioFilter } from './format';
 
@@ -37,16 +36,12 @@ export function PortfolioHero({
       </div>
       {totals && total > 0 && (
         <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-          <Badge
-            className="px-2.5 py-1 text-caption font-bold tabular-nums"
-            style={
-              dayUp
-                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }
-                : { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
-            }
+          <span
+            className="text-caption tabular-nums"
+            style={{ color: dayUp ? 'var(--positive)' : 'var(--negative)' }}
           >
-            {dayUp ? '▲' : '▼'} {formatWhole(Math.abs(day), cur)} · {formatPct(totals.dayChangePct).replace(/^[+-]/, '')} today
-          </Badge>
+            {dayUp ? '+' : '−'}{formatWhole(Math.abs(day), cur)} · {formatPct(totals.dayChangePct)} today
+          </span>
           {hasCost && (
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {pnl >= 0 ? '+' : '−'}
@@ -130,7 +125,6 @@ export function AllocationCard({
       <div className="-mx-2 grid grid-cols-2 gap-x-3 gap-y-1">
         {sorted.map((s) => {
           const on = filter === s.key;
-          const dim = filter !== 'all' && !on;
           const pct = (s.value / total) * 100;
           return (
             <Button
@@ -138,8 +132,8 @@ export function AllocationCard({
               type="button"
               aria-pressed={on}
               onClick={() => onFilter(on ? 'all' : s.key)}
-              className="press flex min-w-0 items-start gap-2.5 rounded-xl px-2 py-1.5 text-left transition-[background-color,opacity] duration-150"
-              style={{ backgroundColor: on ? 'var(--bg-subtle)' : 'transparent', opacity: dim ? 0.55 : 1 }}
+              className="press flex min-w-0 items-start gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors duration-150"
+              style={{ backgroundColor: on ? 'var(--bg-subtle)' : 'transparent', outline: on ? '1px solid var(--border-strong)' : undefined }}
             >
               <span className="mt-[5px] h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: tileVars(TYPE_META[s.key].tile).backgroundColor }} />
               <span className="flex min-w-0 flex-1 flex-col">

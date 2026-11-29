@@ -7,6 +7,8 @@ import type {
   PushSubscriptionRecord,
 } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { friendlyDate } from '../lib/recent';
+import { ConfirmAction } from './settings/SettingsUI';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
@@ -243,6 +245,8 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
   }
 
   async function removeDevice(sub: PushSubscriptionRecord) {
+    if (busy) return;
+    setBusy(true);
     try {
       if (sub.endpoint === localEndpoint && 'serviceWorker' in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
@@ -260,6 +264,8 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
       onToast(`Removed ${sub.device_label}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to remove device', 'error');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -374,7 +380,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                   variant="default" className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-label disabled:opacity-50"
                 >
                   <Send className="h-3.5 w-3.5" />
-                  {testing ? 'Sending...' : 'Send test'}
+                  {testing ? 'Sending…' : 'Send test'}
                 </Button>
                 <Button
                   type="button"
@@ -383,7 +389,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                   variant="secondary" className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-label disabled:opacity-50"
                 >
                   <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-                  {busy ? 'Disabling...' : 'Disable on this device'}
+                  {busy ? 'Disabling…' : 'Disable on this device'}
                 </Button>
               </>
             ) : (
@@ -394,7 +400,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                 variant="default" className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-label disabled:opacity-50"
               >
                 <BellRing className="h-3.5 w-3.5" />
-                {busy ? 'Enabling...' : 'Enable on this device'}
+                {busy ? 'Enabling…' : 'Enable on this device'}
               </Button>
             )}
           </div>
@@ -483,7 +489,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                 style={{ color: 'var(--accent-text)' }}
               >
                 <Send className="h-3 w-3" />
-                {testing ? 'Sending...' : 'Send test'}
+                {testing ? 'Sending…' : 'Send test'}
               </Button>
             )}
           </div>
@@ -492,7 +498,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
             {subscriptions.map((sub) => {
               const isCurrent = sub.endpoint === localEndpoint;
               return (
-                <div key={sub.id} className="flex items-center justify-between gap-2 py-2.5">
+                <div key={sub.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 text-body" style={{ color: 'var(--text-primary)' }}>
                       <span className="truncate">{sub.device_label}</span>
@@ -509,19 +515,18 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                       {sub.last_error
                         ? `Last error: ${sub.last_error}`
                         : sub.last_used_at
-                          ? `Added ${sub.created_at.slice(0, 10)} · Last alert ${sub.last_used_at.slice(0, 10)}`
-                          : `Added ${sub.created_at.slice(0, 10)}`}
+                          ? `Added ${friendlyDate(sub.created_at.slice(0, 10))} · Last alert ${friendlyDate(sub.last_used_at.slice(0, 10))}`
+                          : `Added ${friendlyDate(sub.created_at.slice(0, 10))}`}
                     </div>
                   </div>
-                  <Button
-                    type="button"
-                    onClick={() => void removeDevice(sub)}
-                    aria-label={`Remove ${sub.device_label}`}
-                    className="shrink-0 rounded-lg p-1.5"
-                    style={{ color: 'var(--negative)' }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                  <ConfirmAction
+                    label={<Trash2 className="h-3.5 w-3.5" />}
+                    ariaLabel={`Remove ${sub.device_label}`}
+                    confirmLabel="Remove device"
+                    message={`Remove ${sub.device_label}? Push notifications will stop on that device.`}
+                    busy={busy}
+                    onConfirm={() => removeDevice(sub)}
+                  />
                 </div>
               );
             })}

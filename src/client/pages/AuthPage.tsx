@@ -97,7 +97,7 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
                 variant="default" className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-body font-bold disabled:opacity-50"
               >
                 <Fingerprint className="h-4 w-4" />
-                Sign in with Passkey
+                Sign in with passkey
               </Button>
               <div className="my-5 flex items-center gap-3">
                 <Separator className="flex-1" />
@@ -118,6 +118,9 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
                 id="auth-username"
                 type="text"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
@@ -142,10 +145,11 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
 
             {needsSetup && (
               <div>
-                <Label className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                  Confirm Password
+                <Label htmlFor="auth-confirm-password" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                  Confirm password
                 </Label>
                 <Input
+                  id="auth-confirm-password"
                   type="password"
                   autoComplete="new-password"
                   required
@@ -158,6 +162,7 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
 
             {error && (
               <div
+                role="alert"
                 className="rounded-xl px-3.5 py-2.5 text-caption"
                 style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
               >
@@ -171,7 +176,7 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
               variant="default" className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-body font-bold disabled:opacity-50"
             >
               {needsSetup ? <ShieldCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-              {loading ? 'Please wait...' : needsSetup ? 'Create Owner Account' : 'Sign In'}
+              {loading ? 'Please wait…' : needsSetup ? 'Create owner account' : 'Sign in'}
             </Button>
           </form>
         </Card>

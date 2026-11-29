@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, ChevronLeft, PencilLine } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryPoint, BudgetMonthResponse, RecentTransaction } from '@shared/types';
 import { apiFetch, formatMoney } from '../lib/api';
+import { parseAmountCents } from '../lib/amount';
 import { Sheet } from './Sheet';
 import { ProgressBar, barColor, spentRatio } from './budget/ProgressBar';
 import { CategoryTransactions } from './budget/CategoryTransactions';
@@ -38,15 +39,6 @@ interface BudgetCategorySheetProps {
 type MoveDir = 'in' | 'out';
 /** The sheet opens on what was spent; changing the budget or moving money are one tap away. */
 type View = 'overview' | 'budget' | 'move';
-
-/** Parses a typed amount like "1,234.50" or "-20" into cents; null when it isn't a number. */
-export function parseCents(input: string): number | null {
-  const cleaned = input.replace(/[,\s]/g, '').replace(/[^\d.-]/g, '');
-  if (!cleaned || cleaned === '-' || cleaned === '.') return null;
-  if (!/^-?\d*\.?\d*$/.test(cleaned)) return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? Math.round(n * 100) : null;
-}
 
 const centsToInput = (cents: number) => (cents / 100).toFixed(2);
 
@@ -124,6 +116,7 @@ export function BudgetCategorySheet({
   const [moveDir, setMoveDir] = useState<MoveDir>(() => (category && category.balance < 0 ? 'in' : 'out'));
   const [moveOther, setMoveOther] = useState(''); // '' = To budget
   const [moveInput, setMoveInput] = useState(() => (category && category.balance < 0 ? centsToInput(-category.balance) : ''));
+  const initialMoveInput = useRef(moveInput);
   const [busy, setBusy] = useState<null | 'save' | 'move' | 'rollover'>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -142,18 +135,18 @@ export function BudgetCategorySheet({
 
   const over = category.balance < 0;
   const ratio = spentRatio(category.spent, category.balance);
-  const newBudgeted = parseCents(budgetInput);
+  const newBudgeted = parseAmountCents(budgetInput);
   const budgetDelta = newBudgeted === null ? 0 : newBudgeted - category.budgeted;
   const toBudgetAfter = data.toBudget - budgetDelta;
   const newName = nameInput.trim();
   const nameChanged = newName !== '' && newName !== category.name;
-  const moveCents = parseCents(moveInput);
+  const moveCents = parseAmountCents(moveInput);
   const otherCat = moveOther ? otherGroups.flatMap((g) => g.categories).find((c) => c.id === moveOther) : null;
   const otherName = otherCat?.name ?? 'To budget';
   const otherAvailable = otherCat ? otherCat.balance : data.toBudget;
 
   const moveOptions: SelectGroup[] = [
-    { label: 'Unassigned', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
+    { label: 'To budget', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
     ...otherGroups.map((g) => ({
       label: g.name,
       options: g.categories.map((c) => ({ value: c.id, label: c.name, hint: money(c.balance) })),
@@ -204,6 +197,7 @@ export function BudgetCategorySheet({
       onSaved(message, close);
       if (kind === 'move') {
         setMoveInput('');
+        initialMoveInput.current = '';
         setView('overview');
       }
     } catch (err) {
@@ -249,26 +243,26 @@ export function BudgetCategorySheet({
   const moveChips = [
     moveDir === 'in' && over && { key: 'over', text: `Overspent · ${money(-category.balance)}`, value: -category.balance },
     moveDir === 'in' && otherAvailable > 0 && { key: 'other', text: `All of ${otherName} · ${money(otherAvailable)}`, value: otherAvailable },
-    moveDir === 'out' && category.balance > 0 && { key: 'avail', text: `All available · ${money(category.balance)}`, value: category.balance },
+    moveDir === 'out' && category.balance > 0 && { key: 'avail', text: `Full balance · ${money(category.balance)}`, value: category.balance },
   ].filter((c): c is { key: string; text: string; value: number } => Boolean(c));
 
   const moveWarning =
     moveCents === null
       ? null
       : moveDir === 'in' && moveCents > otherAvailable
-        ? `That's more than ${otherName} has available; it will go negative.`
+        ? `That's more than the balance in ${otherName}; it will go negative.`
         : moveDir === 'out' && moveCents > category.balance
-          ? `That's more than ${category.name} has available; it will go negative.`
+          ? `That's more than the balance in ${category.name}; it will go negative.`
           : null;
 
   return (
-    <Sheet financialForm inline={inline} open onClose={onClose} title={category.name} subtitle={`${groupName} · ${monthName}`}>
+    <Sheet financialForm inline={inline} open dirty={nameInput !== category.name || budgetInput !== centsToInput(category.budgeted) || moveInput !== initialMoveInput.current} onClose={onClose} title={category.name} subtitle={`${groupName} · ${monthName}`}>
       {view === 'overview' && (
         <div key="overview" className="view-in flex flex-col gap-6">
           {/* Summary */}
           <section className="flex flex-col gap-2" aria-label="This month">
             <span className="text-label" style={mutedStyle}>
-              {over ? 'Overspent' : 'Available'}
+              {over ? 'Overspent' : 'Balance'}
             </span>
             <span className="text-title tabular-nums" style={{ color: over ? 'var(--negative)' : 'var(--text-primary)' }}>
               {over ? `−${money(-category.balance)}` : money(category.balance)}
@@ -407,7 +401,7 @@ export function BudgetCategorySheet({
           <Button
             type="submit"
             form="budget-category-form"
-            disabled={busy !== null || newBudgeted === null || !newName}
+            disabled={busy !== null}
             variant="default"
             className="h-12 w-full rounded-2xl text-body disabled:opacity-50"
           >
@@ -481,7 +475,7 @@ export function BudgetCategorySheet({
                 <AmountInput id="move-amount" value={moveInput} onChange={setMoveInput} currency={baseCurrency} />
                 <Button
                   type="submit"
-                  disabled={busy !== null || moveCents === null || moveCents <= 0}
+                  disabled={busy !== null}
                   variant="secondary"
                   className="h-12 shrink-0 rounded-2xl px-5 text-body disabled:opacity-50"
                 >
