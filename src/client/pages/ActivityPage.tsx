@@ -41,6 +41,9 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
   const [events, setEvents] = useState<EmailEventRecord[]>([]);
   const [txs, setTxs] = useState<RecentTransaction[]>([]);
   const pendingCleared = useRef(new Map<string, boolean>());
+  // Deleted by swipe: hidden while the Undo toast is up, and for good once the delete has gone through.
+  const [hiddenTx, setHiddenTx] = useState<ReadonlySet<string>>(() => new Set());
+  const [restoredTx, setRestoredTx] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
@@ -216,10 +219,46 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     } finally { pendingCleared.current.delete(t.id); }
   }
 
-  async function removeTransaction(t: RecentTransaction): Promise<boolean> {
-    try { await deleteTransaction(t); return true; }
-    catch (err) { onToast(err instanceof Error ? err.message : 'Could not delete transaction', 'error'); return false; }
+  function setTxHidden(id: string, hidden: boolean) {
+    setHiddenTx((cur) => {
+      const next = new Set(cur);
+      if (hidden) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   }
+
+  // A swiped delete waits out the toast's Undo window: the row hides now, and Actual is only told once the toast
+  // goes away without Undo pressed. So Undo just shows the row again, with nothing in Actual to put back.
+  function deleteWithUndo(t: RecentTransaction) {
+    setTxHidden(t.id, true);
+    onToast('Transaction deleted', 'success', undefined, {
+      label: 'Undo',
+      onClick: () => {
+        setTxHidden(t.id, false);
+        setRestoredTx(t.id);
+      },
+      onLapse: () => void commitDelete(t),
+    });
+  }
+
+  async function commitDelete(t: RecentTransaction) {
+    try {
+      // keepalive: this can run as the app is being left, and the request should still go out.
+      await deleteTransaction(t, { keepalive: true });
+      onChanged('');
+    } catch (err) {
+      setTxHidden(t.id, false);
+      onToast(err instanceof Error ? `Couldn't delete: ${err.message}` : 'Could not delete transaction', 'error');
+    }
+  }
+
+  // A row brought back by Undo grows back in; the class only needs to be there when it mounts.
+  useEffect(() => {
+    if (!restoredTx) return;
+    const id = setTimeout(() => setRestoredTx(null), 400);
+    return () => clearTimeout(id);
+  }, [restoredTx]);
 
   async function runTest(e: React.FormEvent) {
     e.preventDefault();
@@ -239,14 +278,17 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     }
   }
 
+  // Everything below works from the transactions not hidden by a pending (or finished) delete.
+  const shownTxs = useMemo(() => (hiddenTx.size ? txs.filter((t) => !hiddenTx.has(t.id)) : txs), [txs, hiddenTx]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return txs.filter((t) => {
+    return shownTxs.filter((t) => {
       if (!matchesFilters(t, filters)) return false;
       if (!q) return true;
       return [t.payeeName, t.categoryName, t.accountName, t.notes].some((v) => v && v.toLowerCase().includes(q));
     });
-  }, [txs, filters, query]);
+  }, [shownTxs, filters, query]);
 
   const groups = useMemo(() => {
     const map = new Map<string, RecentTransaction[]>();
@@ -266,13 +308,13 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     const prefix = localISODate().slice(0, 7);
     let inc = 0;
     let out = 0;
-    for (const t of txs) {
+    for (const t of shownTxs) {
       if (!t.date.startsWith(prefix) || t.isTransfer) continue;
       if (t.amount > 0) inc += t.amount;
       else out += -t.amount;
     }
     return { inc: inc / 100, out: out / 100, label: new Date().toLocaleDateString('en-SG', { month: 'long' }) };
-  }, [txs]);
+  }, [shownTxs]);
 
   const filterCount = activeFilterCount(filters);
   const toggleKind = (k: ActivityKind) => setFilters((cur) => ({ ...cur, kind: cur.kind === k ? 'all' : k }));
@@ -604,10 +646,10 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
           </div>
           {/* Rows run edge to edge (cancelling the page gutter), so a swiped row slides off the screen edge like a native list. */}
           {g.items.map((t) => (
-            <SwipeRow key={t.id} className="-mx-5 md:-mx-10"
+            <SwipeRow key={t.id} className={`-mx-5 md:-mx-10${t.id === restoredTx ? ' swipe-row-enter' : ''}`}
               right={!t.reconciled ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) } : undefined}
-              left={canDeleteTransaction(t) ? { label: 'Delete', icon: <Trash2 />, tone: 'negative', mode: 'reveal', onAction: () => removeTransaction(t),
-                onComplete: () => { setTxs((rows) => rows.filter((row) => row.id !== t.id)); onChanged('Transaction deleted'); } } : undefined}>
+              left={canDeleteTransaction(t) ? { label: 'Delete', icon: <Trash2 />, tone: 'negative', mode: 'reveal', fullSwipe: true,
+                onAction: () => true, onComplete: () => deleteWithUndo(t) } : undefined}>
               <Button
                 type="button"
                 onClick={(event) => {
@@ -645,7 +687,7 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
         onClose={() => setFilterSheetOpen(false)}
         filters={filters}
         onChange={setFilters}
-        transactions={txs}
+        transactions={shownTxs}
         categories={categories}
         categoryGroups={categoryGroups}
         accounts={accounts}

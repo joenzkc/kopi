@@ -4,7 +4,8 @@ import { cn } from '@client/lib/utils';
 import { useFinancialValues } from '@client/lib/valueVisibility';
 import { Button } from './button';
 
-type ToastAction = { label: string; onClick: () => void };
+/** `onLapse` runs if the toast goes away (times out, is replaced, or the app is left) without the button pressed. */
+type ToastAction = { label: string; onClick: () => void; onLapse?: () => void };
 type ToastMessage = { msg: string; tone: 'success' | 'error'; privateMessage?: string; action?: ToastAction };
 
 function Toaster({ notification, onDismiss }: { notification: ToastMessage | null; onDismiss: () => void }) {

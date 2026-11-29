@@ -6,11 +6,20 @@ type SwipeAction = {
   icon: ReactNode;
   tone: 'accent' | 'muted' | 'negative';
   mode: 'return' | 'remove' | 'reveal';
+  /** Reveal mode only: swiping past FULL_SWIPE of the width runs the action instead of stopping at the button. */
+  fullSwipe?: boolean;
   onAction: () => boolean | void | Promise<boolean | void>;
   onComplete?: () => void;
 };
 
 const REVEAL_WIDTH = 88;
+const FULL_SWIPE = 0.55;
+
+/** How far the row has to travel for letting go to run the action. The icon pops and the phone ticks there. */
+function runDistance(action: SwipeAction, width: number): number {
+  if (action.mode !== 'reveal') return width * 0.4;
+  return action.fullSwipe ? width * FULL_SWIPE : REVEAL_WIDTH * 0.6;
+}
 const SWIPE_START = 'kopi:swipe-start';
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -113,10 +122,10 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
       const width = el.offsetWidth;
       if (!action) x = 0;
       else {
-        const limit = action.mode === 'reveal' ? REVEAL_WIDTH : width;
+        const limit = action.mode === 'reveal' && !action.fullSwipe ? REVEAL_WIDTH : width;
         if (Math.abs(x) > limit) x = Math.sign(x) * (limit + 28 * (1 - Math.exp(-(Math.abs(x) - limit) / 90)));
       }
-      const crossed = Boolean(action && Math.abs(x) >= (action.mode === 'reveal' ? REVEAL_WIDTH * .6 : width * .4));
+      const crossed = Boolean(action && Math.abs(x) >= runDistance(action, width));
       if (crossed && !hapticFired) {
         hapticFired = true;
         try { navigator.vibrate?.(8); } catch { /* Unsupported on some browsers. */ }
@@ -130,14 +139,19 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
       const x = origin + dx;
       const action = x > 0 ? latest.current.right : latest.current.left;
       const width = el.offsetWidth;
+      const distance = Math.abs(x);
       const flick = performance.now() - lastAt < 100 && velocity * Math.sign(x) > .5;
-      const commit = action && (Math.abs(x) >= (action.mode === 'reveal' ? REVEAL_WIDTH * .6 : width * .4) || (flick && Math.abs(x) >= width * .25));
       reset();
-      if (commit && action.mode === 'reveal') {
-        openRef.current = true;
-        setOpen(true);
-        setOffset(-REVEAL_WIDTH);
-      } else if (commit) void perform.current(action, Math.sign(x));
+      if (!action) close.current();
+      else if (action.mode === 'reveal') {
+        // A long swipe runs the action; a shorter one (or a flick, which is too easy to do by accident) only opens.
+        if (action.fullSwipe && distance >= runDistance(action, width)) void perform.current(action, Math.sign(x));
+        else if (distance >= REVEAL_WIDTH * .6 || (flick && distance >= width * .25)) {
+          openRef.current = true;
+          setOpen(true);
+          setOffset(-REVEAL_WIDTH);
+        } else close.current();
+      } else if (distance >= runDistance(action, width) || (flick && distance >= width * .25)) void perform.current(action, Math.sign(x));
       else close.current();
     };
     const cancel = () => { reset(); close.current(); };

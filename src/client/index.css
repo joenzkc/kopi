@@ -696,6 +696,9 @@ html {
 /* Swipe shortcuts keep scroll direction native and track touch without interpolation. */
 .swipe-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms var(--ease-out), opacity 180ms ease; min-width: 0; }
 .swipe-row[data-collapsing] { grid-template-rows: 0fr; opacity: 0; }
+/* A row brought back by Undo grows back into place, the reverse of how it left. */
+@keyframes swipe-row-enter { from { grid-template-rows: 0fr; opacity: 0; } }
+.swipe-row-enter { animation: swipe-row-enter 220ms var(--ease-out); }
 .swipe-row-clip { position: relative; min-height: 0; overflow: hidden; border-radius: inherit; }
 .swipe-foreground { position: relative; touch-action: pan-y; transition: transform 260ms var(--ease-out); }
 .swipe-row[data-swiping] .swipe-foreground { transition: none; user-select: none; -webkit-user-select: none; }
@@ -709,4 +712,5 @@ html {
 .swipe-delete { position: absolute; inset-block: 0; right: 0; }
 @media (prefers-reduced-motion: reduce) {
   .swipe-row, .swipe-foreground, .swipe-background, .swipe-action-icon { transition: none; }
+  .swipe-row-enter { animation: tab-fade 140ms ease; }
 }

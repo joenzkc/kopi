@@ -6,7 +6,7 @@ export function canDeleteTransaction(transaction: RecentTransaction): boolean {
     !transaction.subtransactions?.length && !transaction.isTransfer && !transaction.transfer_id;
 }
 
-export async function deleteTransaction(transaction: RecentTransaction): Promise<void> {
+export async function deleteTransaction(transaction: RecentTransaction, init?: RequestInit): Promise<void> {
   const query = new URLSearchParams({ accountId: transaction.account, date: transaction.date });
-  await apiFetch(`/api/transactions/${encodeURIComponent(transaction.id)}?${query}`, { method: 'DELETE' });
+  await apiFetch(`/api/transactions/${encodeURIComponent(transaction.id)}?${query}`, { ...init, method: 'DELETE' });
 }

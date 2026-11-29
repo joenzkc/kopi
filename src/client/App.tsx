@@ -136,19 +136,44 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [appearance]);
 
+  // The toast on screen, kept in a ref too so replacing or expiring it can tell its action that the chance to
+  // press it has passed (a pending delete then goes through).
+  const toastRef = useRef<ToastMessage | null>(null);
+  const replaceToast = useCallback((next: ToastMessage | null) => {
+    const prev = toastRef.current;
+    toastRef.current = next;
+    setToast(next);
+    if (prev && prev !== next) prev.action?.onLapse?.();
+  }, []);
+
   const showToast = useCallback((msg: string, tone: 'success' | 'error' = 'success', privateMessage?: string, action?: ToastAction) => {
     const notification = { msg, tone, privateMessage, action };
-    setToast(notification);
+    replaceToast(notification);
     const expire = () => {
+      if (toastRef.current !== notification) return;
       // Don't pull an Undo button out from under keyboard focus; wait until focus moves on.
       if (document.activeElement?.closest('[data-slot="toast"]')) {
         setTimeout(expire, 1000);
         return;
       }
-      setToast((prev) => (prev === notification ? null : prev));
+      replaceToast(null);
     };
-    setTimeout(expire, action ? 6000 : 3400);
-  }, []);
+    setTimeout(expire, action ? 5000 : 3400);
+  }, [replaceToast]);
+
+  // Leaving the app ends any Undo window now, while the page can still send the request; a suspended timer
+  // could otherwise hold a delete until the app is next opened.
+  useEffect(() => {
+    const settle = () => {
+      if (document.visibilityState === 'hidden' && toastRef.current?.action?.onLapse) replaceToast(null);
+    };
+    document.addEventListener('visibilitychange', settle);
+    window.addEventListener('pagehide', settle);
+    return () => {
+      document.removeEventListener('visibilitychange', settle);
+      window.removeEventListener('pagehide', settle);
+    };
+  }, [replaceToast]);
 
   const changeAppearance = useCallback(
     (next: Appearance) => {
@@ -615,7 +640,14 @@ export function App() {
         />
       )}
 
-      <Toaster notification={toast} onDismiss={() => setToast(null)} />
+      <Toaster
+        notification={toast}
+        onDismiss={() => {
+          // The action was pressed, so it doesn't lapse.
+          toastRef.current = null;
+          setToast(null);
+        }}
+      />
     </div>
   );
 }
