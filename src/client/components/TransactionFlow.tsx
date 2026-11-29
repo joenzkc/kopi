@@ -864,7 +864,7 @@ export function TransactionFlow({
         {visibleStep === 'details' && (
           <div className={`flex min-h-0 flex-1 flex-col ${stepIn}`}>
             {header(review ? 'Review import' : 'Details', review ? null : () => setStep('payee'))}
-            <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
+            <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden overscroll-x-none px-4 pb-6">
               {review && kindControl(reviewKinds)}
 
               {review && (
@@ -1120,7 +1120,7 @@ export function TransactionFlow({
                         );
                       })}
                       <Label
-                        className="focus-ring-within relative flex h-9 items-center rounded-xl border px-3 text-label"
+                        className="focus-ring-within relative flex h-9 items-center overflow-hidden rounded-xl border px-3 text-label"
                         style={chip(date !== today && date !== shiftDays(today, -1))}
                       >
                         {date !== today && date !== shiftDays(today, -1) ? friendlyDate(date) : 'Other'}
@@ -1134,7 +1134,7 @@ export function TransactionFlow({
                             try { e.currentTarget.showPicker?.(); } catch { /* Native input remains available if the picker cannot open. */ }
                           }}
                           onChange={(e) => e.target.value && setDate(e.target.value)}
-                          className="absolute inset-0 cursor-pointer opacity-0"
+                          className="absolute inset-0 h-full w-full min-w-0 cursor-pointer appearance-none opacity-0"
                         />
                       </Label>
                     </div>
