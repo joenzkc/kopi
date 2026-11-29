@@ -50,7 +50,8 @@ function Toaster({ notification, onDismiss }: { notification: ToastMessage | nul
           data-slot="toast-viewport"
           hotkey={[]}
           label="Notifications"
-          className="pointer-events-none fixed inset-x-0 bottom-28 z-[60] flex justify-center px-4 md:bottom-8"
+          // Clear the mobile nav pill: its offset (incl. the home-indicator inset, see App.tsx) + its 68px height + a 12px gap.
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(max(16px,_env(safe-area-inset-bottom)_+_8px)_+_80px)] z-[60] flex justify-center px-4 md:bottom-8"
         />
       </div>
       <div role="status" aria-live="polite" className="sr-only">{message}</div>
