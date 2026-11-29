@@ -329,6 +329,23 @@ export function App() {
     await Promise.all([loadPending(), loadMeta()]);
   }, [loadPending, loadMeta]);
 
+  // The header's refresh button spins while its sync runs (pull-to-refresh has its own spinner). It keeps turning
+  // to the end of its current lap once the sync is done, so it never snaps back mid-turn.
+  const [syncing, setSyncing] = useState(false);
+  const [spinning, setSpinning] = useState(false);
+  const syncFromHeader = useCallback(async () => {
+    if (syncing) return;
+    setSyncing(true);
+    setSpinning(true);
+    const started = Date.now();
+    try {
+      await refreshAll();
+    } finally {
+      await new Promise((r) => setTimeout(r, Math.max(0, 600 - (Date.now() - started))));
+      setSyncing(false);
+    }
+  }, [syncing, refreshAll]);
+
   // Handle tap on a Web Push notification while Kopi is already open
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;
@@ -400,7 +417,7 @@ export function App() {
   const heading = tab === 'home' ? meta.activeBudgetName || 'Kopi' : tab === 'account' ? shownAccount?.name || TITLES.account : TITLES[tab];
   // The Account page isn't in the nav; keep the tab it was opened from highlighted.
   const navTab = tab === 'account' && account ? account.from : tab;
-  const syncLine = syncedAt === null ? 'Syncing…' : offline ? 'Actual offline' : `Synced ${sinceLabel(now - syncedAt)}`;
+  const syncLine = syncedAt === null || syncing ? 'Syncing…' : offline ? 'Actual offline' : `Synced ${sinceLabel(now - syncedAt)}`;
 
   return (
     <div className="min-h-dvh md:flex" style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}>
@@ -493,12 +510,18 @@ export function App() {
           <div className="flex items-center gap-2">
             <Button
               type="button"
-              onClick={() => void refreshAll()}
-              aria-label="Refresh data"
+              onClick={() => void syncFromHeader()}
+              aria-label={syncing ? 'Refreshing data' : 'Refresh data'}
+              aria-busy={syncing || undefined}
               className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
               style={{ backgroundColor: 'var(--bg-surface)' }}
             >
-              <RefreshCw className="h-[18px] w-[18px]" />
+              <RefreshCw
+                className={`h-[18px] w-[18px] ${spinning ? 'sync-spin' : ''}`}
+                onAnimationIteration={() => {
+                  if (!syncing) setSpinning(false);
+                }}
+              />
             </Button>
             {tab === 'accounts' && (
               <Toggle

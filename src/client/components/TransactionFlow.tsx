@@ -69,6 +69,48 @@ function evaluateAmount(expr: string): number {
   return Number.isSafeInteger(cents) ? cents / 100 : 0;
 }
 
+/** The keypad amount after pressing `k`; unchanged when the key is refused. */
+function nextAmount(a: string, k: string): string {
+  if (k === 'back') return a.slice(0, -1);
+  if (k === '+' || k === '-') {
+    if (!a) return a; // nothing to add to yet
+    if (/[+-]$/.test(a)) return a.slice(0, -1) + k; // a second operator replaces the first
+    if (a.length >= 40) return a;
+    return a.replace(/\.$/, '') + k; // "12." then + → "12+"
+  }
+  // Digits and the decimal point apply to the number being typed (after the last operator).
+  const start = Math.max(a.lastIndexOf('+'), a.lastIndexOf('-')) + 1;
+  const head = a.slice(0, start);
+  const cur = a.slice(start);
+  if (k === '.') return cur.includes('.') ? a : head + (cur || '0') + '.';
+  if (k === ',') return cur.includes('.') || !cur || cur.endsWith(',') ? a : a + ',';
+  const dot = cur.indexOf('.');
+  if (dot >= 0 && cur.length - dot > 2) return a;
+  if (cur.replace(/[.,]/g, '').length >= 9) return a;
+  if (cur === '0') return head + k;
+  return a + k;
+}
+
+/** A short head-shake on the typed amount when the keypad refuses a key; a dim blink with reduced motion. */
+function shakeAmount(el: HTMLElement | null) {
+  if (!el?.animate) return;
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.getAnimations().forEach((a) => a.cancel());
+  el.animate(
+    reduced
+      ? [{ opacity: 1 }, { opacity: 0.4 }, { opacity: 1 }]
+      : [
+          { transform: 'translateX(0)' },
+          { transform: 'translateX(-7px)' },
+          { transform: 'translateX(6px)' },
+          { transform: 'translateX(-4px)' },
+          { transform: 'translateX(2px)' },
+          { transform: 'translateX(0)' },
+        ],
+    { duration: reduced ? 220 : 320, easing: 'ease-out' },
+  );
+}
+
 /** "12.5+8-" → "12.5 + 8 −", each number grouped like the main amount. */
 function displayExpression(expr: string): string {
   return expr
@@ -209,27 +251,20 @@ export function TransactionFlow({
   const catName = categoryId ? catMap.get(categoryId)?.name || 'Category' : 'Uncategorized';
 
   // --- keypad ---
+  // Mirrors `amt` so a key press can tell whether it was refused (and shake the amount) without waiting a render.
+  const amtRef = useRef(amt);
+  amtRef.current = amt;
+  const amountRef = useRef<HTMLDivElement>(null);
   const press = useCallback((k: string) => {
-    setAmt((a) => {
-      if (k === 'back') return a.slice(0, -1);
-      if (k === '+' || k === '-') {
-        if (!a) return a; // nothing to add to yet
-        if (/[+-]$/.test(a)) return a.slice(0, -1) + k; // a second operator replaces the first
-        if (a.length >= 40) return a;
-        return a.replace(/\.$/, '') + k; // "12." then + → "12+"
-      }
-      // Digits and the decimal point apply to the number being typed (after the last operator).
-      const start = Math.max(a.lastIndexOf('+'), a.lastIndexOf('-')) + 1;
-      const head = a.slice(0, start);
-      const cur = a.slice(start);
-      if (k === '.') return cur.includes('.') ? a : head + (cur || '0') + '.';
-      if (k === ',') return cur.includes('.') || !cur || cur.endsWith(',') ? a : a + ',';
-      const dot = cur.indexOf('.');
-      if (dot >= 0 && cur.length - dot > 2) return a;
-      if (cur.replace(/[.,]/g, '').length >= 9) return a;
-      if (cur === '0') return head + k;
-      return a + k;
-    });
+    const a = amtRef.current;
+    const next = nextAmount(a, k);
+    if (next === a) {
+      // Refused: a third decimal, a tenth digit, a second point. Backspace on nothing isn't worth a shake.
+      if (k !== 'back') shakeAmount(amountRef.current);
+      return;
+    }
+    amtRef.current = next;
+    setAmt(next);
   }, []);
 
   const goFromAmount = useCallback(() => {
@@ -644,6 +679,7 @@ export function TransactionFlow({
                 </span>
                 <div className="flex max-w-full flex-col items-center gap-1">
                   <div
+                    ref={amountRef}
                     aria-live="polite"
                     className="flex max-w-full items-baseline gap-1 tabular-nums"
                     style={{ color: kind === 'income' ? 'var(--positive)' : 'var(--text-primary)' }}

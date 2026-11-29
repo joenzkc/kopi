@@ -8,9 +8,23 @@ import { Button } from './button';
 type ToastAction = { label: string; onClick: () => void; onLapse?: () => void };
 type ToastMessage = { msg: string; tone: 'success' | 'error'; privateMessage?: string; action?: ToastAction };
 
+/** How long the closing toast stays on screen; matches the toast-out animation in index.css. */
+const EXIT_MS = 160;
+
 function Toaster({ notification, onDismiss }: { notification: ToastMessage | null; onDismiss: () => void }) {
   const { valuesHidden } = useFinancialValues();
   const message = valuesHidden ? notification?.privateMessage ?? notification?.msg : notification?.msg;
+  // The toast being drawn: the current one, or the one that just closed while it animates out. Each new toast
+  // gets a new id, so a replacement rises in afresh instead of swapping its text in place.
+  const [shown, setShown] = useState<{ note: ToastMessage; id: number } | null>(null);
+  if (notification && shown?.note !== notification) setShown({ note: notification, id: (shown?.id ?? 0) + 1 });
+  useEffect(() => {
+    if (notification || !shown) return;
+    const timer = setTimeout(() => setShown(null), EXIT_MS);
+    return () => clearTimeout(timer);
+  }, [notification, shown]);
+  const shownNote = shown?.note;
+  const shownMessage = valuesHidden ? shownNote?.privateMessage ?? shownNote?.msg : shownNote?.msg;
   // The persistent polite region below announces each message as its text changes.
   const [announcerContainer] = useState(() => document.createDocumentFragment());
   const [modalOpen, setModalOpen] = useState(false);
@@ -27,21 +41,22 @@ function Toaster({ notification, onDismiss }: { notification: ToastMessage | nul
     <ToastPrimitive.Provider duration={Infinity} announcerContainer={announcerContainer}>
       {/* Keep passive notifications mounted; expose the action only outside modal sheets. */}
       <ToastPrimitive.Root
+        key={shown?.id ?? 0}
         data-slot="toast"
         forceMount
         open={notification !== null}
-        hidden={!notification}
+        hidden={!shown}
         tabIndex={-1}
         className={cn(
-          'pointer-events-auto flex items-center gap-3 rounded-full px-4 py-2.5 text-label font-bold text-background shadow-lg',
-          notification?.tone === 'error' ? 'bg-destructive' : 'bg-foreground',
+          'toast pointer-events-auto flex items-center gap-3 rounded-full px-4 py-2.5 text-label font-bold text-background shadow-lg',
+          shownNote?.tone === 'error' ? 'bg-destructive' : 'bg-foreground',
         )}
       >
-        <span aria-hidden="true">{message}</span>
-        {notification?.action && (
+        <span aria-hidden="true">{shownMessage}</span>
+        {shownNote?.action && (
           <Button type="button" className="-my-2 min-h-11 min-w-11 rounded-full px-2 underline underline-offset-4 focus-visible:outline-2"
-            onClick={() => { const action = notification.action; onDismiss(); action?.onClick(); }}>
-            {notification.action.label}
+            onClick={() => { const action = notification?.action; if (!action) return; onDismiss(); action.onClick(); }}>
+            {shownNote.action.label}
           </Button>
         )}
       </ToastPrimitive.Root>

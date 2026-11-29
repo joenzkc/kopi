@@ -752,3 +752,64 @@ html {
   .swipe-row, .swipe-foreground, .swipe-background, .swipe-action-icon { transition: none; }
   .swipe-row-enter { animation: tab-fade 140ms ease; }
 }
+
+/* Toast: rises out of the nav into place, then drops away faster than it came (EXIT_MS in ui/toast.tsx). */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.94);
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.97);
+  }
+}
+
+.toast[data-state='open'] {
+  animation: toast-in 280ms var(--ease-out);
+}
+
+.toast[data-state='closed'] {
+  animation: toast-out 160ms cubic-bezier(0.4, 0, 1, 1) forwards;
+  pointer-events: none;
+}
+
+/* Header refresh: whole laps while a sync runs (App.tsx stops it at the end of a lap). */
+@keyframes sync-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes sync-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.sync-spin {
+  animation: sync-spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast[data-state='open'] {
+    animation: tab-fade 160ms ease;
+  }
+
+  .toast[data-state='closed'] {
+    animation: toast-fade-out 120ms ease forwards;
+  }
+
+  .sync-spin {
+    animation: sync-breathe 800ms ease-in-out infinite;
+  }
+}
+
+@keyframes toast-fade-out {
+  to {
+    opacity: 0;
+  }
+}
