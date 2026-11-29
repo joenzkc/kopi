@@ -8,6 +8,7 @@ import { localISODate } from '../dates';
 import { getEnrichedPortfolio } from '../portfolio/prices';
 import { getEnrichedSchedules } from '../schedules/routes';
 import { normalizeBudgetMonth } from './budget';
+import { clearDeletedTransactionLinks, lockEmail, markTransactionDeleted } from '../ingest/billMatches';
 import { appearanceSchema, DEFAULT_APPEARANCE, transactionChangesSchema } from '../../shared/types';
 import type {
   ActualAccount,
@@ -40,7 +41,7 @@ overviewRoutes.get('/overview', requireSession, async (c) => {
 
   const portfolioPromise = getEnrichedPortfolio(refresh);
   const pendingInboxCount =
-    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status = 'pending_review'").get()?.c ?? 0;
+    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status IN ('pending_review', 'failed')").get()?.c ?? 0;
 
   let actualConnected = false;
   let actualError: string | undefined;
@@ -423,6 +424,60 @@ overviewRoutes.patch('/transactions/:id', requireSession, async (c) => {
   }
   await actual.updateTransaction(id, payload);
   return c.json({ ok: true });
+});
+
+const transactionDeleteSchema = z.object({
+  accountId: z.string().min(1),
+  date: z.string().date(),
+});
+
+overviewRoutes.delete('/transactions/:id', requireSession, async (c) => {
+  const parsed = transactionDeleteSchema.safeParse(c.req.query());
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Invalid transaction delete' }, 400);
+  }
+
+  const id = c.req.param('id');
+  const { accountId, date } = parsed.data;
+  const transactions = await actual.getAccountTransactions(accountId, date, date);
+  // Actual normally groups split children under their parent.
+  const current = transactions.flatMap((tx) => [tx, ...(tx.subtransactions || [])])
+    .find((tx) => tx.id === id && tx.account === accountId && tx.date === date);
+  if (!current) {
+    return c.json({ error: 'This transaction changed or was removed. Refresh Activity and try again.' }, 409);
+  }
+  if (current.reconciled) return c.json({ error: 'Delete reconciled transactions in Actual.' }, 400);
+  if (current.is_parent || current.is_child || current.subtransactions?.length ||
+      transactions.some((tx) => tx.subtransactions?.some((sub) => sub.id === id))) {
+    return c.json({ error: 'Delete split transactions in Actual.' }, 400);
+  }
+  const payee = current.payee ? (await actual.getPayees()).find((p) => p.id === current.payee) : undefined;
+  // Actual 26.11's delete API can resolve before transfer cleanup; the remote API version is not pinned here.
+  if (current.transfer_id || payee?.transfer_acct) return c.json({ error: 'Delete transfers in Actual.' }, 400);
+
+  const { syncId } = await actual.resolveBudgetSyncId();
+  const linked = db.query<{ id: string }, [string, string]>(
+    'SELECT id FROM email_events WHERE actual_tx_id IN (?, ?)',
+  ).all(id, current.imported_id?.startsWith('email:') ? current.imported_id : id);
+  const releases: Array<() => void> = [];
+  try {
+    for (const event of linked) {
+      const release = lockEmail(event.id);
+      if (!release) return c.json({ error: 'This email is being processed. Try again in a moment.' }, 409);
+      releases.push(release);
+    }
+    const undoMark = markTransactionDeleted(syncId, id);
+    try {
+      await actual.deleteTransaction(id);
+    } catch (err) {
+      undoMark();
+      throw err;
+    }
+    clearDeletedTransactionLinks(syncId, id, current.imported_id);
+    return c.json({ ok: true });
+  } finally {
+    for (const release of releases) release();
+  }
 });
 
 function readAppearance(): Appearance {

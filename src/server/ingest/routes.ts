@@ -252,7 +252,7 @@ inboxRoutes.get('/', requireSession, (c) => {
   }));
 
   const pendingCount =
-    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status = 'pending_review'").get()?.c ?? 0;
+    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status IN ('pending_review', 'failed')").get()?.c ?? 0;
 
   return c.json({ events, pendingCount });
 });
@@ -494,6 +494,20 @@ inboxRoutes.post('/:id/dismiss', requireSession, withEmailLock, (c) => {
     new Date().toISOString(),
     c.req.param('id'),
   );
+  return c.json({ ok: true });
+});
+
+inboxRoutes.post('/:id/restore', requireSession, withEmailLock, (c) => {
+  const id = c.req.param('id');
+  const row = db.query<{ status: string; parsed_json: string | null; error: string | null }, [string]>(
+    'SELECT status, parsed_json, error FROM email_events WHERE id = ?',
+  ).get(id);
+  if (!row) return c.json({ error: 'Email event not found' }, 404);
+  if (row.status !== 'dismissed') return c.json({ error: 'This email is no longer skipped.' }, 409);
+
+  const status = !row.parsed_json || row.error ? 'failed' : 'pending_review';
+  // Pending bill reviews use processed_at to schedule their next lookup; NULL would prevent retries.
+  db.query('UPDATE email_events SET status = ?, processed_at = ? WHERE id = ?').run(status, new Date().toISOString(), id);
   return c.json({ ok: true });
 });
 

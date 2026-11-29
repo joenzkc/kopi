@@ -223,6 +223,10 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
             setEditTx(null);
             editTrigger.current?.focus({ preventScroll: true });
           }}
+          onDeleted={() => {
+            setEditTx(null);
+            onChanged('Transaction deleted');
+          }}
           onSaved={() => {
             setEditTx(null);
             onChanged('Transaction updated');

@@ -10,6 +10,7 @@ import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Textarea } from '@client/components/ui/textarea';
 import { apiFetch } from '../lib/api';
 import { Sheet } from './Sheet';
+import { canDeleteTransaction, deleteTransaction } from '../lib/transactions';
 
 interface EditTransactionSheetProps {
   transaction: RecentTransaction;
@@ -19,10 +20,11 @@ interface EditTransactionSheetProps {
   baseCurrency: string;
   onClose: () => void;
   onSaved: () => void;
+  onDeleted?: () => void;
   onLinkPayee?: () => void;
 }
 
-export function EditTransactionSheet({ transaction, accounts, categories, payees, baseCurrency, onClose, onSaved, onLinkPayee }: EditTransactionSheetProps) {
+export function EditTransactionSheet({ transaction, accounts, categories, payees, baseCurrency, onClose, onSaved, onDeleted, onLinkPayee }: EditTransactionSheetProps) {
   const initialPayee = transaction.payee || transaction.isTransfer ? transaction.payeeName : '';
   const initialCategory = transaction.category ?? '';
   const initialNotes = transaction.notes ?? '';
@@ -36,6 +38,21 @@ export function EditTransactionSheet({ transaction, accounts, categories, payees
   const [cleared, setCleared] = useState(initialCleared);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  async function remove() {
+    if (busy) return;
+    if (!confirmDelete) { setConfirmDelete(true); return; }
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteTransaction(transaction);
+      onDeleted?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete transaction');
+      setConfirmDelete(false);
+    } finally { setBusy(false); }
+  }
 
   const split = Boolean(transaction.is_parent || transaction.subtransactions?.length);
   const account = accounts.find((a) => a.id === transaction.account);
@@ -165,6 +182,16 @@ export function EditTransactionSheet({ transaction, accounts, categories, payees
             <Button type="button" onClick={onLinkPayee} disabled={hasChanges || busy} className="min-h-11 w-full text-label disabled:opacity-50" style={{ color: 'var(--accent-text)' }}>
               Link payee for imports
             </Button>
+          )}
+          {onDeleted && canDeleteTransaction(transaction) && (
+            <div className="flex gap-2">
+              <Button type="button" onClick={() => void remove()} disabled={busy}
+                className="min-h-11 flex-1 rounded-2xl px-3 text-label font-semibold"
+                style={{ color: 'var(--negative)', background: 'var(--negative-soft)' }}>
+                {confirmDelete ? 'Tap again to delete' : 'Delete transaction'}
+              </Button>
+              {confirmDelete && <Button type="button" onClick={() => setConfirmDelete(false)} className="min-h-11 rounded-2xl px-3 text-label">Cancel</Button>}
+            </div>
           )}
         </fieldset>
       </form>

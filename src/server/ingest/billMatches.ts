@@ -12,6 +12,16 @@ export function lockEmail(id: string): (() => void) | undefined {
   return () => { activeEmails.delete(id); };
 }
 
+// Transactions deleted from Kopi. A bill lookup that read Actual before the delete must not link an email to one
+// afterwards. Returns an undo for when the delete fails.
+const deletedTransactions = new Set<string>();
+
+export function markTransactionDeleted(budgetId: string, transactionId: string): () => void {
+  const key = `${budgetId}:${transactionId}`;
+  deletedTransactions.add(key);
+  return () => { deletedTransactions.delete(key); };
+}
+
 function merchantKey(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -47,6 +57,26 @@ export function recordRepeatedAlert(budgetId: string, eventId: string, originalI
   db.query(
     "UPDATE email_events SET status = 'imported', parsed_json = ?, confidence = ?, actual_tx_id = ?, error = NULL, processed_at = ? WHERE id = ?",
   ).run(JSON.stringify({ ...parsed, billReview: resolved }), parsed.confidence, original?.actual_tx_id || null, new Date().toISOString(), eventId);
+}
+
+/** Preserve the user's deletion, but release claims so a later bank alert can be reviewed again. */
+export function clearDeletedTransactionLinks(budgetId: string, transactionId: string, importedId?: string | null): void {
+  // Some import responses contain no Actual id, so older events can hold our deterministic import id instead.
+  const fallbackId = importedId?.startsWith('email:') ? importedId : transactionId;
+  db.transaction(() => {
+    db.query(`
+      DELETE FROM email_alert_receipts WHERE budget_id = ? AND event_id IN (
+        SELECT id FROM email_events WHERE actual_tx_id IN (?, ?)
+      )
+    `).run(budgetId, transactionId, fallbackId);
+    db.query('DELETE FROM email_bill_matches WHERE budget_id = ? AND transaction_id = ?').run(budgetId, transactionId);
+    db.query(`
+      UPDATE email_events SET status = 'dismissed', actual_tx_id = NULL,
+        parsed_json = json_remove(parsed_json, '$.billReview'), error = NULL, processed_at = ?
+      WHERE actual_tx_id IN (?, ?)
+        AND COALESCE(json_extract(parsed_json, '$.billReview.budgetId'), ?) = ?
+    `).run(new Date().toISOString(), transactionId, fallbackId, budgetId, budgetId);
+  })();
 }
 
 export async function findBillReview(parsed: ParsedEmailTx, budgetId: string, previous?: EmailBillReview): Promise<EmailBillReview | undefined> {
@@ -113,6 +143,7 @@ export function hasBillRule(parsed: ParsedEmailTx, review: EmailBillReview, cand
 }
 
 export function linkBill(eventId: string, parsed: ParsedEmailTx, review: EmailBillReview, candidate: EmailBillCandidate, remember: boolean): boolean {
+  if (deletedTransactions.has(`${review.budgetId}:${candidate.transactionId}`)) return false;
   return db.transaction(() => {
     const claim = db.query('INSERT OR IGNORE INTO email_bill_matches (budget_id, transaction_id, event_id) VALUES (?, ?, ?)')
       .run(review.budgetId, candidate.transactionId, eventId);

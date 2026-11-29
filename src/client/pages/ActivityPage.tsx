@@ -1,6 +1,6 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, RefreshCw, Search, X } from 'lucide-react';
+import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, ActualPayee, EmailEventRecord, RecentTransaction } from '@shared/types';
 import { ApiError, apiFetch } from '../lib/api';
 import { fetchRecent, friendlyDate, localISODate, relativeTime, senderLabel } from '../lib/recent';
@@ -20,6 +20,9 @@ import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
 import { Spinner } from '@client/components/ui/spinner';
+import { SwipeRow } from '../components/SwipeRow';
+import type { ToastAction } from '../components/ui/toast';
+import { canDeleteTransaction, deleteTransaction } from '../lib/transactions';
 
 interface ActivityPageProps {
   accounts: ActualAccount[];
@@ -30,13 +33,14 @@ interface ActivityPageProps {
   dataVersion: number;
   onOpenFlow: (req: FlowRequest) => void;
   onChanged: (message: string) => void;
-  onToast: (msg: string, tone?: 'success' | 'error') => void;
+  onToast: (msg: string, tone?: 'success' | 'error', privateMessage?: string, action?: ToastAction) => void;
 }
 
 export function ActivityPage({ accounts, categories, categoryGroups, payees, baseCurrency, dataVersion, onOpenFlow, onChanged, onToast }: ActivityPageProps) {
   const { valuesHidden, formatMoney, formatSignedMoney } = useFinancialValues();
   const [events, setEvents] = useState<EmailEventRecord[]>([]);
   const [txs, setTxs] = useState<RecentTransaction[]>([]);
+  const pendingCleared = useRef(new Map<string, boolean>());
   const [loading, setLoading] = useState(true);
   const [txError, setTxError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
@@ -57,16 +61,20 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     'A transaction of SGD 12.34 was charged to your card at SAMPLE MERCHANT on 01 Jan 2026.',
   );
 
+  // Only the newest load applies its results, so a slow older one can't undo a change made since it started.
+  const loadSeq = useRef(0);
   const load = useCallback(
     async (force: boolean) => {
+      const seq = ++loadSeq.current;
       const [inbox, recent] = await Promise.allSettled([
         apiFetch<{ events: EmailEventRecord[]; pendingCount: number }>('/api/inbox'),
         fetchRecent(force),
       ]);
+      if (seq !== loadSeq.current) return;
       if (inbox.status === 'fulfilled') setEvents(inbox.value.events);
       else onToast(inbox.reason instanceof Error ? inbox.reason.message : 'Failed to load inbox', 'error');
       if (recent.status === 'fulfilled') {
-        setTxs(recent.value);
+        setTxs(recent.value.map((t) => pendingCleared.current.has(t.id) ? { ...t, cleared: pendingCleared.current.get(t.id) } : t));
         setTxError(null);
       } else {
         setTxError(recent.reason instanceof Error ? recent.reason.message : 'Could not reach Actual');
@@ -113,12 +121,12 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     }
   }
 
-  async function quickAdd(ev: EmailEventRecord) {
+  async function quickAdd(ev: EmailEventRecord, swiped = false): Promise<boolean> {
     const p = ev.parsed;
     // Unknown account, missing details or an FX estimate: open the full review instead of guessing.
     if (!p || p.amountBase === null || !p.accountId || (!p.payee && !p.transferAccountId) || p.fxEstimated) {
       onOpenFlow({ mode: 'review', event: ev });
-      return;
+      return false;
     }
     setBusyId(ev.id);
     try {
@@ -133,10 +141,14 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
           notes: p.notes || undefined,
         }),
       });
-      onChanged(p.transferAccountId ? `Transfer to ${accountName(p.transferAccountId)} recorded` : `Imported "${p.payee}"`);
+      const message = p.transferAccountId ? `Transfer to ${accountName(p.transferAccountId)} recorded` : `Imported "${p.payee}"`;
+      if (swiped) onToast(message);
+      else onChanged(message);
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) void load(false);
       onToast(err instanceof Error ? err.message : 'Import failed', 'error');
+      return false;
     } finally {
       setBusyId(null);
     }
@@ -155,16 +167,58 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
     }
   }
 
-  async function skip(ev: EmailEventRecord) {
+  async function restore(ev: EmailEventRecord) {
+    try {
+      await apiFetch(`/api/inbox/${encodeURIComponent(ev.id)}/restore`, { method: 'POST' });
+      onChanged('Restored to review');
+    } catch (err) { onToast(err instanceof Error ? err.message : 'Could not restore email', 'error'); }
+  }
+
+  // A swiped-away card leaves the list right away, so if Undo brings it back it mounts fresh instead of
+  // reusing the collapsed row.
+  function dropEvent(id: string) {
+    setEvents((list) => list.filter((e) => e.id !== id));
+  }
+
+  function skipped(ev: EmailEventRecord) {
+    onChanged('');
+    onToast('Skipped', 'success', undefined, { label: 'Undo', onClick: () => void restore(ev) });
+  }
+
+  async function skip(ev: EmailEventRecord, swiped = false): Promise<boolean> {
     setBusyId(ev.id);
     try {
       await apiFetch(`/api/inbox/${ev.id}/dismiss`, { method: 'POST' });
-      onChanged('Dismissed');
+      if (!swiped) skipped(ev);
+      return true;
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Dismiss failed', 'error');
+      return false;
     } finally {
       setBusyId(null);
     }
+  }
+
+  async function toggleCleared(t: RecentTransaction): Promise<boolean> {
+    const cleared = !t.cleared;
+    pendingCleared.current.set(t.id, cleared);
+    setTxs((rows) => rows.map((row) => row.id === t.id ? { ...row, cleared } : row));
+    try {
+      await apiFetch(`/api/transactions/${encodeURIComponent(t.id)}`, {
+        method: 'PATCH', body: JSON.stringify({ accountId: t.account, originalDate: t.date, changes: { cleared } }),
+      });
+      onChanged(cleared ? 'Marked cleared' : 'Marked uncleared');
+      return true;
+    } catch (err) {
+      setTxs((rows) => rows.map((row) => row.id === t.id ? { ...row, cleared: t.cleared } : row));
+      onToast(err instanceof Error ? err.message : 'Could not update transaction', 'error');
+      return false;
+    } finally { pendingCleared.current.delete(t.id); }
+  }
+
+  async function removeTransaction(t: RecentTransaction): Promise<boolean> {
+    try { await deleteTransaction(t); return true; }
+    catch (err) { onToast(err instanceof Error ? err.message : 'Could not delete transaction', 'error'); return false; }
   }
 
   async function runTest(e: React.FormEvent) {
@@ -386,111 +440,115 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
                       : 'Add to Actual';
           const action = 'h-11 rounded-2xl px-2 text-label disabled:opacity-50';
           return (
-            <Card
-              as="article"
-              variant="flat"
-              key={ev.id}
-              className="flex flex-col gap-3 rounded-3xl p-4"
-              style={failed ? { boxShadow: 'inset 0 0 0 1px var(--negative)' } : undefined}
-            >
-              <div className="flex items-center justify-between gap-2 text-caption" style={{ color: 'var(--text-muted)' }}>
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <Mail className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">
-                    {p?.accountRef?.label.split(' ')[0] || senderLabel(p?.originalSender || ev.sender)} · {relativeTime(ev.received_at)}
+            <SwipeRow key={ev.id} className="rounded-3xl" surface="var(--bg-surface)" disabled={busy}
+              left={{ label: 'Skip', icon: <X />, tone: 'muted', mode: 'remove', onAction: () => skip(ev, true), onComplete: () => { dropEvent(ev.id); skipped(ev); } }}
+              right={candidate ? { label: 'Review match', icon: <CalendarCheck />, tone: 'accent', mode: 'return', onAction: () => setReviewBillId(ev.id) }
+                : checkBill ? undefined : { label: 'Add', icon: <Plus />, tone: 'accent', mode: 'remove', onAction: () => quickAdd(ev, true), onComplete: () => { dropEvent(ev.id); onChanged(''); } }}>
+              <Card
+                as="article"
+                variant="flat"
+                className="flex flex-col gap-3 rounded-3xl p-4"
+                style={failed ? { boxShadow: 'inset 0 0 0 1px var(--negative)' } : undefined}
+              >
+                <div className="flex items-center justify-between gap-2 text-caption" style={{ color: 'var(--text-muted)' }}>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <Mail className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">
+                      {p?.accountRef?.label.split(' ')[0] || senderLabel(p?.originalSender || ev.sender)} · {relativeTime(ev.received_at)}
+                    </span>
                   </span>
-                </span>
-                {badge && (
-                  <Badge className="shrink-0 px-2.5 py-0.5 text-caption font-semibold tabular-nums" style={{ backgroundColor: badge.bg, color: badge.fg }}>
-                    {badge.text}
-                  </Badge>
-                )}
-              </div>
-              <div className="flex items-center gap-3">
-                <Tile colorKey={cat || payee} label={payee} transfer={Boolean(p?.transferAccountId)} />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate text-body">{payee}</span>
-                  <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-                    {p?.transferAccountId
-                      ? `Transfer · ${acct || 'account'} → ${accountName(p.transferAccountId)}`
-                      : [cat || 'Uncategorized', acct || (p?.accountRef ? null : 'No account')].filter(Boolean).join(' · ')}
-                  </span>
-                  {p?.accountRef && !p.accountId && (
-                    <Badge className="mt-1 flex max-w-full items-center gap-1 self-start whitespace-nowrap px-2 py-0.5 text-caption font-semibold" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
-                      <CreditCard className="h-3 w-3" />
-                      New: {p.accountRef.label}
+                  {badge && (
+                    <Badge className="shrink-0 px-2.5 py-0.5 text-caption font-semibold tabular-nums" style={{ backgroundColor: badge.bg, color: badge.fg }}>
+                      {badge.text}
                     </Badge>
                   )}
                 </div>
-                <div className="flex shrink-0 flex-col items-end">
-                  <span className="text-body font-semibold tabular-nums" style={{ color: (p?.amountBase ?? 0) > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                    {p?.amountBase !== null && p?.amountBase !== undefined ? formatSignedMoney(p.amountBase, baseCurrency) : '—'}
-                  </span>
-                  {!valuesHidden && p?.fxEstimated && p.amount !== null && (
-                    <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      ≈ {p.currency} {Math.abs(p.amount).toLocaleString('en-SG')}
+                <div className="flex items-center gap-3">
+                  <Tile colorKey={cat || payee} label={payee} transfer={Boolean(p?.transferAccountId)} />
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-body">{payee}</span>
+                    <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                      {p?.transferAccountId
+                        ? `Transfer · ${acct || 'account'} → ${accountName(p.transferAccountId)}`
+                        : [cat || 'Uncategorized', acct || (p?.accountRef ? null : 'No account')].filter(Boolean).join(' · ')}
                     </span>
-                  )}
-                </div>
-              </div>
-              {!valuesHidden && ev.error && (
-                <p className="text-caption font-semibold" style={{ color: 'var(--negative)' }}>
-                  {ev.error}
-                </p>
-              )}
-              {candidate && (
-                <div className="flex items-center gap-2.5 rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                  <CalendarCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
-                  <div className="min-w-0">
-                    <p className="text-body">
-                      {billReview!.candidates.length === 1 ? candidate.scheduleName + ' already posted' : 'Several posted bills match'}
-                    </p>
-                    {billReview!.candidates.length === 1 && (
-                      <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                        Posted by schedule · {friendlyDate(candidate.date)}
-                      </p>
+                    {p?.accountRef && !p.accountId && (
+                      <Badge className="mt-1 flex max-w-full items-center gap-1 self-start whitespace-nowrap px-2 py-0.5 text-caption font-semibold" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+                        <CreditCard className="h-3 w-3" />
+                        New: {p.accountRef.label}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end">
+                    <span className="text-body font-semibold tabular-nums" style={{ color: (p?.amountBase ?? 0) > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                      {p?.amountBase !== null && p?.amountBase !== undefined ? formatSignedMoney(p.amountBase, baseCurrency) : '—'}
+                    </span>
+                    {!valuesHidden && p?.fxEstimated && p.amount !== null && (
+                      <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        ≈ {p.currency} {Math.abs(p.amount).toLocaleString('en-SG')}
+                      </span>
                     )}
                   </div>
                 </div>
-              )}
-              {!candidate && checkBill && (
-                <p className="rounded-2xl p-3 text-body" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                  {billReview.waitingForBill ? 'Waiting for the scheduled bill in Actual. Kopi will check again.' : 'Check the scheduled bill or confirm this is a separate charge.'}
-                </p>
-              )}
-              {billReview?.dismissed && (
-                <div className="flex items-center justify-between gap-2 rounded-2xl py-1 pl-3 pr-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                  <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                    You said the posted bill isn’t a match.
+                {!valuesHidden && ev.error && (
+                  <p className="text-caption font-semibold" style={{ color: 'var(--negative)' }}>
+                    {ev.error}
                   </p>
-                  <Button type="button" disabled={busy} onClick={() => void decideBill(ev, 'restore')}
-                    className="min-h-11 shrink-0 rounded-xl px-3 text-label disabled:opacity-50" style={{ color: 'var(--accent-text)' }}>
-                    Undo
-                  </Button>
-                </div>
-              )}
-              <div className="grid grid-cols-4 gap-2">
-                <Button type="button" disabled={busy} onClick={() => void skip(ev)} variant="secondary" className={action}>
-                  Skip
-                </Button>
-                <Button type="button" disabled={busy} onClick={() => onOpenFlow({ mode: 'review', event: ev })} variant="secondary" className={action}>
-                  Edit
-                </Button>
-                {candidate ? (
-                  <Button type="button" disabled={busy} onClick={() => setReviewBillId(ev.id)} variant="default" className={`col-span-2 ${action}`}>
-                    Review match
-                  </Button>
-                ) : checkBill ? (
-                  <Button type="button" disabled={busy} onClick={() => void decideBill(ev, 'reject')} variant="secondary" className={`col-span-2 ${action}`}>
-                    Not a match
-                  </Button>
-                ) : (
-                  <Button type="button" disabled={busy} onClick={() => void quickAdd(ev)} variant="default" className={`col-span-2 ${action}`}>
-                    {primaryLabel}
-                  </Button>
                 )}
-              </div>
-            </Card>
+                {candidate && (
+                  <div className="flex items-center gap-2.5 rounded-2xl p-3" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                    <CalendarCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                    <div className="min-w-0">
+                      <p className="text-body">
+                        {billReview!.candidates.length === 1 ? candidate.scheduleName + ' already posted' : 'Several posted bills match'}
+                      </p>
+                      {billReview!.candidates.length === 1 && (
+                        <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                          Posted by schedule · {friendlyDate(candidate.date)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {!candidate && checkBill && (
+                  <p className="rounded-2xl p-3 text-body" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                    {billReview.waitingForBill ? 'Waiting for the scheduled bill in Actual. Kopi will check again.' : 'Check the scheduled bill or confirm this is a separate charge.'}
+                  </p>
+                )}
+                {billReview?.dismissed && (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl py-1 pl-3 pr-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                    <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                      You said the posted bill isn’t a match.
+                    </p>
+                    <Button type="button" disabled={busy} onClick={() => void decideBill(ev, 'restore')}
+                      className="min-h-11 shrink-0 rounded-xl px-3 text-label disabled:opacity-50" style={{ color: 'var(--accent-text)' }}>
+                      Undo
+                    </Button>
+                  </div>
+                )}
+                <div className="grid grid-cols-4 gap-2">
+                  <Button type="button" disabled={busy} onClick={() => void skip(ev)} variant="secondary" className={action}>
+                    Skip
+                  </Button>
+                  <Button type="button" disabled={busy} onClick={() => onOpenFlow({ mode: 'review', event: ev })} variant="secondary" className={action}>
+                    Edit
+                  </Button>
+                  {candidate ? (
+                    <Button type="button" disabled={busy} onClick={() => setReviewBillId(ev.id)} variant="default" className={`col-span-2 ${action}`}>
+                      Review match
+                    </Button>
+                  ) : checkBill ? (
+                    <Button type="button" disabled={busy} onClick={() => void decideBill(ev, 'reject')} variant="secondary" className={`col-span-2 ${action}`}>
+                      Not a match
+                    </Button>
+                  ) : (
+                    <Button type="button" disabled={busy} onClick={() => void quickAdd(ev)} variant="default" className={`col-span-2 ${action}`}>
+                      {primaryLabel}
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            </SwipeRow>
           );
         })}
       </section>
@@ -545,29 +603,33 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
             </span>
           </div>
           {g.items.map((t) => (
-            <Button
-              key={t.id}
-              type="button"
-              onClick={(event) => {
-                transactionTrigger.current = event.currentTarget;
-                setEditTx(t);
-              }}
-              className="flex w-full items-center gap-3 py-2 text-left"
-              title="Edit transaction"
-            >
-              <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-body">{t.payeeName}</span>
-                <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-                  {[t.isTransfer ? null : t.categoryName || 'Uncategorized', t.accountName, t.cleared === false ? 'uncleared' : null]
-                    .filter(Boolean)
-                    .join(' · ')}
+            <SwipeRow key={t.id} className="rounded-2xl"
+              right={!t.reconciled ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) } : undefined}
+              left={canDeleteTransaction(t) ? { label: 'Delete', icon: <Trash2 />, tone: 'negative', mode: 'reveal', onAction: () => removeTransaction(t),
+                onComplete: () => { setTxs((rows) => rows.filter((row) => row.id !== t.id)); onChanged('Transaction deleted'); } } : undefined}>
+              <Button
+                type="button"
+                onClick={(event) => {
+                  transactionTrigger.current = event.currentTarget;
+                  setEditTx(t);
+                }}
+                className="flex w-full items-center gap-3 py-2 text-left"
+                title="Edit transaction"
+              >
+                <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-body">{t.payeeName}</span>
+                  <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                    {[t.isTransfer ? null : t.categoryName || 'Uncategorized', t.accountName, t.cleared === false ? 'uncleared' : null]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
+                <span className="text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                  {formatSignedMoney(t.amount / 100, baseCurrency)}
                 </span>
-              </div>
-              <span className="text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                {formatSignedMoney(t.amount / 100, baseCurrency)}
-              </span>
-            </Button>
+              </Button>
+            </SwipeRow>
           ))}
         </section>
       ))}
@@ -597,6 +659,10 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
           payees={payees}
           baseCurrency={baseCurrency}
           onClose={closeTransactionSheet}
+          onDeleted={() => {
+            closeTransactionSheet();
+            onChanged('Transaction deleted');
+          }}
           onSaved={() => {
             closeTransactionSheet();
             onChanged('Transaction updated');

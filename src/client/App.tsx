@@ -20,7 +20,7 @@ import { Button } from '@client/components/ui/button';
 import { Toggle } from '@client/components/ui/toggle';
 import { Badge } from '@client/components/ui/badge';
 import { Spinner } from '@client/components/ui/spinner';
-import { Toaster, type ToastMessage } from '@client/components/ui/toast';
+import { Toaster, type ToastMessage, type ToastAction } from '@client/components/ui/toast';
 
 interface AuthStatus {
   needsSetup: boolean;
@@ -136,11 +136,18 @@ export function App() {
     return () => mq.removeEventListener('change', onChange);
   }, [appearance]);
 
-  const showToast = useCallback((msg: string, tone: 'success' | 'error' = 'success', privateMessage?: string) => {
-    setToast({ msg, tone, privateMessage });
-    setTimeout(() => {
-      setToast((prev) => (prev?.msg === msg ? null : prev));
-    }, 3400);
+  const showToast = useCallback((msg: string, tone: 'success' | 'error' = 'success', privateMessage?: string, action?: ToastAction) => {
+    const notification = { msg, tone, privateMessage, action };
+    setToast(notification);
+    const expire = () => {
+      // Don't pull an Undo button out from under keyboard focus; wait until focus moves on.
+      if (document.activeElement?.closest('[data-slot="toast"]')) {
+        setTimeout(expire, 1000);
+        return;
+      }
+      setToast((prev) => (prev === notification ? null : prev));
+    };
+    setTimeout(expire, action ? 6000 : 3400);
   }, []);
 
   const changeAppearance = useCallback(
@@ -608,7 +615,7 @@ export function App() {
         />
       )}
 
-      <Toaster notification={toast} />
+      <Toaster notification={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

@@ -295,6 +295,14 @@ export async function updateTransaction(
   invalidateActualCache();
 }
 
+export async function deleteTransaction(id: string): Promise<void> {
+  const { syncId } = await resolveBudgetSyncId();
+  await request(`/budgets/${encodeURIComponent(syncId)}/transactions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  invalidateActualCache();
+}
+
 export async function importTransactions(
   accountId: string,
   transactions: Array<{

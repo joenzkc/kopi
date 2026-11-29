@@ -1,19 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Toast as ToastPrimitive } from 'radix-ui';
 import { cn } from '@client/lib/utils';
 import { useFinancialValues } from '@client/lib/valueVisibility';
+import { Button } from './button';
 
-type ToastMessage = { msg: string; tone: 'success' | 'error'; privateMessage?: string };
+type ToastAction = { label: string; onClick: () => void };
+type ToastMessage = { msg: string; tone: 'success' | 'error'; privateMessage?: string; action?: ToastAction };
 
-function Toaster({ notification }: { notification: ToastMessage | null }) {
+function Toaster({ notification, onDismiss }: { notification: ToastMessage | null; onDismiss: () => void }) {
   const { valuesHidden } = useFinancialValues();
   const message = valuesHidden ? notification?.privateMessage ?? notification?.msg : notification?.msg;
   // The persistent polite region below announces each message as its text changes.
   const [announcerContainer] = useState(() => document.createDocumentFragment());
+  const [modalOpen, setModalOpen] = useState(false);
+  useEffect(() => {
+    // Toast actions must join the tab order, but never take Escape/focus priority from a sheet.
+    const update = () => setModalOpen(Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]')));
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['role'] });
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <ToastPrimitive.Provider duration={Infinity} announcerContainer={announcerContainer}>
-      {/* Keep this passive layer mounted so messages never take Escape priority from an open dialog. */}
+      {/* Keep passive notifications mounted; expose the action only outside modal sheets. */}
       <ToastPrimitive.Root
         data-slot="toast"
         forceMount
@@ -21,13 +32,19 @@ function Toaster({ notification }: { notification: ToastMessage | null }) {
         hidden={!notification}
         tabIndex={-1}
         className={cn(
-          'rounded-full px-4 py-2.5 text-label font-bold text-background shadow-lg',
+          'pointer-events-auto flex items-center gap-3 rounded-full px-4 py-2.5 text-label font-bold text-background shadow-lg',
           notification?.tone === 'error' ? 'bg-destructive' : 'bg-foreground',
         )}
       >
         <span aria-hidden="true">{message}</span>
+        {notification?.action && (
+          <Button type="button" className="-my-2 min-h-11 min-w-11 rounded-full px-2 underline underline-offset-4 focus-visible:outline-2"
+            onClick={() => { const action = notification.action; onDismiss(); action?.onClick(); }}>
+            {notification.action.label}
+          </Button>
+        )}
       </ToastPrimitive.Root>
-      <div inert>
+      <div inert={!notification?.action || modalOpen}>
         <ToastPrimitive.Viewport
           data-slot="toast-viewport"
           hotkey={[]}
@@ -41,4 +58,4 @@ function Toaster({ notification }: { notification: ToastMessage | null }) {
 }
 
 export { Toaster };
-export type { ToastMessage };
+export type { ToastMessage, ToastAction };

@@ -693,3 +693,18 @@ html {
   background: var(--border-strong);
   border-radius: 999px;
 }
+/* Swipe shortcuts keep scroll direction native and track touch without interpolation. */
+.swipe-row { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms var(--ease-out), opacity 180ms ease; min-width: 0; }
+.swipe-row[data-collapsing] { grid-template-rows: 0fr; opacity: 0; }
+.swipe-row-clip { position: relative; min-height: 0; overflow: hidden; border-radius: inherit; }
+.swipe-foreground { position: relative; touch-action: pan-y; transition: transform 260ms var(--ease-out); }
+.swipe-row[data-swiping] .swipe-foreground { transition: none; user-select: none; -webkit-user-select: none; }
+.swipe-background { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 18px; pointer-events: none; }
+.swipe-action-content { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; }
+.swipe-action-icon { display: flex; transform: scale(.9); transition: transform 140ms var(--ease-out); }
+.swipe-action-icon svg, .swipe-delete svg { width: 20px; height: 20px; }
+.swipe-action-icon[data-armed] { transform: scale(1.2); }
+.swipe-delete { position: absolute; inset-block: 0; right: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .swipe-row, .swipe-foreground, .swipe-action-icon { transition: none; }
+}

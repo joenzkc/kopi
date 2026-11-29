@@ -34,6 +34,7 @@ export function PullToRefresh({ onRefresh, disabled, children }: { onRefresh: ()
     let startX = 0;
     let tracking = false;
     let pulling = false;
+    let vertical = false;
     let distance = 0;
 
     const paint = (d: number, animate: boolean) => {
@@ -64,22 +65,30 @@ export function PullToRefresh({ onRefresh, disabled, children }: { onRefresh: ()
       }
       tracking = true;
       pulling = false;
+      vertical = false;
+      distance = 0;
       startY = e.touches[0].clientY;
       startX = e.touches[0].clientX;
     };
 
     const onMove = (e: TouchEvent) => {
       if (!tracking) return;
+      if (e.defaultPrevented || e.touches.length !== 1) { tracking = false; paint(0, true); return; }
       const dy = e.touches[0].clientY - startY;
       const dx = e.touches[0].clientX - startX;
       if (!pulling) {
-        if (dy > 6 && Math.abs(dy) > Math.abs(dx) * 1.2 && window.scrollY <= 0) pulling = true;
-        else if (Math.abs(dx) > 10 || dy < -6) tracking = false;
+        if (!vertical) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return;
+          if (Math.abs(dx) > Math.abs(dy) || dy < 0) { tracking = false; return; }
+          vertical = true;
+        }
+        if (dy > 0 && window.scrollY <= 0) pulling = true;
         if (!pulling) return;
       }
       distance = damp(dy);
       paint(distance, false);
     };
+    const onCancel = () => { tracking = false; pulling = false; distance = 0; if (!refreshingRef.current) paint(0, true); };
 
     const onEnd = () => {
       if (!tracking) return;
@@ -108,12 +117,12 @@ export function PullToRefresh({ onRefresh, disabled, children }: { onRefresh: ()
     window.addEventListener('touchstart', onStart, { passive: true });
     window.addEventListener('touchmove', onMove, { passive: true });
     window.addEventListener('touchend', onEnd, { passive: true });
-    window.addEventListener('touchcancel', onEnd, { passive: true });
+    window.addEventListener('touchcancel', onCancel, { passive: true });
     return () => {
       window.removeEventListener('touchstart', onStart);
       window.removeEventListener('touchmove', onMove);
       window.removeEventListener('touchend', onEnd);
-      window.removeEventListener('touchcancel', onEnd);
+      window.removeEventListener('touchcancel', onCancel);
     };
   }, [disabled]);
 
