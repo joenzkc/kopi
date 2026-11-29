@@ -621,6 +621,17 @@ export function App() {
         </main>
       </PullToRefresh>
 
+      {/* Fades content out behind and below the floating nav, so rows don't peek out under it. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-[29] md:hidden"
+        style={{
+          height: 'calc(max(16px, calc(env(safe-area-inset-bottom) + 8px)) + 100px)',
+          background:
+            'linear-gradient(to bottom, transparent, color-mix(in srgb, var(--bg-canvas) 85%, transparent) 45%, var(--bg-canvas) 70%)',
+        }}
+      />
+
       {/* Mobile floating pill nav */}
       <nav
         aria-label="Primary"
