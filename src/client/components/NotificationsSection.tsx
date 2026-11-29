@@ -7,6 +7,7 @@ import type {
   PushSubscriptionRecord,
 } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { getServiceWorkerRegistration, setPushWanted, urlBase64ToUint8Array } from '../lib/push';
 import { friendlyDate } from '../lib/recent';
 import { ConfirmAction } from './settings/SettingsUI';
 import { Button } from '@client/components/ui/button';
@@ -20,18 +21,6 @@ interface NotificationsSectionProps {
   onToast: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const rawData = window.atob(base64);
-  const buffer = new ArrayBuffer(rawData.length);
-  const output = new Uint8Array(buffer);
-  for (let i = 0; i < rawData.length; i++) {
-    output[i] = rawData.charCodeAt(i);
-  }
-  return output;
-}
-
 function detectIosNonStandalone(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
@@ -41,25 +30,6 @@ function detectIosNonStandalone(): boolean {
     window.matchMedia?.('(display-mode: standalone)').matches ||
     Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
   return !standalone;
-}
-
-async function getServiceWorkerRegistration(): Promise<ServiceWorkerRegistration | null> {
-  if (!('serviceWorker' in navigator)) return null;
-  const existing = await navigator.serviceWorker.getRegistration();
-  if (existing?.active) return existing;
-
-  return new Promise<ServiceWorkerRegistration | null>((resolve) => {
-    const timer = setTimeout(() => resolve(existing ?? null), 6000);
-    navigator.serviceWorker.ready
-      .then((reg) => {
-        clearTimeout(timer);
-        resolve(reg);
-      })
-      .catch(() => {
-        clearTimeout(timer);
-        resolve(existing ?? null);
-      });
-  });
 }
 
 function SwitchRow({
@@ -150,6 +120,10 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
   const isThisDeviceRegistered = Boolean(
     localEndpoint && subscriptions.some((s) => s.endpoint === localEndpoint),
   );
+  // Seen working here, so Kopi should keep it working (lib/push repairs it on each open).
+  useEffect(() => {
+    if (isThisDeviceRegistered) setPushWanted(true);
+  }, [isThisDeviceRegistered]);
 
   async function enableOnThisDevice() {
     if (!pushSupported || !isSecure || !vapidPublicKey) return;
@@ -211,6 +185,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
 
       setLocalEndpoint(json.endpoint);
       setSubscriptions(res.subscriptions);
+      setPushWanted(true);
       onToast('Push notifications enabled on this device');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to enable notifications', 'error');
@@ -237,6 +212,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
         setSubscriptions(res.subscriptions);
       }
       setLocalEndpoint(null);
+      setPushWanted(false);
       onToast('Notifications disabled on this device');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to disable notifications', 'error');
@@ -256,6 +232,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
           await existing.unsubscribe().catch(() => undefined);
         }
         setLocalEndpoint(null);
+        setPushWanted(false);
       }
       const res = await apiFetch<{ subscriptions: PushSubscriptionRecord[] }>(
         `/api/notifications/subscriptions/${encodeURIComponent(sub.id)}`,

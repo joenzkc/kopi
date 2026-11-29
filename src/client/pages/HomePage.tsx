@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronRight, Mail } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetMonthResponse, OverviewResponse, RecentTransaction, SnapshotPoint } from '@shared/types';
 import { apiFetch, formatDueBadge } from '../lib/api';
 import { fetchRecent, friendlyDate } from '../lib/recent';
+import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Tile } from '../components/Tile';
 import { EditTransactionSheet } from '../components/EditTransactionSheet';
@@ -78,9 +79,14 @@ export function HomePage({
 }: HomePageProps) {
   const { valuesHidden, formatMoney, formatPct, formatSignedMoney, formatWhole } = useFinancialValues();
   const wide = useMediaQuery(WIDE_QUERY);
-  const [data, setData] = useState<OverviewResponse | null>(null);
-  const [recent, setRecent] = useState<RecentTransaction[]>([]);
-  const [budget, setBudget] = useState<BudgetMonthResponse | null>(null);
+  // After a cold start, open on what was shown last time; load() replaces it moments later.
+  const [data, setData] = useState<OverviewResponse | null>(() => peekLaunchCache<OverviewResponse>('/api/overview')?.data ?? null);
+  const [recent, setRecent] = useState<RecentTransaction[]>(
+    () => peekLaunchCache<{ transactions: RecentTransaction[] }>('/api/transactions/recent?days=60')?.data.transactions ?? [],
+  );
+  const [budget, setBudget] = useState<BudgetMonthResponse | null>(
+    () => peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null,
+  );
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
   const editTrigger = useRef<HTMLElement | null>(null);
   const [loading, setLoading] = useState(true);

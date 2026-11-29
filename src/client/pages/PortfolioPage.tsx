@@ -9,6 +9,7 @@ import type {
   RsuSummary,
 } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { peekLaunchCache } from '../lib/launchCache';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { RsuGrantSheet } from '../components/RsuGrantSheet';
 import { RsuTrancheSheet } from '../components/RsuTrancheSheet';
@@ -53,7 +54,8 @@ function readMode(): ChangeMode {
 
 export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPageProps) {
   const { formatSignedMoney } = useFinancialValues();
-  const [data, setData] = useState<PortfolioResponse | null>(null);
+  // After a cold start, open on what was shown last time; load() replaces it moments later.
+  const [data, setData] = useState<PortfolioResponse | null>(() => peekLaunchCache<PortfolioResponse>('/api/portfolio')?.data ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { ActualAccount, ActualPayee, EnrichedSchedule, RecurConfig } from '@shared/types';
 import { apiFetch, formatDueBadge } from '../lib/api';
+import { peekLaunchCache } from '../lib/launchCache';
 import { friendlyDate, localISODate } from '../lib/recent';
 import { Sheet } from '../components/Sheet';
 import { Button } from '@client/components/ui/button';
@@ -51,7 +52,8 @@ type Preset = 'monthly' | 'biweekly' | 'weekly' | 'yearly' | 'once';
 
 export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openRequest, refreshTrigger, dataVersion }: SchedulesPageProps) {
   const { formatMoney, formatSignedMoney } = useFinancialValues();
-  const [data, setData] = useState<SchedulesRes | null>(null);
+  // After a cold start, open on what was shown last time; load() replaces it moments later.
+  const [data, setData] = useState<SchedulesRes | null>(() => peekLaunchCache<SchedulesRes>('/api/schedules')?.data ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hiddenBills, setHiddenBills] = useState<ReadonlySet<string>>(() => new Set());

@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronRight, CreditCard, Pencil, Plus, X } from 'lucide-react';
 import type { AccountLink, ActualAccount, ActualCategory } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { peekLaunchCache } from '../lib/launchCache';
 import { parseAmountCents } from '../lib/amount';
 import { Sheet } from '../components/Sheet';
 import { Tile } from '../components/Tile';
@@ -80,9 +81,11 @@ function Segmented({
 
 export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHomeAccounts, onToggleHome, onOpenAccount, editing, onChanged, onToast }: AccountsPageProps) {
   const { formatMoney } = useFinancialValues();
-  const [accounts, setAccounts] = useState<ManagedAccount[]>([]);
-  const [groups, setGroups] = useState<AccountGroup[]>([]);
-  const [loading, setLoading] = useState(true);
+  // After a cold start, open on what was shown last time; load() replaces it moments later.
+  const [launch] = useState(() => peekLaunchCache<{ accounts: ManagedAccount[]; groups?: AccountGroup[] }>('/api/accounts'));
+  const [accounts, setAccounts] = useState<ManagedAccount[]>(() => launch?.data.accounts ?? []);
+  const [groups, setGroups] = useState<AccountGroup[]>(() => launch?.data.groups ?? []);
+  const [loading, setLoading] = useState(() => !launch);
   const [error, setError] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [busy, setBusy] = useState(false);

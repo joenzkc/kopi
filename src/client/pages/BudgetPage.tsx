@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { AlertTriangle, ChevronLeft, ChevronRight, PiggyBank, Plus, Repeat } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Tile } from '../components/Tile';
 import { BudgetCategorySheet } from '../components/BudgetCategorySheet';
@@ -70,7 +71,10 @@ function isEmpty(c: BudgetCategory): boolean {
 export function BudgetPage({ baseCurrency, accounts, categories, payees, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
   const { formatMoney } = useFinancialValues();
   const [month, setMonth] = useState(currentMonthKey);
-  const [loadedData, setData] = useState<BudgetMonthResponse | null>(null);
+  // After a cold start, open on this month as shown last time; load() replaces it moments later.
+  const [loadedData, setData] = useState<BudgetMonthResponse | null>(
+    () => peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null,
+  );
   const data = loadedData?.month === month ? loadedData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

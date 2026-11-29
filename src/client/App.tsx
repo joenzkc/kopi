@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { CalendarClock, Check, ChevronLeft, House, Landmark, LineChart, ListOrdered, Pen, PiggyBank, Plus, RefreshCw, Settings, UserRound } from 'lucide-react';
 import type { ActualAccount, ActualBudget, ActualCategory, ActualCategoryGroup, ActualPayee, Appearance } from '@shared/types';
 import { apiFetch } from './lib/api';
+import { repairPushSubscription } from './lib/push';
+import { SESSION_ENDED, isRememberedSignedIn, peekLaunchCache, rememberSignedIn } from './lib/launchCache';
 import { applyAppearance, loadCachedAppearance } from './lib/theme';
 import { invalidateRecent } from './lib/recent';
 import { listenToPageHistory, pushPageHistory } from './lib/overlayHistory';
@@ -40,6 +42,19 @@ interface ActualMeta {
   categoryGroups: ActualCategoryGroup[];
   payees: ActualPayee[];
 }
+
+type KopiSettings = { baseCurrency: string; appearance?: Appearance; hiddenHomeAccounts?: string[] };
+
+const SIGNED_OUT: AuthStatus = { needsSetup: false, authenticated: false, user: null, hasPasskeys: false, webAuthnSupportedOrigin: false };
+
+/** What Kopi assumes on open when it was signed in last time, so it can show the app at once; /api/auth/status
+ *  confirms (or ends) it a moment later and fills in the rest. */
+const REMEMBERED_AUTH: AuthStatus = { ...SIGNED_OUT, authenticated: true };
+
+/** The last metadata seen, for the first render after a cold start (see lib/launchCache). */
+const launchMeta = peekLaunchCache<ActualMeta>('/api/actual/meta');
+const launchSettings = peekLaunchCache<KopiSettings>('/api/settings');
+const launchPending = peekLaunchCache<{ pendingCount: number }>('/api/inbox?status=pending_review');
 
 type NavItem = { id: AppTab; label: string; icon: React.ComponentType<{ className?: string; strokeWidth?: number }> };
 
@@ -95,23 +110,20 @@ function readLocation(): { tab: AppTab; account: AccountLocation | null } {
 }
 
 export function App() {
-  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [auth, setAuth] = useState<AuthStatus | null>(() => (isRememberedSignedIn() ? REMEMBERED_AUTH : null));
   const [initialLocation] = useState(readLocation);
   const [tab, setTab] = useState<AppTab>(initialLocation.tab);
-  const [meta, setMeta] = useState<ActualMeta>({
-    connected: false,
-    budgets: [],
-    accounts: [],
-    categories: [],
-    categoryGroups: [],
-    payees: [],
-  });
-  const [baseCurrency, setBaseCurrency] = useState('SGD');
+  const [meta, setMeta] = useState<ActualMeta>(() =>
+    launchMeta
+      ? { ...launchMeta.data, categoryGroups: launchMeta.data.categoryGroups || [] }
+      : { connected: false, budgets: [], accounts: [], categories: [], categoryGroups: [], payees: [] },
+  );
+  const [baseCurrency, setBaseCurrency] = useState(() => launchSettings?.data.baseCurrency || 'SGD');
   const [appearance, setAppearance] = useState<Appearance>(() => loadCachedAppearance());
-  const [hiddenHomeAccounts, setHiddenHomeAccounts] = useState<string[]>([]);
+  const [hiddenHomeAccounts, setHiddenHomeAccounts] = useState<string[]>(() => launchSettings?.data.hiddenHomeAccounts || []);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(() => launchPending?.data.pendingCount ?? 0);
   const [flow, setFlow] = useState<FlowRequest | null>(null);
   const [flowKey, setFlowKey] = useState(0);
   // The account whose history the Account page shows, and the tab its back link returns to.
@@ -122,7 +134,10 @@ export function App() {
   const [accountsEditing, setAccountsEditing] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   // When Actual data was last fetched; drives the "Synced 2 min ago" line in the page header.
-  const [syncedAt, setSyncedAt] = useState<number | null>(null);
+  // Starts at the saved data's age after a cold start, so the line is honest about what's on screen.
+  const [syncedAt, setSyncedAt] = useState<number | null>(() => launchMeta?.at ?? null);
+  // The last sync failed outright (no signal, server down): what's shown is from `syncedAt`.
+  const [unreachable, setUnreachable] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
@@ -208,25 +223,39 @@ export function App() {
   // --- data ---
   const loadAuth = useCallback(async () => {
     try {
-      setAuth(await apiFetch<AuthStatus>('/api/auth/status'));
+      const status = await apiFetch<AuthStatus>('/api/auth/status');
+      rememberSignedIn(status.authenticated);
+      setAuth(status);
     } catch {
-      setAuth({ needsSetup: false, authenticated: false, user: null, hasPasskeys: false, webAuthnSupportedOrigin: false });
+      // No answer (offline, server down). Signed in last time: stay in the app on the saved data, the sync line says
+      // it's offline. Otherwise there's nothing to show but sign-in.
+      if (!isRememberedSignedIn()) setAuth(SIGNED_OUT);
     }
   }, []);
 
+  // Any API call that finds the session gone (it already wiped the saved data): back to sign-in, with the real
+  // sign-in options from the server.
+  useEffect(() => {
+    const ended = () => {
+      setAuth((prev) => ({ ...(prev ?? SIGNED_OUT), authenticated: false, user: null }));
+      void loadAuth();
+    };
+    window.addEventListener(SESSION_ENDED, ended);
+    return () => window.removeEventListener(SESSION_ENDED, ended);
+  }, [loadAuth]);
+
   const loadMeta = useCallback(async () => {
     try {
-      const [m, s] = await Promise.all([
-        apiFetch<ActualMeta>('/api/actual/meta'),
-        apiFetch<{ baseCurrency: string; appearance?: Appearance; hiddenHomeAccounts?: string[] }>('/api/settings'),
-      ]);
+      const [m, s] = await Promise.all([apiFetch<ActualMeta>('/api/actual/meta'), apiFetch<KopiSettings>('/api/settings')]);
       setMeta({ ...m, categoryGroups: m.categoryGroups || [] });
       setSyncedAt(Date.now());
+      setUnreachable(false);
       setBaseCurrency(s.baseCurrency || 'SGD');
       if (s.appearance) setAppearance(s.appearance);
       setHiddenHomeAccounts(s.hiddenHomeAccounts || []);
     } catch {
-      // ignore while unauthenticated
+      // Signed out: the session handler takes over. Otherwise the sync line shows what's on screen is old.
+      setUnreachable(true);
     }
   }, []);
 
@@ -243,11 +272,45 @@ export function App() {
     void loadAuth();
   }, [loadAuth]);
 
+  // Push can go missing on a device between opens (iOS drops web apps' subscriptions, e.g. around updates), so each
+  // open checks it once things have settled, and asks for a tap only if iOS won't resubscribe without one.
   useEffect(() => {
-    if (auth?.authenticated) {
-      void loadMeta();
-      void loadPending();
+    if (!auth?.authenticated) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void repairPushSubscription().then((repair) => {
+        if (cancelled || repair.result !== 'needs-tap') return;
+        showToast('Notifications stopped on this device', 'success', undefined, {
+          label: 'Turn on',
+          onClick: () => {
+            repair
+              .retry()
+              .then(() => showToast('Notifications are back on'))
+              .catch(() => showToast("Couldn't turn notifications on. Try Settings › Notifications", 'error'));
+          },
+        });
+      });
+    }, 2500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [auth?.authenticated, showToast]);
+
+  // The first sync after opening onto saved data spins the header's refresh icon (and the line says Syncing…), so
+  // it's clear the figures on screen are about to update.
+  const launched = useRef(false);
+  useEffect(() => {
+    if (!auth?.authenticated) return;
+    const onSavedData = !launched.current && launchMeta !== null;
+    launched.current = true;
+    if (onSavedData) {
+      setSyncing(true);
+      setSpinning(true);
     }
+    void Promise.all([loadMeta(), loadPending()]).finally(() => {
+      if (onSavedData) setSyncing(false);
+    });
   }, [auth?.authenticated, loadMeta, loadPending]);
 
   const handleChanged = useCallback(
@@ -423,7 +486,16 @@ export function App() {
   const navIndex = MOBILE_NAV.findIndex((item) => item?.id === navTab);
   if (navIndex >= 0) lastNavIndex.current = navIndex;
   const shownNavIndex = navIndex >= 0 ? navIndex : lastNavIndex.current;
-  const syncLine = syncedAt === null || syncing ? 'Syncing…' : offline ? 'Actual offline' : `Synced ${sinceLabel(now - syncedAt)}`;
+  const pending = syncedAt === null || syncing;
+  // Amber when what's on screen may be out of date: Actual is down, or Kopi itself couldn't be reached.
+  const warn = !pending && (offline || unreachable);
+  const syncLine = pending
+    ? 'Syncing…'
+    : unreachable
+      ? `Offline · synced ${sinceLabel(now - syncedAt)}`
+      : offline
+        ? 'Actual offline'
+        : `Synced ${sinceLabel(now - syncedAt)}`;
 
   return (
     <div className="min-h-dvh md:flex" style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}>
@@ -438,11 +510,11 @@ export function App() {
           <div>
             <div className="text-heading">kopi</div>
             {/* Desktop's only sync status; the per-page line in the header is for phones. */}
-            <div className="flex items-center gap-1.5 text-caption tabular-nums" style={{ color: offline ? 'var(--warning)' : 'var(--text-muted)' }}>
+            <div className="flex items-center gap-1.5 text-caption tabular-nums" style={{ color: warn ? 'var(--warning)' : 'var(--text-muted)' }}>
               <span
                 aria-hidden="true"
                 className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: offline ? 'var(--warning)' : syncedAt === null ? 'var(--text-muted)' : 'var(--positive)' }}
+                style={{ backgroundColor: warn ? 'var(--warning)' : pending ? 'var(--text-muted)' : 'var(--positive)' }}
               />
               {syncLine}
             </div>
@@ -501,12 +573,12 @@ export function App() {
               <p
                 aria-hidden={tab === 'settings' || undefined}
                 className={`flex items-center gap-1.5 text-caption tabular-nums md:hidden ${tab === 'settings' ? 'invisible' : ''}`}
-                style={{ color: offline ? 'var(--warning)' : 'var(--text-muted)' }}
+                style={{ color: warn ? 'var(--warning)' : 'var(--text-muted)' }}
               >
                 <span
                   aria-hidden="true"
                   className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: offline ? 'var(--warning)' : syncedAt === null ? 'var(--text-muted)' : 'var(--positive)' }}
+                  style={{ backgroundColor: warn ? 'var(--warning)' : pending ? 'var(--text-muted)' : 'var(--positive)' }}
                 />
                 {syncLine}
               </p>
@@ -626,7 +698,10 @@ export function App() {
               onAppearanceChange={changeAppearance}
               onOpenAccounts={() => navigate('accounts')}
               onSettingsUpdated={() => void loadMeta()}
-              onLoggedOut={() => setAuth((prev) => (prev ? { ...prev, authenticated: false, user: null } : null))}
+              onLoggedOut={() => {
+                rememberSignedIn(false);
+                setAuth((prev) => (prev ? { ...prev, authenticated: false, user: null } : null));
+              }}
               onToast={showToast}
             />
           </TabPanel>

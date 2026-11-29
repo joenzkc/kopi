@@ -1,3 +1,4 @@
+import { SESSION_ENDED, rememberResponse, rememberSignedIn } from './launchCache';
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -34,9 +35,16 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
       typeof data === 'object' && data && 'error' in data
         ? String((data as { error: string }).error)
         : `Request failed (${res.status})`;
+    // The session ended (expired or signed out elsewhere). Auth routes answer 401 for a wrong password too, so
+    // only other routes count. App listens for the event and shows sign-in; saved data is wiped now.
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      rememberSignedIn(false);
+      window.dispatchEvent(new Event(SESSION_ENDED));
+    }
     throw new ApiError(msg, res.status);
   }
 
+  rememberResponse(path, init?.method, data);
   return data as T;
 }
 

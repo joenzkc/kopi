@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, ActualPayee, EmailEventRecord, RecentTransaction } from '@shared/types';
 import { ApiError, apiFetch } from '../lib/api';
+import { peekLaunchCache } from '../lib/launchCache';
 import { fetchRecent, friendlyDate, localISODate, relativeTime, senderLabel } from '../lib/recent';
 import { Sheet } from '../components/Sheet';
 import { Tile } from '../components/Tile';
@@ -38,13 +39,16 @@ interface ActivityPageProps {
 
 export function ActivityPage({ accounts, categories, categoryGroups, payees, baseCurrency, dataVersion, onOpenFlow, onChanged, onToast }: ActivityPageProps) {
   const { valuesHidden, formatMoney, formatSignedMoney } = useFinancialValues();
-  const [events, setEvents] = useState<EmailEventRecord[]>([]);
-  const [txs, setTxs] = useState<RecentTransaction[]>([]);
+  // After a cold start, open on what was shown last time; load() replaces it moments later.
+  const [launchInbox] = useState(() => peekLaunchCache<{ events: EmailEventRecord[] }>('/api/inbox'));
+  const [launchRecent] = useState(() => peekLaunchCache<{ transactions: RecentTransaction[] }>('/api/transactions/recent?days=60'));
+  const [events, setEvents] = useState<EmailEventRecord[]>(() => launchInbox?.data.events ?? []);
+  const [txs, setTxs] = useState<RecentTransaction[]>(() => launchRecent?.data.transactions ?? []);
   const pendingCleared = useRef(new Map<string, boolean>());
   // Deleted by swipe: hidden while the Undo toast is up, and for good once the delete has gone through.
   const [hiddenTx, setHiddenTx] = useState<ReadonlySet<string>>(() => new Set());
   const [restoredTx, setRestoredTx] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !launchInbox || !launchRecent);
   const [txError, setTxError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);

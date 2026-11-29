@@ -14,6 +14,11 @@ interface SWPushEvent extends SWExtendableEvent {
   data: SWPushMessageData | null;
 }
 
+interface SWPushSubscriptionChangeEvent extends SWExtendableEvent {
+  oldSubscription: PushSubscription | null;
+  newSubscription: PushSubscription | null;
+}
+
 interface SWNotificationEvent extends SWExtendableEvent {
   notification: Notification;
 }
@@ -38,6 +43,7 @@ interface SWScope {
   addEventListener(type: 'install', listener: () => void): void;
   addEventListener(type: 'activate', listener: (event: SWExtendableEvent) => void): void;
   addEventListener(type: 'push', listener: (event: SWPushEvent) => void): void;
+  addEventListener(type: 'pushsubscriptionchange', listener: (event: SWPushSubscriptionChangeEvent) => void): void;
   addEventListener(type: 'notificationclick', listener: (event: SWNotificationEvent) => void): void;
 }
 
@@ -70,16 +76,16 @@ interface KopiPushPayload {
 }
 
 sw.addEventListener('push', (event) => {
-  if (!event.data) return;
-
+  // Every push must show a notification: iOS cancels the subscription of a web app that receives pushes without
+  // showing one. So even an empty or unreadable push gets a plain Kopi notification.
   let payload: KopiPushPayload = {};
   try {
-    const parsed = event.data.json();
+    const parsed = event.data?.json();
     if (parsed && typeof parsed === 'object') {
       payload = parsed as KopiPushPayload;
     }
   } catch {
-    payload = { title: 'Kopi', body: event.data.text() };
+    payload = { title: 'Kopi', body: event.data?.text() || '' };
   }
 
   const title = payload.title || 'Kopi';
@@ -95,6 +101,27 @@ sw.addEventListener('push', (event) => {
   };
 
   event.waitUntil(sw.registration.showNotification(title, options));
+});
+
+// The browser replaced this device's subscription (it expired or was renewed): register the new one so pushes keep
+// arriving. Chrome and Firefox fire this; iOS doesn't, so the app also repairs push on open (lib/push.ts).
+sw.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      const key = event.oldSubscription?.options.applicationServerKey;
+      const sub =
+        event.newSubscription ??
+        (key ? await sw.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }) : null);
+      const json = sub?.toJSON();
+      if (!json?.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
+      await fetch('/api/notifications/subscriptions', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ endpoint: json.endpoint, keys: { p256dh: json.keys.p256dh, auth: json.keys.auth } }),
+      }).catch(() => undefined);
+    })(),
+  );
 });
 
 sw.addEventListener('notificationclick', (event) => {
