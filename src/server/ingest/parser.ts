@@ -4,6 +4,7 @@ import { getFxRate } from '../portfolio/prices';
 import type { EmailRuleRecord, ParsedEmailTx } from '../../shared/types';
 import * as actual from '../actual/client';
 import { resolvePayeeByRules } from '../actual/payeeRules';
+import { withCategoryDefaults } from '../actual/categoryRules';
 import { extractTransaction, readFields, tidyPayee } from './extract';
 import { findLink, getAutoImportAccounts } from './links';
 
@@ -230,6 +231,14 @@ export async function parseEmailTransaction(input: {
     }
   }
 
+  let linkedCategory: string | null = null;
+  if (payee && !transferAccountId) {
+    try {
+      const payees = await withCategoryDefaults(await actual.getPayees());
+      linkedCategory = payees.find((p) => !p.transfer_acct && p.name.toLowerCase() === payee.toLowerCase())?.category || null;
+    } catch { /* Actual unreachable: keep the email's category suggestion. */ }
+  }
+
   const signedAmount = amount !== null ? (direction === 'expense' ? -Math.abs(amount) : Math.abs(amount)) : null;
   let amountBase: number | null = signedAmount;
   const fxEstimated = signedAmount !== null && currency !== baseCurrency;
@@ -245,7 +254,8 @@ export async function parseEmailTransaction(input: {
     payee: payee || null,
     date: date || (input.receivedAt ? input.receivedAt.slice(0, 10) : new Date().toISOString().slice(0, 10)),
     accountId,
-    categoryId: matchedRule?.actual_category_id || null,
+    categoryId: linkedCategory || matchedRule?.actual_category_id || null,
+    categoryFromPayee: Boolean(linkedCategory),
     notes: [x.ownRef?.label, fxEstimated && signedAmount !== null ? `${currency} ${Math.abs(signedAmount).toLocaleString('en-SG')}` : null]
       .filter(Boolean)
       .join(' · ')

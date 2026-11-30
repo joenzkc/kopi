@@ -23,6 +23,7 @@ import { parseEmailTransaction } from './parser';
 import { claimBankAlert, findBillReview, linkBill, lockEmail, recordRepeatedAlert } from './billMatches';
 import { getFxRate } from '../portfolio/prices';
 import * as actual from '../actual/client';
+import { rememberPayeeCategory } from '../actual/categoryRules';
 
 export const ingestRoutes = new Hono();
 
@@ -377,9 +378,11 @@ inboxRoutes.post('/:id/approve', requireSession, withEmailLock, async (c) => {
       notes: z.string().optional(),
       /** Remember this card/account (or alert type) → accountId for next time. */
       remember: z.boolean().default(true),
+      rememberCategory: z.boolean().default(false),
     })
     .refine((d) => Boolean(d.transferAccountId) || Boolean(d.payee), { message: 'Payee is required' })
-    .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' });
+    .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' })
+    .refine((d) => !d.rememberCategory || Boolean(!d.transferAccountId && d.payee && d.categoryId), { message: 'Choose a payee and category to remember' });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || 'Invalid approval payload' }, 400);
@@ -411,6 +414,7 @@ inboxRoutes.post('/:id/approve', requireSession, withEmailLock, async (c) => {
     .slice(0, 32)}`;
 
   let txId: string = importedId;
+  if (d.rememberCategory) await rememberPayeeCategory(d.payee!, d.categoryId!);
   if (d.transferAccountId || addSeparately) {
     const transferPayee = d.transferAccountId
       ? (await actual.getPayees()).find((p) => p.transfer_acct === d.transferAccountId)

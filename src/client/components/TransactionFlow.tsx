@@ -198,6 +198,7 @@ export function TransactionFlow({
   const [accountId, setAccountId] = useState(() => (review ? review.parsed?.accountId || '' : defaultAccountId));
   const [toAccountId, setToAccountId] = useState(() => review?.parsed?.transferAccountId || '');
   const [remember, setRemember] = useState(true);
+  const [rememberCategoryFor, setRememberCategoryFor] = useState<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [date, setDate] = useState(() => review?.parsed?.date || review?.received_at.slice(0, 10) || today);
@@ -250,6 +251,10 @@ export function TransactionFlow({
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || 'Account';
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const catName = categoryId ? catMap.get(categoryId)?.name || 'Category' : 'Uncategorized';
+  const categoryLinkKey = !isTransfer && categoryId && payeeName.trim()
+    ? JSON.stringify([payeeName.trim().toLowerCase(), categoryId]) : null;
+  const rememberCategory = Boolean(categoryLinkKey && rememberCategoryFor === categoryLinkKey);
+  useEffect(() => { setRememberCategoryFor(null); }, [categoryLinkKey]);
 
   // --- keypad ---
   // Mirrors `amt` so a key press can tell whether it was refused (and shake the amount) without waiting a render.
@@ -323,12 +328,13 @@ export function TransactionFlow({
   // --- payee suggestions ---
   const lastCategoryFor = useCallback(
     (name: string): string => {
+      const p = payees.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (p?.category && catMap.has(p.category)) return p.category;
       const hit = recent.find((t) => !t.isTransfer && t.payeeName.toLowerCase() === name.toLowerCase() && t.category);
       if (hit?.category) return hit.category;
-      const p = payees.find((x) => x.name.toLowerCase() === name.toLowerCase());
-      return p?.category || '';
+      return '';
     },
-    [recent, payees],
+    [recent, payees, catMap],
   );
 
   const payeeOptions = useMemo(() => {
@@ -441,6 +447,7 @@ export function TransactionFlow({
             date,
             notes: notes.trim() || undefined,
             remember: Boolean(rememberLabel) && remember,
+            rememberCategory,
           }),
         });
       } else {
@@ -454,6 +461,7 @@ export function TransactionFlow({
             date,
             notes: notes.trim() || undefined,
             cleared,
+            rememberCategory,
           }),
         });
       }
@@ -1013,7 +1021,7 @@ export function TransactionFlow({
                     </h2>
                     {suggested && categoryId && (
                       <span className="text-caption font-semibold" style={{ color: 'var(--accent-text)' }}>
-                        {review && categoryId === (review.parsed?.categoryId || '') ? 'From email' : 'Suggested from payee'}
+                        {review && categoryId === (review.parsed?.categoryId || '') ? review.parsed?.categoryFromPayee ? 'Linked to payee' : 'From email' : 'Suggested from payee'}
                       </span>
                     )}
                   </div>
@@ -1045,6 +1053,17 @@ export function TransactionFlow({
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
+                  {categoryLinkKey && (
+                    <Label className="flex min-h-11 items-start gap-2.5 py-2 text-caption" style={{ color: 'var(--text-secondary)' }}>
+                      <Input variant="unstyled" type="checkbox" disabled={busy} checked={rememberCategory}
+                        onChange={(e) => setRememberCategoryFor(e.target.checked ? categoryLinkKey : null)}
+                        className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ accentColor: 'var(--accent)' }} />
+                      <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
+                        Always use <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> for {payeeName.trim()}
+                        <span className="mt-0.5 block" style={{ color: 'var(--text-muted)' }}>Applies to future transactions. Saved when you {review ? 'import' : 'add'} this one.</span>
+                      </span>
+                    </Label>
+                  )}
                 </section>
               )}
 

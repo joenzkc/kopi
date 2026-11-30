@@ -308,6 +308,8 @@ export interface ParsedEmailTx {
   rawPayee?: string | null;
   /** Set when an Actual rename rule mapped rawPayee to an existing payee. */
   payeeFromRule?: boolean;
+  /** Category supplied by the payee's saved category rule. */
+  categoryFromPayee?: boolean;
   /** The bank's own sender (after unwrapping a hand-forwarded email). */
   originalSender?: string;
   transactionReference?: string;

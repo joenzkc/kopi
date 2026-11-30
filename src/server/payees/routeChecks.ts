@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Hono } from 'hono';
 import type { ActualPayee, ActualTransaction, PayeeHistoryPreview } from '../../shared/types';
+import type { ActualRule } from '../actual/client';
 
 const dataDir = mkdtempSync(path.join(tmpdir(), 'kopi-payee-test-'));
 process.env.DATA_DIR = dataDir;
@@ -12,8 +13,12 @@ process.env.ACTUAL_API_URL = 'http://actual.test/v1';
 process.env.ACTUAL_BUDGET_SYNC_ID = 'budget/id';
 const { db } = await import('../db');
 const actual = await import('../actual/client');
+const { rememberPayeeCategory, withCategoryDefaults } = await import('../actual/categoryRules');
 const { payeeRoutes } = await import('./routes');
-const app = new Hono().route('/api/payees', payeeRoutes);
+const { overviewRoutes } = await import('../overview/routes');
+const { inboxRoutes } = await import('../ingest/routes');
+const { parseEmailTransaction } = await import('../ingest/parser');
+const app = new Hono().route('/api/payees', payeeRoutes).route('/api', overviewRoutes).route('/api/inbox', inboxRoutes);
 app.onError((err, c) => c.json({ error: err.message }, 500));
 const headers = { cookie: 'lp_session=test-token', 'content-type': 'application/json' };
 const now = new Date().toISOString();
@@ -27,12 +32,19 @@ let transactions: ActualTransaction[];
 let payees: ActualPayee[];
 let writes: Array<{ path: string; body: any }>;
 let failingId: string | null;
+let rules: ActualRule[];
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = new URL(String(input));
   if (init?.method && init.method !== 'GET') {
     const body = JSON.parse(String(init.body));
     writes.push({ path: url.pathname, body });
-    if (url.pathname.includes('/transactions/')) {
+    if (url.pathname.endsWith('/rules')) {
+      rules.push({ id: 'rule-id', ...body.rule });
+    } else if (url.pathname.includes('/rules/')) {
+      rules[rules.findIndex((rule) => rule.id === body.rule.id)] = body.rule;
+    } else if (url.pathname.endsWith('/transactions/import')) {
+      return Response.json({ data: { added: ['imported-id'], updated: [] } });
+    } else if (url.pathname.includes('/transactions/')) {
       const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
       if (id === failingId) return Response.json({ error: 'Unavailable' }, { status: 503 });
       Object.assign(transactions.find((tx) => tx.id === id)!, body.transaction);
@@ -48,7 +60,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(asy
     return Response.json({ data: transactions.filter((tx) => tx.account === account) });
   }
   if (url.pathname.endsWith('/payees')) return Response.json({ data: payees });
-  if (url.pathname.endsWith('/rules')) return Response.json({ data: [] });
+  if (url.pathname.endsWith('/rules')) return Response.json({ data: rules });
+  if (url.pathname.endsWith('/categories')) return Response.json({ data: [{ id: 'food', name: 'Food' }, { id: 'coffee', name: 'Coffee' }, { id: 'hidden', name: 'Hidden', hidden: true }] });
   if (url.pathname.endsWith('/accounts')) return Response.json({ data: [{ id: 'account', name: 'DBS' }, { id: 'closed', name: 'Old account', closed: true }] });
   if (url.pathname.endsWith('/budgets')) return Response.json({ data: [{ groupId: 'budget/id', name: 'Test' }] });
   throw new Error(`Unexpected Actual request: ${url}`);
@@ -70,6 +83,8 @@ beforeEach(() => {
   payees = [{ id: 'source', name: 'CCK678' }, { id: 'kopi', name: 'Kopi' }, { id: 'transfer', name: 'Transfer', transfer_acct: 'other' }];
   writes = [];
   failingId = null;
+  rules = [];
+  db.exec('DELETE FROM email_alert_receipts; DELETE FROM email_bill_matches; DELETE FROM email_events;');
 });
 afterAll(() => {
   fetchSpy.mockRestore();
@@ -171,4 +186,59 @@ test('partial update failure reports progress and a new preview excludes complet
   expect(response.status).toBe(502);
   expect(await response.json()).toMatchObject({ error: expect.stringContaining('only 1 previous transaction was confirmed updated') });
   expect((await preview()).transactions.map((tx) => tx.id)).toEqual(['z-fail']);
+});
+
+test('remembering a category reuses the payee rule and updates it instead of creating duplicates', async () => {
+  await rememberPayeeCategory('Kopi', 'food');
+  expect(rules).toHaveLength(1);
+  expect(rules[0]).toMatchObject({ stage: 'post', conditions: [{ field: 'payee', op: 'is', value: 'kopi', type: 'id' }], actions: [{ field: 'category', op: 'set', value: 'food', type: 'id' }] });
+  const writeCount = writes.length;
+  await rememberPayeeCategory('Kopi', 'food');
+  expect(writes).toHaveLength(writeCount);
+  await rememberPayeeCategory('Kopi', 'coffee');
+  expect(rules).toHaveLength(1);
+  expect(rules[0].actions[0].value).toBe('coffee');
+  expect((await withCategoryDefaults(payees)).find((p) => p.id === 'kopi')?.category).toBe('coffee');
+  expect(writes.some((write) => write.path.includes('/transactions'))).toBe(false);
+});
+
+test('category links validate the category and refuse transfers before writing', async () => {
+  for (const [name, category] of [['Kopi', 'missing'], ['Kopi', 'hidden'], ['Transfer', 'food']]) {
+    await expect(rememberPayeeCategory(name, category)).rejects.toThrow();
+  }
+  expect(writes).toEqual([]);
+});
+
+test('manual transactions remember categories only when explicitly selected', async () => {
+  const body = { accountId: 'account', date: '2026-11-28', amount: -4.8, payee: 'Kopi', categoryId: 'food' };
+  const send = (extra: object) => app.request('/api/transactions', { method: 'POST', headers, body: JSON.stringify({ ...body, ...extra }) });
+  expect((await send({})).status).toBe(201);
+  expect(rules).toEqual([]);
+  expect((await send({ rememberCategory: true })).status).toBe(201);
+  expect(rules).toHaveLength(1);
+  expect(writes.at(-1)?.body.transaction.category).toBe('food');
+  expect((await send({ rememberCategory: true, categoryId: null })).status).toBe(400);
+  expect((await send({ rememberCategory: true, transferAccountId: 'closed' })).status).toBe(400);
+});
+
+test('email approval saves the category link for the chosen payee and imported category', async () => {
+  db.query(`INSERT INTO email_events
+    (id, source, message_id, received_at, status, parsed_json, created_at)
+    VALUES ('category-email', 'bank', 'category-message', ?, 'pending_review', NULL, ?)`).run(now, now);
+  const response = await app.request('/api/inbox/category-email/approve', {
+    method: 'POST', headers,
+    body: JSON.stringify({ accountId: 'account', date: '2026-11-28', amount: -4.8, payee: 'Kopi', categoryId: 'coffee', rememberCategory: true, remember: false }),
+  });
+  expect(response.status).toBe(200);
+  expect(rules).toHaveLength(1);
+  expect(rules[0].actions[0].value).toBe('coffee');
+  expect(writes.at(-1)?.body.transactions[0]).toMatchObject({ payee_name: 'Kopi', category: 'coffee' });
+});
+
+test('future email review resolves the saved category after identifying the payee', async () => {
+  await rememberPayeeCategory('Kopi', 'coffee');
+  const { parsed } = await parseEmailTransaction({ sender: 'alerts@bank.test', subject: 'Card transaction', text: 'Merchant: Kopi\nAmount: SGD 4.80\nDate: 2026-11-30', receivedAt: now });
+  expect(parsed.payee).toBe('Kopi');
+  expect(parsed.categoryId).toBe('coffee');
+  expect(parsed.categoryFromPayee).toBe(true);
 });

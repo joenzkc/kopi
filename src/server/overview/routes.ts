@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { db, getSetting, setSetting } from '../db';
 import { requireSession } from '../auth/service';
 import * as actual from '../actual/client';
+import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
 import { localISODate } from '../dates';
 import { getEnrichedPortfolio } from '../portfolio/prices';
 import { getEnrichedSchedules } from '../schedules/routes';
@@ -167,7 +168,7 @@ overviewRoutes.get('/actual/meta', requireSession, async (c) => {
       accounts: accounts.filter((a) => !a.closed),
       categories: categories.filter((cat) => !cat.hidden),
       categoryGroups: categoryGroups.filter((g) => !g.hidden),
-      payees: payees.filter((p) => !p.transfer_acct),
+      payees: await withCategoryDefaults(payees.filter((p) => !p.transfer_acct)).catch(() => payees.filter((p) => !p.transfer_acct)),
     });
   } catch (err) {
     return c.json(
@@ -331,9 +332,11 @@ overviewRoutes.post('/transactions', requireSession, async (c) => {
       date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       notes: z.string().max(500).optional(),
       cleared: z.boolean().default(true),
+      rememberCategory: z.boolean().default(false),
     })
     .refine((d) => Boolean(d.transferAccountId) || Boolean(d.payee), { message: 'Payee is required' })
-    .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' });
+    .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' })
+    .refine((d) => !d.rememberCategory || Boolean(!d.transferAccountId && d.payee && d.categoryId), { message: 'Choose a payee and category to remember' });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || 'Invalid transaction' }, 400);
@@ -361,6 +364,7 @@ overviewRoutes.post('/transactions', requireSession, async (c) => {
     return c.json({ ok: true }, 201);
   }
 
+  if (d.rememberCategory) await rememberPayeeCategory(d.payee!, d.categoryId!);
   await actual.addTransaction(d.accountId, {
     date: d.date,
     amount: Math.round(d.amount * 100),
