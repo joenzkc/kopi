@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { RecentTransaction } from '@shared/types';
 import { apiFetch } from '../../lib/api';
 import { friendlyDate } from '../../lib/recent';
+import { categoryTransactionCache, SupersededCategoryRequest } from '../../lib/categoryTransactionCache';
 import { useFinancialValues } from '../../lib/valueVisibility';
 import { Tile } from '../Tile';
 import { Button } from '@client/components/ui/button';
@@ -11,6 +12,7 @@ const muted = { color: 'var(--text-muted)' };
 
 /** A category's transactions for one budget month, grouped by day. Rows open the transaction editor. */
 export function CategoryTransactions({
+  budgetId,
   month,
   monthName,
   categoryId,
@@ -19,6 +21,7 @@ export function CategoryTransactions({
   reloadKey,
   onSelect,
 }: {
+  budgetId: string;
   month: string;
   monthName: string;
   categoryId: string;
@@ -29,23 +32,36 @@ export function CategoryTransactions({
   onSelect: (t: RecentTransaction, trigger: HTMLElement) => void;
 }) {
   const { formatSignedMoney } = useFinancialValues();
-  const [txs, setTxs] = useState<RecentTransaction[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const revision = useSyncExternalStore(categoryTransactionCache.subscribe, categoryTransactionCache.getRevision);
+  const [result, setResult] = useState<{ revision: number; rows: RecentTransaction[] | null; error: string | null }>(() => ({
+    revision, rows: categoryTransactionCache.peek({ budgetId, month, categoryId }), error: null,
+  }));
+  const [retry, setRetry] = useState(0);
+  const txs = result.revision === revision ? result.rows : null;
+  const error = result.revision === revision ? result.error : null;
 
   useEffect(() => {
     let cancelled = false;
-    setError(null);
-    apiFetch<{ transactions: RecentTransaction[] }>(`/api/budget/${month}/categories/${encodeURIComponent(categoryId)}/transactions`)
-      .then((res) => {
-        if (!cancelled) setTxs(res.transactions);
+    const key = { budgetId, month, categoryId };
+    setResult({ revision, rows: categoryTransactionCache.peek(key), error: null });
+    categoryTransactionCache.load(key, async () => {
+      const res = await apiFetch<{ transactions: RecentTransaction[] }>(`/api/budget/${month}/categories/${encodeURIComponent(categoryId)}/transactions`);
+      return res.transactions;
+    })
+      .then((rows) => {
+        if (!cancelled) setResult({ revision, rows, error: null });
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "Couldn't load transactions");
+        if (!cancelled && !(err instanceof SupersededCategoryRequest)) {
+          setResult((previous) => previous.revision === revision
+            ? { ...previous, error: err instanceof Error ? err.message : "Couldn't load transactions" }
+            : previous);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [month, categoryId, reloadKey]);
+  }, [budgetId, month, categoryId, reloadKey, revision, retry]);
 
   const days = useMemo(() => {
     const map = new Map<string, RecentTransaction[]>();
@@ -69,9 +85,10 @@ export function CategoryTransactions({
       </div>
 
       {error && (
-        <p className="py-3 text-label" style={{ color: 'var(--negative)' }}>
-          {error}
-        </p>
+        <div className="flex items-center justify-between gap-3 py-3">
+          <p role="status" className="text-label" style={{ color: 'var(--negative)' }}>{txs ? `Showing saved transactions. ${error}` : error}</p>
+          <Button type="button" onClick={() => setRetry((value) => value + 1)} className="min-h-11 shrink-0 rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Retry</Button>
+        </div>
       )}
 
       {!txs && !error && (

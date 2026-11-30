@@ -18,6 +18,7 @@ import { Select, type SelectGroup } from '@client/components/ui/select';
 import { Alert } from '@client/components/ui/alert';
 
 interface BudgetCategorySheetProps {
+  budgetId: string;
   category: BudgetCategory | null;
   groupName: string;
   data: BudgetMonthResponse;
@@ -95,6 +96,7 @@ function AmountInput({
 }
 
 export function BudgetCategorySheet({
+  budgetId,
   category,
   groupName,
   data,
@@ -312,6 +314,8 @@ export function BudgetCategorySheet({
           {history && history.months.length > 1 && <CategoryHistory months={history.months} points={history.points} baseCurrency={baseCurrency} />}
 
           <CategoryTransactions
+            key={`${budgetId}:${data.month}:${category.id}`}
+            budgetId={budgetId}
             month={data.month}
             monthName={monthName}
             categoryId={category.id}

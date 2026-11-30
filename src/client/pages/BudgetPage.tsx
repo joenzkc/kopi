@@ -19,6 +19,7 @@ import { SegmentThumb } from '@client/components/ui/segment-thumb';
 export { ProgressBar, spentRatio };
 
 interface BudgetPageProps {
+  budgetId: string;
   baseCurrency: string;
   accounts: ActualAccount[];
   categories: ActualCategory[];
@@ -68,7 +69,7 @@ function isEmpty(c: BudgetCategory): boolean {
   return c.budgeted === 0 && c.spent === 0 && c.balance === 0;
 }
 
-export function BudgetPage({ baseCurrency, accounts, categories, payees, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
+export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payees, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
   const { formatMoney } = useFinancialValues();
   const [month, setMonth] = useState(currentMonthKey);
   // After a cold start, open on this month as shown last time; load() replaces it moments later.
@@ -647,6 +648,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
         <div className="sticky top-6">
           {editing ? (
             <BudgetCategorySheet
+              budgetId={budgetId}
               inline
               history={hist ? { months: hist.months, points: hist.months.map((_, i) => hist.categories[editing.category.id]?.[i] ?? null) } : undefined}
               key={editing.category.id}
@@ -694,6 +696,7 @@ export function BudgetPage({ baseCurrency, accounts, categories, payees, onChang
 
       {editing && (
         <BudgetCategorySheet
+          budgetId={budgetId}
           key={editing.category.id}
           category={editing.category}
           groupName={editing.groupName}

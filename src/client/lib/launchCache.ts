@@ -8,6 +8,8 @@
  * The hide-values setting still masks whatever is shown from here.
  */
 
+import { categoryTransactionCache } from './categoryTransactionCache';
+
 const PREFIX = 'kopi_launch_v1:';
 const SIGNED_IN = 'kopi_signed_in';
 
@@ -87,6 +89,7 @@ export function peekLaunchCache<T>(path: string): { data: T; at: number } | null
 }
 
 export function clearLaunchCache(): void {
+  categoryTransactionCache.suspend();
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);

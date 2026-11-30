@@ -6,6 +6,7 @@ import { repairPushSubscription } from './lib/push';
 import { SESSION_ENDED, isRememberedSignedIn, peekLaunchCache, rememberSignedIn } from './lib/launchCache';
 import { applyAppearance, loadCachedAppearance } from './lib/theme';
 import { invalidateRecent } from './lib/recent';
+import { categoryTransactionCache } from './lib/categoryTransactionCache';
 import { listenToPageHistory, pushPageHistory } from './lib/overlayHistory';
 import { AuthPage } from './pages/AuthPage';
 import { HomePage, type AppTab } from './pages/HomePage';
@@ -37,6 +38,7 @@ interface ActualMeta {
   connected: boolean;
   budgets: ActualBudget[];
   activeBudgetName?: string | null;
+  activeBudgetSyncId?: string;
   accounts: ActualAccount[];
   categories: ActualCategory[];
   categoryGroups: ActualCategoryGroup[];
@@ -248,7 +250,7 @@ export function App() {
       if (s.appearance) setAppearance(s.appearance);
       setHiddenHomeAccounts(s.hiddenHomeAccounts || []);
     } catch {
-      // Signed out: the session handler takes over. Otherwise the sync line shows what's on screen is old.
+      // Signed out: the session handler takes over. Otherwise show the offline indicator.
       setUnreachable(true);
     }
   }, []);
@@ -280,7 +282,7 @@ export function App() {
             repair
               .retry()
               .then(() => showToast('Notifications are back on'))
-              .catch(() => showToast("Couldn't turn notifications on. Try Settings â€º Notifications", 'error'));
+              .catch(() => showToast("Couldn't turn notifications on. Try Settings > Notifications", 'error'));
           },
         });
       });
@@ -382,6 +384,7 @@ export function App() {
   }, [tab]);
 
   const refreshAll = useCallback(async () => {
+    categoryTransactionCache.invalidate();
     setRefreshTrigger((n) => n + 1);
     invalidateRecent();
     setDataVersion((v) => v + 1);
@@ -412,6 +415,7 @@ export function App() {
       const data = event.data as { type?: string; tab?: string } | null;
       if (data?.type === 'kopi:navigate' && data.tab && VALID_TABS.has(data.tab as AppTab)) {
         navigate(data.tab as AppTab);
+        categoryTransactionCache.invalidate();
         invalidateRecent();
         setDataVersion((v) => v + 1);
         void loadPending();
@@ -639,7 +643,7 @@ export function App() {
             />
           </TabPanel>
           <TabPanel id="budget" active={tab} visited={visited}>
-            <BudgetPage baseCurrency={baseCurrency} accounts={meta.accounts} categories={meta.categories} payees={meta.payees} onChanged={handleChanged} refreshTrigger={refreshTrigger} dataVersion={dataVersion} onToast={showToast} />
+            <BudgetPage key={meta.activeBudgetSyncId || 'pending'} budgetId={meta.activeBudgetSyncId || ''} baseCurrency={baseCurrency} accounts={meta.accounts} categories={meta.categories} payees={meta.payees} onChanged={handleChanged} refreshTrigger={refreshTrigger} dataVersion={dataVersion} onToast={showToast} />
           </TabPanel>
           <TabPanel id="accounts" active={tab} visited={visited}>
             <AccountsPage
@@ -690,7 +694,7 @@ export function App() {
               />
             ) : (
               <p className="py-6 text-center text-body" style={{ color: 'var(--text-muted)' }}>
-                {syncedAt === null ? 'Loadingâ€¦' : 'This account is closed or no longer in Actual.'}
+                {syncedAt === null ? 'Loading…' : 'This account is closed or no longer in Actual.'}
               </p>
             )}
           </TabPanel>
@@ -798,7 +802,7 @@ export function App() {
 }
 
 /** Renders a tab once it has been visited, then keeps it mounted and hides it while inactive.
- *  The enter animation replays each time it is shown (display:none â†’ block restarts CSS animations). */
+ *  The enter animation replays each time it is shown (display:none to block restarts CSS animations). */
 function TabPanel({ id, active, visited, children }: { id: AppTab; active: AppTab; visited: ReadonlySet<AppTab>; children: React.ReactNode }) {
   if (!visited.has(id) && id !== active) return null;
   return (

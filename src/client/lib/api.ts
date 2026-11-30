@@ -1,4 +1,5 @@
-import { SESSION_ENDED, rememberResponse, rememberSignedIn } from './launchCache';
+import { SESSION_ENDED, clearLaunchCache, rememberResponse, rememberSignedIn } from './launchCache';
+import { categoryTransactionCache, changesCategoryTransactions } from './categoryTransactionCache';
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -10,15 +11,24 @@ export class ApiError extends Error {
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const budgetBefore = categoryTransactionCache.getBudgetId();
+  let switchingBudget = false;
+  if (path === '/api/settings' && init?.method?.toUpperCase() === 'PATCH' && typeof init.body === 'string') {
+    try { switchingBudget = 'budgetSyncId' in JSON.parse(init.body); } catch { /* Server validates the body. */ }
+  }
+  if (switchingBudget) clearLaunchCache();
+  const cacheRevision = categoryTransactionCache.getRevision();
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const res = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'include',
-  });
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, headers, credentials: 'include' });
+  } catch (error) {
+    if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
+    throw error;
+  }
 
   const text = await res.text();
   let data: unknown = null;
@@ -31,6 +41,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   }
 
   if (!res.ok) {
+    if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
     const msg =
       typeof data === 'object' && data && 'error' in data
         ? String((data as { error: string }).error)
@@ -44,7 +55,13 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     throw new ApiError(msg, res.status);
   }
 
-  rememberResponse(path, init?.method, data);
+  const responseCurrent = cacheRevision === categoryTransactionCache.getRevision();
+  if (changesCategoryTransactions(path, init?.method)) categoryTransactionCache.invalidate();
+  if (path === '/api/actual/meta' && data && typeof data === 'object' && 'activeBudgetSyncId' in data
+    && typeof data.activeBudgetSyncId === 'string' && responseCurrent) {
+    categoryTransactionCache.activateBudget(data.activeBudgetSyncId);
+  }
+  if (responseCurrent) rememberResponse(path, init?.method, data);
   return data as T;
 }
 
