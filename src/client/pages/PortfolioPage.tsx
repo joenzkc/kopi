@@ -211,7 +211,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
           <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">Retry</Button>
         </Card>
       )}
-      <div className="grid gap-6 md:grid-cols-2 md:items-start">
+      <div className="grid gap-6 lg:grid-cols-2 lg:items-center xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-12">
         <PortfolioHero totals={data?.totals ?? null} baseCurrency={cur} unvestedRsuValue={rsuSummary.unvestedNetValueBase} onShowRsus={showRsus} />
         <AllocationCard slices={slices} baseCurrency={cur} filter={filter} onFilter={setFilter} />
       </div>

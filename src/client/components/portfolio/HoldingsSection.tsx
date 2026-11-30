@@ -80,7 +80,7 @@ export function HoldingGroups({
   accountMap: Map<string, string>;
   onOpen: (h: EnrichedHolding) => void;
 }) {
-  const { formatMoney } = useFinancialValues();
+  const { valuesHidden, formatMoney, formatPrice } = useFinancialValues();
   const groups = HOLDING_GROUP_ORDER.filter((t) => filter === 'all' || filter === t)
     .map((type) => ({ type, rows: holdings.filter((h) => h.asset_type === type) }))
     .filter((g) => g.rows.length > 0);
@@ -97,10 +97,37 @@ export function HoldingGroups({
               </span>
             }
           />
-          <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
+          <div className="flex flex-col rounded-3xl px-4 xl:hidden" style={{ backgroundColor: 'var(--bg-surface)' }}>
             {g.rows.map((h, i) => (
               <HoldingRow key={h.id} holding={h} first={i === 0} mode={mode} baseCurrency={baseCurrency} accountMap={accountMap} onOpen={onOpen} />
             ))}
+          </div>
+          <div className="hidden rounded-3xl px-5 xl:block" style={{ backgroundColor: 'var(--bg-surface)' }}>
+            <table className="w-full table-fixed text-left text-body" aria-label={`${TYPE_META[g.type].label} holdings`}>
+              <thead style={{ color: 'var(--text-muted)' }}>
+                <tr className="border-b text-caption" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <th scope="col" className="w-[28%] py-4 pr-4 font-medium">Asset</th>
+                  <th scope="col" className="w-[18%] py-4 pr-4 font-medium">Account</th>
+                  <th scope="col" className="w-[12%] py-4 pr-4 text-right font-medium">{g.type === 'cash' ? 'Balance' : 'Quantity'}</th>
+                  <th scope="col" className="w-[13%] py-4 pr-4 text-right font-medium">Average cost</th>
+                  <th scope="col" className="w-[14%] py-4 pr-4 text-right font-medium">Value ({baseCurrency})</th>
+                  <th scope="col" className="w-[15%] py-4 text-right font-medium">{mode === 'today' ? 'Today' : 'Total return'}</th>
+                </tr>
+              </thead>
+              <tbody>{g.rows.map((h, index) => <tr key={h.id} onClick={() => onOpen(h)} className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]" style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
+                <th scope="row" className="py-2 pr-4 font-normal">
+                  <Button type="button" onClick={(event) => { event.stopPropagation(); onOpen(h); }} className="flex min-h-16 w-full items-center gap-3 rounded-lg text-left">
+                    <SymbolTile symbol={h.asset_type === 'cash' ? h.currency : h.symbol} tile={TYPE_META[h.asset_type].tile} />
+                    <span className="flex min-w-0 flex-col"><span className="truncate text-body font-semibold">{h.name || h.symbol}</span><span className="text-caption" style={{ color: 'var(--text-muted)' }}>{h.symbol}{h.stale ? ' · Cached' : ''}</span></span>
+                  </Button>
+                </th>
+                <td className="py-4 pr-4"><span className="block truncate text-label" style={{ color: 'var(--text-secondary)' }} title={h.actual_account_id ? accountMap.get(h.actual_account_id) : undefined}>{h.actual_account_id ? accountMap.get(h.actual_account_id) || 'Account unavailable' : 'Not linked'}</span></td>
+                <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{valuesHidden ? HIDDEN_VALUE : visibleUnits(h.quantity)}</td>
+                <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{h.asset_type === 'cash' ? '—' : h.avg_cost > 0 ? formatPrice(h.avg_cost, h.currency) : 'Not recorded'}</td>
+                <td className="break-words py-4 pr-4 text-right text-label font-semibold tabular-nums">{h.marketValueBase !== null ? formatMoney(h.marketValueBase, baseCurrency) : 'No quote'}</td>
+                <td className="py-4 text-right"><HoldingChange holding={h} mode={mode} baseCurrency={baseCurrency} /></td>
+              </tr>)}</tbody>
+            </table>
           </div>
         </section>
       ))}
@@ -123,7 +150,7 @@ function HoldingRow({
   accountMap: Map<string, string>;
   onOpen: (h: EnrichedHolding) => void;
 }) {
-  const { valuesHidden, formatMoney, formatPct, formatWhole } = useFinancialValues();
+  const { valuesHidden, formatMoney } = useFinancialValues();
   const isCash = h.asset_type === 'cash';
   const linkedName = h.actual_account_id ? accountMap.get(h.actual_account_id) || 'Linked' : null;
 
@@ -135,22 +162,6 @@ function HoldingRow({
         ? h.notes
         : 'Cash'
     : `${qty} ${h.asset_type === 'crypto' ? h.symbol : 'sh'}`;
-
-  const signedWhole = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatWhole(Math.abs(n), cur)}`;
-  let sub: { text: string; color: string };
-  if (isCash) {
-    sub = { text: h.currency, color: 'var(--text-muted)' };
-  } else if (mode === 'today') {
-    sub =
-      h.dayChangeBase !== null && h.change24hPct !== null
-        ? { text: `${signedWhole(h.dayChangeBase)} · ${formatPct(h.change24hPct)}`, color: changeColor(h.change24hPct) }
-        : { text: '—', color: 'var(--text-muted)' };
-  } else {
-    sub =
-      h.unrealizedPnlBase !== null && h.avg_cost > 0
-        ? { text: `${signedWhole(h.unrealizedPnlBase)} · ${formatPct(h.unrealizedPnlPct)}`, color: changeColor(h.unrealizedPnlBase) }
-        : { text: 'No cost basis', color: 'var(--text-muted)' };
-  }
 
   return (
     <Button
@@ -182,10 +193,25 @@ function HoldingRow({
       </span>
       <span className="flex shrink-0 flex-col items-end">
         <span className="text-body font-semibold tabular-nums">{h.marketValueBase !== null ? formatMoney(h.marketValueBase, cur) : 'No quote'}</span>
-        <span className="text-caption tabular-nums" style={{ color: sub.color }}>
-          {sub.text}
-        </span>
+        <HoldingChange holding={h} mode={mode} baseCurrency={cur} />
       </span>
     </Button>
   );
+}
+
+function HoldingChange({ holding: h, mode, baseCurrency }: { holding: EnrichedHolding; mode: ChangeMode; baseCurrency: string }) {
+  const { formatPct, formatWhole } = useFinancialValues();
+  const signedWhole = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatWhole(Math.abs(n), baseCurrency)}`;
+  let text = h.asset_type === 'cash' ? h.currency : '—';
+  let color = 'var(--text-muted)';
+  if (h.asset_type !== 'cash' && mode === 'today' && h.dayChangeBase !== null && h.change24hPct !== null) {
+    text = `${signedWhole(h.dayChangeBase)} · ${formatPct(h.change24hPct)}`;
+    color = changeColor(h.change24hPct);
+  } else if (h.asset_type !== 'cash' && mode === 'all') {
+    if (h.unrealizedPnlBase !== null && h.avg_cost > 0) {
+      text = `${signedWhole(h.unrealizedPnlBase)} · ${formatPct(h.unrealizedPnlPct)}`;
+      color = changeColor(h.unrealizedPnlBase);
+    } else text = 'No cost basis';
+  }
+  return <span className="text-caption tabular-nums" style={{ color }}>{text}</span>;
 }

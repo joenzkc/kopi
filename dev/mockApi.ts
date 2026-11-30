@@ -1,0 +1,203 @@
+/** In-memory API for the real App entrypoint. Installed only by vite --mode mock. */
+import type { Plugin } from 'vite';
+import type { EnrichedHolding, PortfolioResponse, OverviewResponse, BudgetMonthResponse } from '../src/shared/types';
+import { DEFAULT_APPEARANCE } from '../src/shared/types';
+import { combinePurchase, sameInstrument } from '../src/shared/portfolio';
+const accounts = [
+  { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
+  { id: 'sample-broker', name: 'Sample brokerage', offbudget: true, closed: false, workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
+];
+const makeHolding = (id: string, symbol: string, name: string, type: 'stock' | 'etf' | 'crypto', quantity: number, price: number): EnrichedHolding => ({
+  id, symbol, name, asset_type: type, provider_id: type === 'crypto' ? 'tether' : symbol, quantity, avg_cost: type === 'etf' ? 100 : 0,
+  currency: 'USD', actual_account_id: 'sample-broker', notes: '', updated_at: new Date().toISOString(), price, priceCurrency: 'USD',
+  change24hPct: type === 'crypto' ? -0.01 : 0.65, fxRateToBase: 1.29, marketValueNative: quantity * price, marketValueBase: quantity * price * 1.29,
+  costBasisBase: type === 'etf' ? quantity * 100 * 1.29 : 0, unrealizedPnlBase: type === 'etf' ? quantity * (price - 100) * 1.29 : null,
+  unrealizedPnlPct: type === 'etf' ? price - 100 : null, dayChangeBase: type === 'etf' ? 12.35 : -0.02, fetchedAt: new Date().toISOString(), stale: false,
+});
+let holdings = [
+  { ...makeHolding('sample-stock', 'AAPL', 'Apple', 'stock', 10, 200), avg_cost: 150 },
+  makeHolding('sample-etf', 'VWRA.L', 'Vanguard FTSE All-World ETF', 'etf', 20, 135),
+  makeHolding('sample-usdt', 'USDT', 'Tether', 'crypto', 168.31, 0.99923),
+];
+const searches = [
+  { symbol: 'VWRA.L', name: 'Vanguard FTSE All-World ETF', asset_type: 'etf', provider_id: 'VWRA.L', currency: 'USD', exchange: 'LSE' },
+  { symbol: 'AAPL', name: 'Apple', asset_type: 'stock', provider_id: 'AAPL', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'USDT', name: 'Tether', asset_type: 'crypto', provider_id: 'tether', currency: 'USD' },
+  { symbol: 'BTC', name: 'Bitcoin', asset_type: 'crypto', provider_id: 'bitcoin', currency: 'USD' },
+];
+const requests: unknown[] = [];
+const receipts = new Map<string, unknown>();
+
+function portfolio() {
+  holdings = holdings.map((h) => {
+    const price = h.asset_type === 'cash' ? 1 : h.price || 135;
+    const fxRateToBase = h.currency === 'SGD' ? 1 : 1.29;
+    const nativeValue = h.quantity * price;
+    const cost = h.quantity * h.avg_cost * fxRateToBase;
+    return { ...h, priceCurrency: h.currency, fxRateToBase, marketValueNative: nativeValue, marketValueBase: nativeValue * fxRateToBase, costBasisBase: cost, unrealizedPnlBase: h.avg_cost > 0 ? nativeValue * fxRateToBase - cost : null, unrealizedPnlPct: cost > 0 ? (nativeValue * fxRateToBase - cost) / cost * 100 : null, dayChangeBase: h.change24hPct === null ? null : nativeValue * fxRateToBase * h.change24hPct / 100 };
+  });
+  const byType = { stock: 0, etf: 0, crypto: 0, rsu: 0, cash: 0 };
+  for (const h of holdings) byType[h.asset_type] += h.marketValueBase || 0;
+  const costBasisBase = holdings.reduce((sum, h) => sum + h.costBasisBase, 0);
+  const unrealizedPnlBase = holdings.reduce((sum, h) => sum + (h.unrealizedPnlBase || 0), 0);
+  const marketValueBase = Object.values(byType).reduce((a, b) => a + b, 0);
+  const dayChangeBase = holdings.reduce((sum, h) => sum + (h.dayChangeBase || 0), 0);
+  return {
+    baseCurrency: 'SGD', holdings, rsuGrants: [],
+    rsuSummary: { grantCount: 0, heldValueBase: 0, includedHeldValueBase: 0, unvestedGrossValueBase: 0, unvestedNetValueBase: 0, next12mGrossValueBase: 0, next12mNetValueBase: 0, nextVest: null, upcomingTranches: [], byYear: [] },
+    totals: { marketValueBase, costBasisBase, unrealizedPnlBase, unrealizedPnlPct: costBasisBase > 0 ? unrealizedPnlBase / costBasisBase * 100 : 0, dayChangeBase, dayChangePct: marketValueBase > dayChangeBase ? dayChangeBase / (marketValueBase - dayChangeBase) * 100 : 0, byType },
+    fxRates: { USD: 1.29, SGD: 1 }, refreshedAt: new Date().toISOString(),
+  } as PortfolioResponse;
+}
+async function dispatch(input: string, init: RequestInit = {}): Promise<Response> {
+  const url = new URL(input, 'http://kopi.mock');
+  if (url.pathname === '/api/portfolio/search') {
+    const q = (url.searchParams.get('q') || '').toLowerCase();
+    return Response.json({ results: searches.filter((h) => h.asset_type === url.searchParams.get('type') && `${h.name} ${h.symbol}`.toLowerCase().includes(q)) });
+  }
+  if (url.pathname === '/api/portfolio') return Response.json(portfolio());
+  if (/^\/api\/portfolio\/holdings\/[^/]+\/history$/.test(url.pathname)) {
+    if (url.searchParams.has('chart-error')) return Response.json({ error: 'Sample chart unavailable. Your holdings are still shown below.' }, { status: 502 });
+    const range = url.searchParams.get('range') || '1M';
+    const days = ({ '1D': 1, '1W': 7, '1M': 30, '1Y': 365 } as Record<string, number>)[range] || 30;
+    const h = holdings.find((holding) => holding.id === url.pathname.split('/')[4]) || holdings[0];
+    const finish = Date.now();
+    const endPrice = h.price || 135;
+    const points = Array.from({ length: 80 }, (_, index) => ({ time: finish - days * 86400000 * (79 - index) / 79, price: endPrice * (1 - (79 - index) * 0.0006 + Math.sin(index * 0.73) * 0.006 + Math.sin(index * 0.2) * 0.01) }));
+    return Response.json({ range, currency: h.currency, points, source: h.asset_type === 'crypto' ? 'CoinGecko' : 'Yahoo Finance', fetchedAt: new Date().toISOString(), stale: false });
+  }
+  if (url.pathname === '/api/portfolio/holdings/purchase') {
+    const data = JSON.parse(String(init?.body));
+    if (receipts.has(data.request_id)) return Response.json(receipts.get(data.request_id));
+    const existing = holdings.find((h) => h.id === data.holding_id);
+    if (existing && (existing.quantity !== data.previous_quantity || existing.avg_cost !== data.previous_average_cost)) return Response.json({ error: 'Your holding changed. Review the new average cost.' }, { status: 409 });
+    if (existing && existing.avg_cost === 0 && data.opening_average_cost === undefined) return Response.json({ error: 'Enter the current average cost.' }, { status: 400 });
+    if (!existing && holdings.some((h) => sameInstrument(h, data) && h.actual_account_id === data.actual_account_id)) return Response.json({ error: 'A holding already exists. Refresh and review it.' }, { status: 409 });
+    const combined = combinePurchase(existing?.quantity || 0, existing?.avg_cost || data.opening_average_cost || 0, data.quantity, data.price, data.fees);
+    const holdingId = existing?.id || `sample-purchase-${requests.length + 1}`;
+    requests.push({ method: 'POST', ...data });
+    if (existing) holdings = holdings.map((h) => h.id === holdingId ? { ...h, quantity: combined.quantity, avg_cost: combined.averageCost } : h);
+    else holdings.push({ ...makeHolding(holdingId, data.symbol, data.name, data.asset_type, combined.quantity, data.price), ...data, id: holdingId, quantity: combined.quantity, avg_cost: combined.averageCost });
+    const result = { holdingId, quantity: combined.quantity, averageCost: combined.averageCost, currency: data.currency, addedToExisting: Boolean(existing) };
+    receipts.set(data.request_id, result);
+    return Response.json(result);
+  }
+  if (url.pathname.startsWith('/api/portfolio/holdings')) {
+    const data = init?.body ? JSON.parse(String(init.body)) : {};
+    requests.push({ method: init?.method, ...data });
+    const id = url.pathname.split('/')[4];
+    if (init?.method === 'DELETE') holdings = holdings.filter((h) => h.id !== id);
+    else {
+      const previous = holdings.find((h) => h.id === id) || holdings[0];
+      const next = { ...previous, ...data, id: id || `sample-added-${requests.length}` };
+      if (id) holdings = holdings.map((h) => h.id === id ? next : h);
+      else holdings = [...holdings, next];
+    }
+    return Response.json({ ok: true });
+  }
+  if (url.pathname === '/api/portfolio/sync-actual') return Response.json({ synced: [], message: 'Dev preview only. No account balances were changed.' });
+  return shellResponse(url, init);
+};
+const budgets = [{ id: 'sample-budget', cloudFileId: 'sample-budget', groupId: 'sample-budget', name: 'Sample budget' }];
+const categories = [{ id: 'sample-food', name: 'Food', group_id: 'sample-living' }];
+const categoryGroups = [{ id: 'sample-living', name: 'Living', categories }];
+const payees = [{ id: 'sample-kopi', name: 'Kopi', category: 'sample-food' }];
+let settings = {
+  baseCurrency: 'SGD', budgetSyncId: 'sample-budget', appearance: DEFAULT_APPEARANCE,
+  hiddenHomeAccounts: [] as string[], defaultEmailAccountId: '', webhookSecret: 'sample-only',
+};
+const transactions = [{
+  id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
+  date: new Date().toISOString().slice(0, 10), amount: -850, payee: 'sample-kopi', payeeName: 'Kopi',
+  category: 'sample-food', categoryName: 'Food', cleared: true, isTransfer: false, notes: '',
+}];
+
+function shellResponse(url: URL, init: RequestInit): Response {
+  const route = url.pathname;
+  const method = init.method || 'GET';
+  if (route === '/api/health') return Response.json({ ok: true, mock: true });
+  if (route === '/api/auth/status') return Response.json({
+    needsSetup: false, authenticated: true, user: { id: 'sample-user', username: 'Sample' },
+    hasPasskeys: false, webAuthnSupportedOrigin: false,
+  });
+  if (route === '/api/settings') {
+    if (method === 'PATCH') settings = { ...settings, ...JSON.parse(String(init.body)) };
+    return Response.json(settings);
+  }
+  // No unhandled API request can fall through to a real backend.
+  if (method !== 'GET') return Response.json({ error: 'This action is unavailable with sample data.' }, { status: 400 });
+  if (route === '/api/actual/meta') return Response.json({
+    connected: true, budgets, activeBudgetSyncId: 'sample-budget', activeBudgetName: 'Sample budget',
+    accounts, categories, categoryGroups, payees,
+  });
+  if (route === '/api/overview') {
+    const p = portfolio();
+    const investments = p.totals.marketValueBase;
+    const actualCash = accounts[0].workingBalance / 100;
+    return Response.json({
+      baseCurrency: 'SGD', actualConnected: true, budgetName: 'Sample budget', budgetSyncId: 'sample-budget',
+      netWorth: { total: actualCash + investments, actualCash, actualOffBudgetUnlinked: 0, investments,
+        dayChangeBase: p.totals.dayChangeBase, dayChangePct: p.totals.dayChangePct },
+      accounts: accounts.map((a) => ({ ...a, ...(a.offbudget ? { linkedPortfolioValue: investments } : {}) })),
+      accountGroups: [], upcomingSchedules: [], pendingInboxCount: 0, snapshots: [], refreshedAt: new Date().toISOString(),
+    } satisfies OverviewResponse);
+  }
+  if (route === '/api/budget') {
+    const month = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
+    return Response.json({
+      month, months: [month], toBudget: 100000, totalBudgeted: 60000, totalSpent: 850, totalBalance: 59150,
+      totalIncome: 160000, overspentCount: 0,
+      groups: [{ id: 'sample-living', name: 'Living', isIncome: false, budgeted: 60000, spent: 850,
+        balance: 59150, received: 0,
+        categories: [{ id: 'sample-food', name: 'Food', budgeted: 60000, spent: 850, balance: 59150, carryover: false }] }],
+    } satisfies BudgetMonthResponse);
+  }
+  if (route === '/api/budget/history') return Response.json({ months: [], categories: {} });
+  if (route === '/api/accounts') return Response.json({
+    accounts: accounts.map((a) => ({ ...a, autoImport: false, links: [], linkedHoldings: holdings.filter((h) => h.actual_account_id === a.id).length })),
+    groups: [],
+  });
+  if (route === '/api/transactions/recent' || /^\/api\/accounts\/[^/]+\/transactions$/.test(route)) {
+    return Response.json({ transactions: transactions.filter((t) => !route.startsWith('/api/accounts/') || t.account === route.split('/')[3]) });
+  }
+  if (route === '/api/inbox') return Response.json({ events: [], pendingCount: 0 });
+  if (route === '/api/inbox/summary') return Response.json({ lastReceivedAt: null, lastSender: null, total: 0, pending: 0, imported: 0, senders: [] });
+  if (route === '/api/schedules') return Response.json({ schedules: [], summary: { activeCount: 0, dueSoonCount: 0, monthlyOutflowCents: 0, monthlyInflowCents: 0, monthlyNetCents: 0 } });
+  if (route === '/api/email-rules') return Response.json({ rules: [] });
+  if (route === '/api/auth/passkeys') return Response.json({ passkeys: [] });
+  if (route === '/api/auth/sessions') return Response.json({ sessions: [] });
+  if (route === '/api/auth/api-keys') return Response.json({ keys: [] });
+  if (route === '/api/notifications/status') return Response.json({
+    vapidPublicKey: '', prefs: { enabled: false, emailTransactions: false, emailMode: 'all', scheduledPosted: false }, subscriptions: [],
+  });
+  return Response.json({ error: 'This action is unavailable with sample data.' }, { status: 404 });
+}
+
+export function mockApi(): Plugin {
+  return {
+    name: 'kopi-sample-api',
+    apply: 'serve',
+    transformIndexHtml(html) {
+      return html.replace('<title>Kopi</title>', '<title>Kopi · Sample data</title>');
+    },
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url?.startsWith('/api/')) return next();
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) chunks.push(Buffer.from(chunk));
+          const body = Buffer.concat(chunks).toString('utf8');
+          const response = await dispatch(req.url, { method: req.method, ...(body ? { body } : {}) });
+          res.statusCode = response.status;
+          response.headers.forEach((value, name) => res.setHeader(name, value));
+          res.setHeader('Cache-Control', 'no-store');
+          res.end(await response.text());
+        } catch {
+          res.statusCode = 500;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ error: 'Could not update the sample data.' }));
+        }
+      });
+    },
+  };
+}

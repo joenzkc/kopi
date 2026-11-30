@@ -1,10 +1,11 @@
 {
   "name": "kopi",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev:client": "vite",
+    "dev:mock": "vite --mode mock --host 0.0.0.0 --strictPort",
     "dev:server": "bun --watch src/server/index.ts",
     "build:client": "vite build",
     "typecheck:client": "tsc --noEmit -p tsconfig.json",

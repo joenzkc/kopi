@@ -10,6 +10,12 @@ A calm, lightweight personal finance PWA built with **Hono on Bun**, **SQLite (`
 - **Scheduled Transactions Manager:** Mobile-friendly recurring bill/income creation, editing, upcoming timeline, and 1-tap **Post Now**.
 - **Public-HTTPS Auth:** Single-owner Argon2id password + WebAuthn Passkeys (Face ID / Touch ID), `HttpOnly` sessions, scoped API keys, and HMAC-SHA256 webhook verification.
 
+## Try the full app with sample data
+
+Run `npm run dev:mock`, then open `http://localhost:5173/?tab=invest` (or use your computer's network address on your phone). This runs the normal app, navigation, charts and holding forms with an in-memory sample API. Purchases and edits stay in the sample server; restarting it resets them. Unhandled API actions return a sample-mode error and never reach Actual or a production backend.
+
+The mock API is enabled only by Vite's `mock` development mode. Production builds and `npm run dev:client` use the normal API.
+
 ## Self-Hosting with Docker Compose
 Kopi joins the Docker network of your Actual Budget stack (`actual-budget_default` in `docker-compose.yaml`; change it if your stack's folder has a different name) so it can reach `actual-http-api`.
 

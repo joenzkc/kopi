@@ -88,7 +88,7 @@ const PAGE_WIDTH: Record<AppTab, string> = {
   activity: 'max-w-3xl',
   budget: 'max-w-3xl xl:max-w-[90rem]',
   accounts: 'max-w-3xl',
-  invest: 'max-w-3xl',
+  invest: 'max-w-3xl xl:max-w-[90rem]',
   bills: 'max-w-3xl',
   settings: 'max-w-3xl',
   account: 'max-w-3xl xl:max-w-[90rem]',

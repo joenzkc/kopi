@@ -63,16 +63,17 @@ export function AssetDetailView({ holding, positions, accounts, baseCurrency, on
   return <div className="flex flex-col gap-6">
     <Button type="button" onClick={onBack} className="-ml-2 flex min-h-11 items-center gap-1 self-start rounded-lg px-2 text-label" style={{ color: 'var(--text-secondary)' }}><ChevronLeft aria-hidden="true" className="h-4 w-4" />Investments</Button>
     <header className="flex items-center gap-3"><SymbolTile symbol={holding.symbol} tile={TYPE_META[holding.asset_type].tile} /><div className="min-w-0"><h2 className="break-words text-heading">{holding.name}</h2><p className="break-words text-caption" style={{ color: 'var(--text-muted)' }}>{holding.symbol}</p></div></header>
-    <section aria-label="Price chart" className="flex flex-col gap-3">
+    <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)] xl:gap-10">
+    <section aria-label="Price chart" className="flex min-w-0 flex-col gap-3">
       <div className="flex min-h-24 flex-col gap-1">
         <p className="text-display tabular-nums">{selected ? formatPrice(selected.price, quoteCurrency) : holding.price !== null ? formatPrice(holding.price, holding.priceCurrency) : 'Price unavailable'}</p>
         {active !== null && selected ? <p className="text-label" style={{ color: 'var(--text-muted)' }}>{new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(selected.time)}</p>
           : change !== null && first ? <p className="text-label tabular-nums" style={{ color: ink }}>{change >= 0 ? '+' : '−'}{formatPrice(Math.abs(change), quoteCurrency)} ({formatPct(change / first.price * 100)}) over this {labels[range]}</p> : null}
         {history && last && active === null && <p className="text-caption" style={{ color: 'var(--text-muted)' }}>As of {new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(last.time)}</p>}
       </div>
-      {loading ? <Skeleton className="h-60 rounded-2xl" /> : error ? <div className="flex min-h-60 flex-col items-center justify-center gap-3 rounded-2xl p-5 text-center" style={{ backgroundColor: 'var(--bg-surface)' }}><p role="status" className="text-body" style={{ color: 'var(--text-muted)' }}>{error}</p><Button type="button" variant="secondary" onClick={() => setRetry((value) => value + 1)} className="min-h-11 rounded-xl px-4 text-label">Retry chart</Button></div>
+      {loading ? <Skeleton className="h-60 rounded-2xl xl:h-96" /> : error ? <div className="flex min-h-60 flex-col items-center justify-center gap-3 rounded-2xl p-5 text-center xl:min-h-96" style={{ backgroundColor: 'var(--bg-surface)' }}><p role="status" className="text-body" style={{ color: 'var(--text-muted)' }}>{error}</p><Button type="button" variant="secondary" onClick={() => setRetry((value) => value + 1)} className="min-h-11 rounded-xl px-4 text-label">Retry chart</Button></div>
         : points.length >= 2 ? <div>
-          <svg viewBox="0 0 640 240" preserveAspectRatio="none" className="focus-ring h-60 w-full rounded-xl outline-none" style={{ touchAction: 'pan-y' }}
+          <svg viewBox="0 0 640 240" preserveAspectRatio="none" className="focus-ring h-60 w-full rounded-xl outline-none xl:h-96" style={{ touchAction: 'pan-y' }}
             role="slider" tabIndex={0} aria-label="Price history. Use the left and right arrow keys to explore prices."
             aria-valuemin={0} aria-valuemax={points.length - 1} aria-valuenow={active ?? points.length - 1}
             aria-valuetext={selected ? `${formatPrice(selected.price, quoteCurrency)}, ${new Date(selected.time).toLocaleString('en-SG')}` : undefined}
@@ -99,7 +100,7 @@ export function AssetDetailView({ holding, positions, accounts, baseCurrency, on
       <div role="group" aria-label="Chart period" className="flex gap-2">{periods.map((period) => <Button key={period} type="button" aria-pressed={range === period} onClick={() => setRange(period)} className="min-h-11 min-w-11 rounded-lg px-3 text-label" style={{ color: range === period ? 'var(--accent-text)' : 'var(--text-muted)', backgroundColor: range === period ? 'var(--bg-subtle)' : undefined }}>{period}</Button>)}</div>
       {history && <p className="text-caption" style={{ color: 'var(--text-muted)' }}>Prices in {history.currency} · {history.source}{history.stale ? ' · Cached history' : ''}</p>}
     </section>
-    <section aria-label="Your holdings" className="flex flex-col gap-4">
+    <section aria-label="Your holdings" className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-8">
       <h3 className="text-heading">Your holdings</h3>
       {positions.length ? <div className="divide-y rounded-2xl px-4" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>{positions.map((position) => <div key={position.id} className="flex flex-col gap-3 py-4" style={{ borderColor: 'var(--border-subtle)' }}>
         <div className="flex items-center justify-between gap-3"><h4 className="min-w-0 break-words text-body font-semibold">{accountName(position.actual_account_id)}</h4><Button type="button" onClick={() => onEdit(position)} aria-label={`Edit holding in ${accountName(position.actual_account_id)}`} className="-my-2 min-h-11 shrink-0 rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Edit</Button></div>
@@ -109,5 +110,6 @@ export function AssetDetailView({ holding, positions, accounts, baseCurrency, on
       </div>)}</div> : <p className="text-body" style={{ color: 'var(--text-muted)' }}>You do not currently hold this asset.</p>}
       <Button type="button" variant="default" onClick={() => onAdd(positions[0] || holding)} className="flex min-h-12 items-center justify-center gap-2 rounded-2xl px-4 text-body"><Plus aria-hidden="true" className="h-4 w-4" />{holding.asset_type === 'crypto' ? 'Add crypto' : 'Add stock'}</Button>
     </section>
+    </div>
   </div>;
 }
