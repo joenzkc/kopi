@@ -99,18 +99,43 @@ async function dispatch(input: string, init: RequestInit = {}): Promise<Response
   return shellResponse(url, init);
 };
 const budgets = [{ id: 'sample-budget', cloudFileId: 'sample-budget', groupId: 'sample-budget', name: 'Sample budget' }];
-const categories = [{ id: 'sample-food', name: 'Food', group_id: 'sample-living' }];
-const categoryGroups = [{ id: 'sample-living', name: 'Living', categories }];
+const categories = [
+  { id: 'sample-food', name: 'Food', group_id: 'sample-living' },
+  { id: 'sample-transport', name: 'Transport', group_id: 'sample-living' },
+  { id: 'sample-shopping', name: 'Shopping', group_id: 'sample-lifestyle' },
+];
+const categoryGroups = [{ id: 'sample-living', name: 'Essentials', categories: categories.slice(0, 2) }, { id: 'sample-lifestyle', name: 'Lifestyle', categories: categories.slice(2) }];
 const payees = [{ id: 'sample-kopi', name: 'Kopi', category: 'sample-food' }];
 let settings = {
   baseCurrency: 'SGD', budgetSyncId: 'sample-budget', appearance: DEFAULT_APPEARANCE,
   hiddenHomeAccounts: [] as string[], defaultEmailAccountId: '', webhookSecret: 'sample-only',
 };
+const sampleNow = new Date();
+const sampleDate = sampleNow.getFullYear() + '-' + String(sampleNow.getMonth() + 1).padStart(2, '0') + '-' + String(sampleNow.getDate()).padStart(2, '0');
 const transactions = [{
   id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
-  date: new Date().toISOString().slice(0, 10), amount: -850, payee: 'sample-kopi', payeeName: 'Kopi',
+  date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
   category: 'sample-food', categoryName: 'Food', cleared: true, isTransfer: false, notes: '',
 }];
+
+const budgetMonths = new Map<string, { toBudget: number; categories: Array<{ id: string; budgeted: number; spent: number; balance: number; carryover: boolean }> }>();
+function sampleBudget(month: string): BudgetMonthResponse {
+  if (!budgetMonths.has(month)) budgetMonths.set(month, { toBudget: 6970, categories: [
+    { id: 'sample-food', budgeted: 20000, spent: 39919, balance: -15202, carryover: false },
+    { id: 'sample-transport', budgeted: 12000, spent: 4230, balance: 7770, carryover: false },
+    { id: 'sample-shopping', budgeted: 30000, spent: 7500, balance: 22500, carryover: false },
+  ] });
+  const state = budgetMonths.get(month)!;
+  const groups = categoryGroups.map((group) => {
+    const rows = group.categories.map((category) => ({ ...state.categories.find((c) => c.id === category.id)!, name: category.name }));
+    return { id: group.id, name: group.name, isIncome: false, received: 0, categories: rows,
+      budgeted: rows.reduce((sum, c) => sum + c.budgeted, 0), spent: rows.reduce((sum, c) => sum + c.spent, 0), balance: rows.reduce((sum, c) => sum + c.balance, 0) };
+  });
+  return { month, months: [], toBudget: state.toBudget, groups,
+    totalBudgeted: groups.reduce((sum, g) => sum + g.budgeted, 0), totalSpent: groups.reduce((sum, g) => sum + g.spent, 0),
+    totalBalance: groups.reduce((sum, g) => sum + g.balance, 0), totalIncome: 68970,
+    overspentCount: state.categories.filter((c) => c.balance < 0).length };
+}
 
 function shellResponse(url: URL, init: RequestInit): Response {
   const route = url.pathname;
@@ -123,6 +148,38 @@ function shellResponse(url: URL, init: RequestInit): Response {
   if (route === '/api/settings') {
     if (method === 'PATCH') settings = { ...settings, ...JSON.parse(String(init.body)) };
     return Response.json(settings);
+  }
+  const budgetRoute = /^\/api\/budget\/(\d{4}-\d{2})\/(move|categories\/([^/]+))$/.exec(route);
+  if (budgetRoute && (method === 'POST' || method === 'PATCH')) {
+    const [, month, action, categoryId] = budgetRoute;
+    sampleBudget(month);
+    const state = budgetMonths.get(month)!;
+    const body = JSON.parse(String(init.body));
+    if (action === 'move' && method === 'POST') {
+      const from = state.categories.find((c) => c.id === body.fromCategoryId);
+      const to = state.categories.find((c) => c.id === body.toCategoryId);
+      if (!Number.isSafeInteger(body.amount) || body.amount <= 0 || body.fromCategoryId === body.toCategoryId
+        || (body.fromCategoryId && !from) || (body.toCategoryId && !to)) return Response.json({ error: 'Check the transfer details.' }, { status: 400 });
+      if (from) { from.budgeted -= body.amount; from.balance -= body.amount; } else state.toBudget -= body.amount;
+      if (to) { to.budgeted += body.amount; to.balance += body.amount; } else state.toBudget += body.amount;
+    } else {
+      const category = state.categories.find((c) => c.id === categoryId);
+      if (!category) return Response.json({ error: 'Category unavailable.' }, { status: 404 });
+      if (body.budgeted !== undefined) {
+        if (!Number.isSafeInteger(body.budgeted)) return Response.json({ error: 'Enter a valid amount.' }, { status: 400 });
+        const delta = body.budgeted - category.budgeted;
+        category.budgeted = body.budgeted; category.balance += delta; state.toBudget -= delta;
+      }
+      if (typeof body.carryover === 'boolean') category.carryover = body.carryover;
+    }
+    return Response.json({ ok: true });
+  }
+  if (/^\/api\/budget\/categories\/[^/]+$/.test(route) && method === 'PATCH') {
+    const category = categories.find((c) => c.id === route.split('/')[4]);
+    const name = JSON.parse(String(init.body)).name?.trim();
+    if (!category || !name) return Response.json({ error: 'Enter a category name.' }, { status: 400 });
+    category.name = name;
+    return Response.json({ ok: true });
   }
   // No unhandled API request can fall through to a real backend.
   if (method !== 'GET') return Response.json({ error: 'This action is unavailable with sample data.' }, { status: 400 });
@@ -143,14 +200,7 @@ function shellResponse(url: URL, init: RequestInit): Response {
     } satisfies OverviewResponse);
   }
   if (route === '/api/budget') {
-    const month = url.searchParams.get('month') || new Date().toISOString().slice(0, 7);
-    return Response.json({
-      month, months: [month], toBudget: 100000, totalBudgeted: 60000, totalSpent: 850, totalBalance: 59150,
-      totalIncome: 160000, overspentCount: 0,
-      groups: [{ id: 'sample-living', name: 'Living', isIncome: false, budgeted: 60000, spent: 850,
-        balance: 59150, received: 0,
-        categories: [{ id: 'sample-food', name: 'Food', budgeted: 60000, spent: 850, balance: 59150, carryover: false }] }],
-    } satisfies BudgetMonthResponse);
+    return Response.json(sampleBudget(url.searchParams.get('month') || sampleDate.slice(0, 7)));
   }
   if (route === '/api/budget/history') return Response.json({ months: [], categories: {} });
   if (/^\/api\/budget\/[^/]+\/categories\/[^/]+\/transactions$/.test(route)) {

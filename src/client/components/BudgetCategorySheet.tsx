@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ChevronLeft, PencilLine } from 'lucide-react';
+import { ArrowLeftRight, ChevronRight, PencilLine, Settings2 } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryPoint, BudgetMonthResponse, RecentTransaction } from '@shared/types';
 import { apiFetch, formatMoney } from '../lib/api';
 import { parseAmountCents } from '../lib/amount';
@@ -9,8 +9,6 @@ import { CategoryTransactions } from './budget/CategoryTransactions';
 import { CategoryHistory } from './budget/CategoryHistory';
 import { EditTransactionSheet } from './EditTransactionSheet';
 import { Button } from '@client/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -28,510 +26,263 @@ interface BudgetCategorySheetProps {
   categories: ActualCategory[];
   payees: ActualPayee[];
   onClose: () => void;
-  /** Called after Actual accepted a change. `close` is false for edits that keep the sheet open. */
   onSaved: (message: string, close: boolean) => void;
-  /** A transaction was edited from this sheet (refreshes the rest of the app). */
   onTransactionChanged: (message: string) => void;
-  /** Wide screens: show as a side panel next to the category table instead of a sheet. */
   inline?: boolean;
-  /** This category's recent months (wide screens), shown as a chart on the overview. */
   history?: { months: string[]; points: BudgetHistoryPoint[] };
 }
 
-type MoveDir = 'in' | 'out';
-/** The sheet opens on what was spent; changing the budget or moving money are one tap away. */
-type View = 'overview' | 'budget' | 'move';
-
+type View = 'overview' | 'budget' | 'cover' | 'move' | 'settings';
 const centsToInput = (cents: number) => (cents / 100).toFixed(2);
+const muted = { color: 'var(--text-muted)' };
 
-const mutedStyle = { color: 'var(--text-muted)' };
-const sectionDivider = { borderTop: '1px solid var(--border-subtle)' };
-
-/** Quick-fill suggestion under an amount field. */
-function Chip({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
-  return (
-    <Button
-      type="button"
-      onClick={onClick}
-      className="press h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-label tabular-nums"
-      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
-    >
-      {children}
-    </Button>
-  );
-}
-
-/** Amount input with the currency code tucked inside on the right. */
-function AmountInput({
-  id,
-  value,
-  onChange,
-  currency,
-  form,
-}: {
-  id: string;
-  value: string;
-  onChange: (value: string) => void;
-  currency: string;
-  form?: string;
+function AmountInput({ id, value, onChange, currency }: {
+  id: string; value: string; onChange: (value: string) => void; currency: string;
 }) {
-  return (
-    <div className="relative min-w-0 flex-1">
-      <Input
-        id={id}
-        form={form}
-        inputMode="decimal"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onFocus={(e) => e.target.select()}
-        placeholder="0.00"
-        autoComplete="off"
-        className="h-12 pr-14 tabular-nums"
-      />
-      <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-label" style={mutedStyle}>
-        {currency}
-      </span>
-    </div>
-  );
+  return <div className="relative min-w-0">
+    <Input id={id} inputMode="decimal" value={value} onChange={(e) => onChange(e.target.value)}
+      onFocus={(e) => e.target.select()} placeholder="0.00" autoComplete="off" className="h-12 pr-14 tabular-nums" />
+    <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-label" style={muted}>{currency}</span>
+  </div>;
 }
 
-export function BudgetCategorySheet({
-  budgetId,
-  category,
-  groupName,
-  data,
-  monthName,
-  baseCurrency,
-  accounts,
-  categories,
-  payees,
-  onClose,
-  onSaved,
-  onTransactionChanged,
-  inline,
-  history,
-}: BudgetCategorySheetProps) {
+function BalanceRow({ label, value, negative = false }: { label: string; value: string; negative?: boolean }) {
+  return <div className="flex items-baseline justify-between gap-4">
+    <dt className="min-w-0 text-body" style={muted}>{label}</dt>
+    <dd className="min-w-0 break-words text-right text-body font-semibold tabular-nums" style={{ color: negative ? 'var(--negative)' : undefined }}>{value}</dd>
+  </div>;
+}
+
+export function BudgetCategorySheet({ budgetId, category, groupName, data, monthName, baseCurrency, accounts, categories, payees, onClose, onSaved, onTransactionChanged, inline, history }: BudgetCategorySheetProps) {
   const [view, setView] = useState<View>('overview');
+  const [budgetInput, setBudgetInput] = useState(() => category ? centsToInput(category.budgeted) : '');
+  const [nameInput, setNameInput] = useState(() => category?.name || '');
+  const [carryover, setCarryover] = useState(() => category?.carryover || false);
+  const [coverSource, setCoverSource] = useState('');
+  const [choosingSource, setChoosingSource] = useState(true);
+  const sourceButton = useRef<HTMLButtonElement>(null);
+  const [coverInput, setCoverInput] = useState('');
+  const initialCover = useRef('');
+  const [moveDir, setMoveDir] = useState('in');
+  const [moveOther, setMoveOther] = useState('');
+  const [moveInput, setMoveInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
   const txTrigger = useRef<HTMLElement | null>(null);
-  const [nameInput, setNameInput] = useState(() => category?.name ?? '');
-  const [budgetInput, setBudgetInput] = useState(() => (category ? centsToInput(category.budgeted) : ''));
-  const [moveDir, setMoveDir] = useState<MoveDir>(() => (category && category.balance < 0 ? 'in' : 'out'));
-  const [moveOther, setMoveOther] = useState(''); // '' = To budget
-  const [moveInput, setMoveInput] = useState(() => (category && category.balance < 0 ? centsToInput(-category.balance) : ''));
-  const initialMoveInput = useRef(moveInput);
-  const [busy, setBusy] = useState<null | 'save' | 'move' | 'rollover'>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
-
-  const otherGroups = useMemo(
-    () =>
-      data.groups
-        .filter((g) => !g.isIncome)
-        .map((g) => ({ ...g, categories: g.categories.filter((c) => c.id !== category?.id) }))
-        .filter((g) => g.categories.length > 0),
-    [data.groups, category?.id],
-  );
-
+  const otherGroups = useMemo(() => data.groups.filter((g) => !g.isIncome)
+    .map((g) => ({ ...g, categories: g.categories.filter((c) => c.id !== category?.id) }))
+    .filter((g) => g.categories.length), [data.groups, category?.id]);
   if (!category) return null;
 
+  const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
+  const others = otherGroups.flatMap((g) => g.categories);
+  const availableGroups = otherGroups.map((g) => ({ ...g, categories: g.categories.filter((c) => c.balance > 0) })).filter((g) => g.categories.length);
   const over = category.balance < 0;
-  const ratio = spentRatio(category.spent, category.balance);
+  const shortage = Math.max(0, -category.balance);
   const newBudgeted = parseAmountCents(budgetInput);
   const budgetDelta = newBudgeted === null ? 0 : newBudgeted - category.budgeted;
   const toBudgetAfter = data.toBudget - budgetDelta;
-  const newName = nameInput.trim();
-  const nameChanged = newName !== '' && newName !== category.name;
-  const moveCents = parseAmountCents(moveInput);
-  const otherCat = moveOther ? otherGroups.flatMap((g) => g.categories).find((c) => c.id === moveOther) : null;
-  const otherName = otherCat?.name ?? 'To budget';
-  const otherAvailable = otherCat ? otherCat.balance : data.toBudget;
-
+  const sourceCategory = others.find((c) => coverSource === 'category:' + c.id);
+  const source = coverSource === 'to-budget' ? { id: null, name: 'To budget', balance: data.toBudget }
+    : sourceCategory ? { id: sourceCategory.id, name: sourceCategory.name, balance: sourceCategory.balance } : null;
+  const coverAmount = parseAmountCents(coverInput);
+  const coverValid = Boolean(!choosingSource && source && coverAmount !== null && coverAmount > 0 && coverAmount <= source.balance);
+  const otherCategory = others.find((c) => c.id === moveOther);
+  const otherName = otherCategory?.name || 'To budget';
+  const otherBalance = otherCategory?.balance ?? data.toBudget;
+  const moveAmount = parseAmountCents(moveInput);
+  const moveFrom = moveDir === 'in' ? otherName : category.name;
+  const moveTo = moveDir === 'in' ? category.name : otherName;
+  const moveSourceBalance = moveDir === 'in' ? otherBalance : category.balance;
+  const moveTargetBalance = moveDir === 'in' ? category.balance : otherBalance;
+  const dirty = view === 'budget' ? budgetInput !== centsToInput(category.budgeted)
+    : view === 'settings' ? nameInput !== category.name || carryover !== category.carryover
+    : view === 'cover' ? Boolean(coverSource) || coverInput !== initialCover.current
+    : view === 'move' ? Boolean(moveInput || moveOther) : false;
   const moveOptions: SelectGroup[] = [
-    { label: 'To budget', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
-    ...otherGroups.map((g) => ({
-      label: g.name,
-      options: g.categories.map((c) => ({ value: c.id, label: c.name, hint: money(c.balance) })),
-    })),
+    { label: 'Unassigned money', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
+    ...otherGroups.map((g) => ({ label: g.name, options: g.categories.map((c) => ({ value: c.id, label: c.name, hint: money(c.balance) })) })),
   ];
 
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newBudgeted === null) return setError('Enter an amount, e.g. 250 or 250.50');
-    if (!newName) return setError('Give the category a name');
-    const budgetChanged = newBudgeted !== category.budgeted;
-    if (!budgetChanged && !nameChanged) return setView('overview');
-
-    setBusy('save');
+  function openView(next: View) {
     setError(null);
-    const done: string[] = [];
-    try {
-      if (budgetChanged) {
-        await apiFetch(`/api/budget/${data.month}/categories/${encodeURIComponent(category.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ budgeted: newBudgeted }),
-        });
-        done.push(`${category.name} budget set to ${money(newBudgeted)}`);
-      }
-      if (nameChanged) {
-        await apiFetch(`/api/budget/categories/${encodeURIComponent(category.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ name: newName }),
-        });
-        done.push(budgetChanged ? `renamed to ${newName}` : `${category.name} renamed to ${newName}`);
-      }
-      onSaved(done.join(', '), false);
-      setView('overview');
-    } catch (err) {
-      // Keep the sheet open on a partial save, but still refresh what did land.
-      if (done.length > 0) onSaved(done.join(', '), false);
-      setError(err instanceof Error ? err.message : 'Something went wrong');
-    } finally {
-      setBusy(null);
+    if (next === 'budget') setBudgetInput(centsToInput(category!.budgeted));
+    if (next === 'settings') { setNameInput(category!.name); setCarryover(category!.carryover); }
+    if (next === 'cover') {
+      setCoverSource('');
+      setChoosingSource(true);
+      initialCover.current = centsToInput(Math.max(0, -category!.balance));
+      setCoverInput(initialCover.current);
     }
-  };
-
-  async function run(kind: 'move' | 'rollover', fn: () => Promise<unknown>, message: string, close: boolean) {
-    setBusy(kind);
-    setError(null);
-    try {
-      await fn();
-      onSaved(message, close);
-      if (kind === 'move') {
-        setMoveInput('');
-        initialMoveInput.current = '';
-        setView('overview');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong');
-    } finally {
-      setBusy(null);
-    }
+    if (next === 'move') { setMoveDir(category!.balance < 0 ? 'in' : 'out'); setMoveOther(''); setMoveInput(''); }
+    setView(next);
   }
 
-  const moveMoney = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (moveCents === null || moveCents <= 0) return setError('Enter an amount to move');
-    const fromCategoryId = moveDir === 'in' ? moveOther || null : category.id;
-    const toCategoryId = moveDir === 'in' ? category.id : moveOther || null;
-    void run(
-      'move',
-      () => apiFetch(`/api/budget/${data.month}/move`, { method: 'POST', body: JSON.stringify({ fromCategoryId, toCategoryId, amount: moveCents }) }),
-      moveDir === 'in' ? `Moved ${money(moveCents)} from ${otherName} to ${category.name}` : `Moved ${money(moveCents)} from ${category.name} to ${otherName}`,
-      false,
-    );
-  };
+  function chooseSource(value: string) {
+    setCoverSource(value); setChoosingSource(false); setError(null);
+    requestAnimationFrame(() => sourceButton.current?.focus({ preventScroll: true }));
+  }
 
-  const toggleRollover = (next: boolean) => {
-    void run(
-      'rollover',
-      () =>
-        apiFetch(`/api/budget/${data.month}/categories/${encodeURIComponent(category.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ carryover: next }),
-        }),
-      next ? `${category.name} now rolls overspending over` : `${category.name} no longer rolls overspending over`,
-      false,
-    );
-  };
+  async function saveBudget(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (newBudgeted === null) return setError('Enter a budget amount, for example 250.00.');
+    if (budgetDelta === 0) return openView('overview');
+    setBusy(true); setError(null);
+    try {
+      await apiFetch('/api/budget/' + data.month + '/categories/' + encodeURIComponent(category!.id), { method: 'PATCH', body: JSON.stringify({ budgeted: newBudgeted }) });
+      onSaved(category!.name + ' budget set to ' + money(newBudgeted), false);
+      setView('overview');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not save the budget.'); }
+    finally { setBusy(false); }
+  }
 
-  const budgetChips = [
-    over && { key: 'cover', text: `Cover overspending`, value: category.budgeted - category.balance },
-    category.spent > 0 && category.spent !== category.budgeted && { key: 'spent', text: `Match spent · ${money(category.spent)}`, value: category.spent },
-    data.toBudget > 0 && { key: 'all', text: `+ To budget · ${money(data.toBudget)}`, value: category.budgeted + data.toBudget },
-    category.budgeted !== 0 && { key: 'clear', text: 'Clear', value: 0 },
-  ].filter((c): c is { key: string; text: string; value: number } => Boolean(c));
+  async function saveSettings(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    const name = nameInput.trim();
+    if (!name) return setError('Enter a category name.');
+    setBusy(true); setError(null);
+    let saved = false;
+    try {
+      if (name !== category!.name) {
+        await apiFetch('/api/budget/categories/' + encodeURIComponent(category!.id), { method: 'PATCH', body: JSON.stringify({ name }) });
+        saved = true;
+      }
+      if (carryover !== category!.carryover) {
+        await apiFetch('/api/budget/' + data.month + '/categories/' + encodeURIComponent(category!.id), { method: 'PATCH', body: JSON.stringify({ carryover }) });
+        saved = true;
+      }
+      if (saved) onSaved('Category settings saved', false);
+      setView('overview');
+    } catch (reason) {
+      if (saved) onSaved('Some category settings saved', false);
+      setError(reason instanceof Error ? reason.message : 'Could not save category settings.');
+    } finally { setBusy(false); }
+  }
 
-  const moveChips = [
-    moveDir === 'in' && over && { key: 'over', text: `Overspent · ${money(-category.balance)}`, value: -category.balance },
-    moveDir === 'in' && otherAvailable > 0 && { key: 'other', text: `All of ${otherName} · ${money(otherAvailable)}`, value: otherAvailable },
-    moveDir === 'out' && category.balance > 0 && { key: 'avail', text: `Full balance · ${money(category.balance)}`, value: category.balance },
-  ].filter((c): c is { key: string; text: string; value: number } => Boolean(c));
+  async function moveMoney(event: React.FormEvent, covering: boolean) {
+    event.preventDefault();
+    if (busy) return;
+    const amount = covering ? coverAmount : moveAmount;
+    if (amount === null || amount <= 0) return setError('Enter an amount above zero.');
+    if (covering && !coverValid) return setError('Choose a source with enough money, or lower the amount.');
+    if (!covering && moveOther && !otherCategory) return setError('Choose another category.');
+    const fromCategoryId = covering ? source!.id : moveDir === 'in' ? moveOther || null : category!.id;
+    const toCategoryId = covering ? category!.id : moveDir === 'in' ? category!.id : moveOther || null;
+    setBusy(true); setError(null);
+    try {
+      await apiFetch('/api/budget/' + data.month + '/move', { method: 'POST', body: JSON.stringify({ fromCategoryId, toCategoryId, amount }) });
+      onSaved('Moved ' + money(amount) + ' from ' + (covering ? source!.name : moveFrom) + ' to ' + (covering ? category!.name : moveTo), false);
+      setView('overview');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not move the money.'); }
+    finally { setBusy(false); }
+  }
 
-  const moveWarning =
-    moveCents === null
-      ? null
-      : moveDir === 'in' && moveCents > otherAvailable
-        ? `That's more than the balance in ${otherName}; it will go negative.`
-        : moveDir === 'out' && moveCents > category.balance
-          ? `That's more than the balance in ${category.name}; it will go negative.`
-          : null;
+  const formId = 'category-' + category.id + '-' + view;
+  const title = view === 'budget' ? 'Change ' + category.name + ' budget' : view === 'cover' ? 'Cover overspending'
+    : view === 'settings' ? category.name + ' settings' : view === 'move' ? 'Move money' : category.name;
+  const subtitle = view === 'overview' ? groupName + ' · ' + monthName : view === 'budget' ? monthName : category.name + ' · ' + monthName;
+  const footer = view === 'overview' ? undefined : <div className="flex flex-col gap-3">
+    {error && <Alert as="p" variant="destructive">{error}</Alert>}
+    <div className="flex gap-3">
+      <Button type="button" variant="secondary" disabled={busy} onClick={() => openView('overview')} className="min-h-12 rounded-2xl px-5 text-body">Cancel</Button>
+      <Button type="submit" form={formId} variant="default" disabled={busy || (view === 'cover' && !coverValid)}
+        className="min-h-12 min-w-0 flex-1 rounded-2xl px-3 text-body disabled:opacity-50">
+        {busy ? (view === 'cover' || view === 'move' ? 'Moving…' : 'Saving…') : view === 'budget' ? 'Save budget' : view === 'settings' ? 'Save settings' : 'Move ' + (view === 'cover' ? coverAmount && coverAmount > 0 ? money(coverAmount) : 'money' : moveAmount && moveAmount > 0 ? money(moveAmount) : 'money')}
+      </Button>
+    </div>
+  </div>;
 
-  return (
-    <Sheet financialForm layout="tall" inline={inline} open dirty={nameInput !== category.name || budgetInput !== centsToInput(category.budgeted) || moveInput !== initialMoveInput.current} onClose={onClose} title={category.name} subtitle={`${groupName} · ${monthName}`}>
-      {view === 'overview' && (
-        <div key="overview" className="flex flex-col gap-6">
-          {/* Summary */}
-          <section className="flex flex-col gap-2" aria-label="This month">
-            <span className="text-label" style={mutedStyle}>
-              {over ? 'Overspent' : 'Balance'}
-            </span>
-            <span className="text-title tabular-nums" style={{ color: over ? 'var(--negative)' : 'var(--text-primary)' }}>
-              {over ? `−${money(-category.balance)}` : money(category.balance)}
-            </span>
-            <ProgressBar ratio={ratio} color={barColor(category.balance, ratio)} label={`${Math.round(ratio * 100)}% spent`} />
-            <span className="text-caption tabular-nums" style={mutedStyle}>
-              {money(category.spent)} spent of {money(category.budgeted)} budgeted
-            </span>
-          </section>
+  return <Sheet financialForm layout="tall" inline={inline} open dirty={dirty} dismissible={!busy} onClose={onClose} title={title} subtitle={subtitle} footer={footer}>
+    {view === 'overview' && <div className="flex flex-col gap-6">
+      <section className="flex flex-col gap-2" aria-label="This month">
+        <span className="text-label" style={muted}>{over ? 'Overspent' : 'Balance'}</span>
+        <span className="text-title tabular-nums" style={{ color: over ? 'var(--negative)' : 'var(--text-primary)' }}>{over ? '−' + money(shortage) : money(category.balance)}</span>
+        <ProgressBar ratio={spentRatio(category.spent, category.balance)} color={barColor(category.balance, spentRatio(category.spent, category.balance))} label={Math.round(spentRatio(category.spent, category.balance) * 100) + '% spent'} />
+        <span className="text-caption tabular-nums" style={muted}>{money(category.spent)} spent of {money(category.budgeted)} budgeted</span>
+      </section>
+      <div className="grid grid-cols-2 gap-2">
+        <Button type="button" variant="secondary" onClick={() => openView('budget')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><PencilLine className="h-4 w-4 shrink-0" />Change budget</Button>
+        <Button type="button" variant="secondary" onClick={() => openView('move')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><ArrowLeftRight className="h-4 w-4 shrink-0" />Move money</Button>
+      </div>
+      {over && <Button type="button" onClick={() => openView('cover')} className="press -mt-3 flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label" style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}><span>Cover {money(shortage)} overspending</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
+      <Button type="button" onClick={() => openView('settings')} className="-mt-3 flex min-h-11 items-center gap-2 self-start rounded-lg px-1 text-label" style={muted}><Settings2 className="h-4 w-4" />Category settings</Button>
+      {history && history.months.length > 1 && <CategoryHistory months={history.months} points={history.points} baseCurrency={baseCurrency} />}
+      <CategoryTransactions key={budgetId + ':' + data.month + ':' + category.id} budgetId={budgetId} month={data.month} monthName={monthName} categoryId={category.id} categoryName={category.name} baseCurrency={baseCurrency} reloadKey={data} onSelect={(transaction, trigger) => { txTrigger.current = trigger; setEditTx(transaction); }} />
+    </div>}
 
-          <div className="grid grid-cols-2 gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setView('budget')}
-              className="flex h-11 items-center justify-center gap-2 rounded-2xl text-label"
-            >
-              <PencilLine className="h-4 w-4" />
-              Change budget
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setView('move')}
-              className="flex h-11 items-center justify-center gap-2 rounded-2xl text-label"
-            >
-              <ArrowLeftRight className="h-4 w-4" />
-              Move money
-            </Button>
+    {view === 'budget' && <form id={formId} onSubmit={saveBudget}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+        <dl><BalanceRow label="Current budget" value={money(category.budgeted)} /></dl>
+        <div className="flex flex-col gap-2"><Label htmlFor="budget-amount" className="text-label" style={muted}>New budget</Label><AmountInput id="budget-amount" value={budgetInput} onChange={(value) => { setBudgetInput(value); setError(null); }} currency={baseCurrency} /></div>
+        {newBudgeted !== null && <section aria-label="Budget change" className="flex flex-col gap-3">
+          <p className="text-body">{budgetDelta > 0 ? 'Add ' + money(budgetDelta) + ' to ' + category.name + '.' : budgetDelta < 0 ? 'Return ' + money(-budgetDelta) + ' to To budget.' : 'Enter the total you want budgeted for this month.'}</p>
+          <dl className="flex flex-col gap-3"><BalanceRow label="To budget after saving" value={money(toBudgetAfter)} negative={toBudgetAfter < 0} /></dl>
+          {toBudgetAfter < 0 && <p className="text-label" style={{ color: 'var(--negative)' }}>{data.toBudget >= 0 ? 'You have ' + money(data.toBudget) + ' available. Find another ' + money(-toBudgetAfter) + ' or choose a lower amount.' : 'This leaves the month overbudgeted by ' + money(-toBudgetAfter) + '.'}</p>}
+        </section>}
+        {over && <Button type="button" onClick={() => openView('cover')} className="flex min-h-12 items-center justify-between gap-3 rounded-xl border p-3 text-left text-label" style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}><span>Choose where to cover {money(shortage)} from</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
+      </fieldset>
+    </form>}
+
+    {view === 'cover' && <form id={formId} onSubmit={(event) => void moveMoney(event, true)}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+        <p className="text-body">{category.name} needs <strong className="tabular-nums">{money(shortage)}</strong> to cover overspending.</p>
+        {choosingSource || !source ? <section aria-label="Cover from" className="flex flex-col gap-2">
+          <h3 className="text-label" style={muted}>Cover from</h3>
+          {[{ label: '', items: [{ value: 'to-budget', name: 'To budget', balance: data.toBudget }] }, ...availableGroups.map((g) => ({ label: g.name, items: g.categories.map((c) => ({ value: 'category:' + c.id, name: c.name, balance: c.balance })) }))].map((group, index) => <div key={index} className="flex flex-col gap-2">
+            {group.label && <p className="mt-2 text-caption" style={muted}>{group.label}</p>}
+            {group.items.map((item) => <Button key={item.value} type="button" aria-pressed={coverSource === item.value} onClick={() => chooseSource(item.value)} disabled={item.balance <= 0 || busy} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border p-3 text-left disabled:opacity-50" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--border-subtle)', backgroundColor: coverSource === item.value ? 'var(--accent-soft)' : undefined }}>
+              <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--text-muted)' }}>{coverSource === item.value && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />}</span>
+              <span className="min-w-0 flex-1 break-words text-body">{item.name}</span><span className="shrink-0 text-caption tabular-nums" style={muted}>{item.balance > 0 ? money(item.balance) + ' available' : 'No money available'}</span>
+            </Button>)}
+          </div>)}
+        </section> : <div className="flex flex-col gap-2">
+          <p className="text-label" style={muted}>Cover from</p>
+          <div className="flex items-center justify-between gap-3 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="min-w-0"><p className="break-words text-body font-semibold">{source.name}</p><p className="text-caption tabular-nums" style={muted}>{money(source.balance)} available</p></div>
+            <Button ref={sourceButton} type="button" disabled={busy} onClick={() => setChoosingSource(true)} className="min-h-11 shrink-0 rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Change source</Button>
           </div>
-          {over && (
-            <Button
-              type="button"
-              onClick={() => {
-                setBudgetInput(centsToInput(category.budgeted - category.balance));
-                setView('budget');
-              }}
-              className="press -mt-3 flex min-h-11 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label"
-              style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
-            >
-              <span>Cover the {money(-category.balance)} overspending</span>
-              <span aria-hidden="true">›</span>
-            </Button>
-          )}
+        </div>}
+        {choosingSource && availableGroups.length === 0 && <p className="text-caption" style={muted}>No other categories have money available this month.</p>}
+        {source && !choosingSource && <>
+          <div className="flex flex-col gap-2"><Label htmlFor="cover-amount" className="text-label" style={muted}>Amount to move</Label><AmountInput id="cover-amount" value={coverInput} onChange={(value) => { setCoverInput(value); setError(null); }} currency={baseCurrency} /></div>
+          {coverInput.trim() && (coverAmount === null || coverAmount <= 0) && <p className="text-label" style={{ color: 'var(--negative)' }}>Enter an amount above zero.</p>}
+          {coverAmount !== null && coverAmount > source.balance && <div className="flex flex-col gap-2"><p className="text-label" style={{ color: 'var(--negative)' }}>{source.name} has {money(Math.max(0, source.balance))}. Choose another category or lower the amount.</p>{source.balance > 0 && <Button type="button" onClick={() => setCoverInput(centsToInput(source.balance))} className="min-h-11 self-start rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Use available {money(source.balance)}</Button>}</div>}
+          {coverValid && <section aria-label="Transfer preview" className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+            <p className="break-words text-body font-semibold">Move {money(coverAmount!)} from {source.name} to {category.name}</p>
+            <dl className="flex flex-col gap-3"><BalanceRow label={source.name + ' after'} value={money(source.balance - coverAmount!)} /><BalanceRow label={category.name + ' after'} value={money(category.balance + coverAmount!)} negative={category.balance + coverAmount! < 0} /></dl>
+            <p className="text-caption" style={{ color: category.balance + coverAmount! < 0 ? 'var(--warning)' : 'var(--positive)' }}>{category.balance + coverAmount! < 0 ? category.name + ' will still need ' + money(-(category.balance + coverAmount!)) + '.' : 'Overspending will be covered.'}</p>
+          </section>}
+        </>}
+      </fieldset>
+    </form>}
 
-          {history && history.months.length > 1 && <CategoryHistory months={history.months} points={history.points} baseCurrency={baseCurrency} />}
+    {view === 'move' && <form id={formId} onSubmit={(event) => void moveMoney(event, false)}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
+        <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>Direction</Label><Select aria-label="Move direction" value={moveDir} disabled={busy} onValueChange={setMoveDir} options={[{ value: 'in', label: 'Into ' + category.name }, { value: 'out', label: 'Out of ' + category.name }]} /></div>
+        <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>{moveDir === 'in' ? 'From' : 'To'}</Label><Select aria-label={moveDir === 'in' ? 'Move from' : 'Move to'} value={moveOther} disabled={busy} onValueChange={setMoveOther} options={moveOptions} /></div>
+        <div className="flex flex-col gap-2"><Label htmlFor="move-amount" className="text-label" style={muted}>Amount to move</Label><AmountInput id="move-amount" value={moveInput} onChange={setMoveInput} currency={baseCurrency} /></div>
+        {moveAmount !== null && moveAmount > 0 && <section aria-label="Transfer preview" className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          <p className="break-words text-body font-semibold">Move {money(moveAmount)} from {moveFrom} to {moveTo}</p>
+          <dl className="flex flex-col gap-3"><BalanceRow label={moveFrom + ' after'} value={money(moveSourceBalance - moveAmount)} negative={moveSourceBalance - moveAmount < 0} /><BalanceRow label={moveTo + ' after'} value={money(moveTargetBalance + moveAmount)} negative={moveTargetBalance + moveAmount < 0} /></dl>
+          {moveAmount > moveSourceBalance && <p className="text-caption" style={{ color: 'var(--warning)' }}>This leaves {moveFrom} short by {money(moveAmount - moveSourceBalance)}.</p>}
+        </section>}
+      </fieldset>
+    </form>}
 
-          <CategoryTransactions
-            key={`${budgetId}:${data.month}:${category.id}`}
-            budgetId={budgetId}
-            month={data.month}
-            monthName={monthName}
-            categoryId={category.id}
-            categoryName={category.name}
-            baseCurrency={baseCurrency}
-            reloadKey={data}
-            onSelect={(t, trigger) => {
-              txTrigger.current = trigger;
-              setEditTx(t);
-            }}
-          />
-        </div>
-      )}
+    {view === 'settings' && <form id={formId} onSubmit={saveSettings}>
+      <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
+        <div className="flex flex-col gap-2"><Label htmlFor="budget-category-name" className="text-label" style={muted}>Name</Label><Input id="budget-category-name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} autoComplete="off" maxLength={100} /></div>
+        <Switch checked={carryover} disabled={busy} onCheckedChange={setCarryover} className="flex min-h-11 items-center justify-between gap-3 text-left">
+          <span className="flex min-w-0 flex-col gap-1"><span className="text-body">Roll over overspending</span><span className="text-caption" style={muted}>Carry a negative balance into next month instead of taking it from To budget.</span></span><SwitchThumb className="shrink-0" />
+        </Switch>
+      </fieldset>
+    </form>}
 
-      {view === 'budget' && (
-        <div key="budget" className="view-in flex flex-col gap-6">
-          <Button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setView('overview');
-            }}
-            className="press -ml-1.5 flex min-h-11 items-center gap-1 self-start rounded-xl pr-2.5 text-label"
-            style={mutedStyle}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            {category.name}
-          </Button>
-          {/* Budgeted (saved by the Save button at the bottom) */}
-          <form id="budget-category-form" onSubmit={save} className="flex flex-col gap-1.5">
-            <Label htmlFor="budget-amount" className="text-label" style={mutedStyle}>
-              Budgeted for {monthName}
-            </Label>
-            <AmountInput id="budget-amount" value={budgetInput} onChange={setBudgetInput} currency={baseCurrency} />
-            {budgetChips.length > 0 && (
-              <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 pt-1">
-                {budgetChips.map((c) => (
-                  <Chip key={c.key} onClick={() => setBudgetInput(centsToInput(c.value))}>
-                    {c.text}
-                  </Chip>
-                ))}
-              </div>
-            )}
-            {budgetDelta !== 0 && (
-              <p className="text-caption tabular-nums" style={{ color: toBudgetAfter < 0 ? 'var(--negative)' : 'var(--text-muted)' }}>
-                {toBudgetAfter < 0 ? `This overbudgets the month by ${money(-toBudgetAfter)}` : `To budget after saving: ${money(toBudgetAfter)}`}
-              </p>
-            )}
-          </form>
-
-          {/* Category settings */}
-          <section className="flex flex-col gap-4 pt-6" style={sectionDivider} aria-label="Category settings">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="budget-category-name" className="text-label" style={mutedStyle}>
-                Name
-              </Label>
-              <Input
-                id="budget-category-name"
-                form="budget-category-form"
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-                autoComplete="off"
-                maxLength={100}
-              />
-            </div>
-            <Switch
-              checked={category.carryover}
-              disabled={busy !== null}
-              onCheckedChange={toggleRollover}
-              className="flex min-h-11 items-center justify-between gap-3 text-left disabled:opacity-60"
-            >
-              <span className="flex flex-col gap-0.5">
-                <span className="text-body">Roll over overspending</span>
-                <span className="text-caption" style={mutedStyle}>
-                  Carry a negative balance into next month instead of taking it from To budget.
-                </span>
-              </span>
-              <SwitchThumb className="shrink-0" />
-            </Switch>
-          </section>
-
-          {error && (
-            <Alert as="p" variant="destructive">
-              {error}
-            </Alert>
-          )}
-
-          <Button
-            type="submit"
-            form="budget-category-form"
-            disabled={busy !== null}
-            variant="default"
-            className="h-12 w-full rounded-2xl text-body disabled:opacity-50"
-          >
-            {busy === 'save' ? 'Saving…' : 'Save'}
-          </Button>
-        </div>
-      )}
-
-      {view === 'move' && (
-        <div key="move" className="view-in flex flex-col gap-6">
-          <Button
-            type="button"
-            onClick={() => {
-              setError(null);
-              setView('overview');
-            }}
-            className="press -ml-1.5 flex min-h-11 items-center gap-1 self-start rounded-xl pr-2.5 text-label"
-            style={mutedStyle}
-          >
-            <ChevronLeft className="h-4 w-4" />
-            {category.name}
-          </Button>
-          {/* Move money */}
-          <form onSubmit={moveMoney} className="flex flex-col gap-4" aria-labelledby="move-money-label">
-            <span id="move-money-label" className="text-label" style={mutedStyle}>
-              Move money
-            </span>
-            <RadioGroup
-              value={moveDir}
-              onValueChange={(value) => setMoveDir(value as MoveDir)}
-              aria-label="Move direction"
-              className="relative grid grid-cols-2 gap-1 rounded-2xl p-1"
-              style={{ backgroundColor: 'var(--bg-subtle)' }}
-            >
-              <SegmentThumb index={moveDir === 'in' ? 0 : 1} />
-              {(
-                [
-                  ['in', `Into ${category.name}`],
-                  ['out', `Out of ${category.name}`],
-                ] as const
-              ).map(([id, text]) => {
-                const on = moveDir === id;
-                return (
-                  <RadioGroupItem
-                    key={id}
-                    value={id}
-                    className="relative h-10 truncate rounded-xl px-2 text-label transition-colors duration-150"
-                    style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-                  >
-                    {text}
-                  </RadioGroupItem>
-                );
-              })}
-            </RadioGroup>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="move-other" className="text-label" style={mutedStyle}>
-                {moveDir === 'in' ? 'Take from' : 'Send to'}
-              </Label>
-              <Select
-                id="move-other"
-                aria-label={moveDir === 'in' ? 'Take money from' : 'Send money to'}
-                value={moveOther}
-                onValueChange={setMoveOther}
-                options={moveOptions}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="move-amount" className="text-label" style={mutedStyle}>
-                Amount
-              </Label>
-              <div className="flex gap-2">
-                <AmountInput id="move-amount" value={moveInput} onChange={setMoveInput} currency={baseCurrency} />
-                <Button
-                  type="submit"
-                  disabled={busy !== null}
-                  variant="secondary"
-                  className="h-12 shrink-0 rounded-2xl px-5 text-body disabled:opacity-50"
-                >
-                  {busy === 'move' ? 'Moving…' : 'Move'}
-                </Button>
-              </div>
-              {moveChips.length > 0 && (
-                <div className="no-scrollbar -mx-5 flex gap-2 overflow-x-auto px-5 pt-1">
-                  {moveChips.map((c) => (
-                    <Chip key={c.key} onClick={() => setMoveInput(centsToInput(c.value))}>
-                      {c.text}
-                    </Chip>
-                  ))}
-                </div>
-              )}
-              {moveWarning && (
-                <p className="text-caption" style={{ color: 'var(--warning)' }}>
-                  {moveWarning}
-                </p>
-              )}
-            </div>
-          </form>
-
-          {error && (
-            <Alert as="p" variant="destructive">
-              {error}
-            </Alert>
-          )}
-
-        </div>
-      )}
-
-      {editTx && (
-        <EditTransactionSheet
-          key={editTx.id}
-          transaction={editTx}
-          accounts={accounts}
-          categories={categories}
-          payees={payees}
-          baseCurrency={baseCurrency}
-          onClose={() => {
-            setEditTx(null);
-            txTrigger.current?.focus({ preventScroll: true });
-          }}
-          onSaved={() => {
-            setEditTx(null);
-            onTransactionChanged('Transaction updated');
-          }}
-        />
-      )}
-    </Sheet>
-  );
+    {editTx && <EditTransactionSheet key={editTx.id} transaction={editTx} accounts={accounts} categories={categories} payees={payees} baseCurrency={baseCurrency}
+      onClose={() => { setEditTx(null); txTrigger.current?.focus({ preventScroll: true }); }}
+      onSaved={() => { setEditTx(null); onTransactionChanged('Transaction updated'); }} />}
+  </Sheet>;
 }
