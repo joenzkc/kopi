@@ -37,7 +37,7 @@ export function tileVars(index: number): { backgroundColor: string; color: strin
 
 export function visibleUnits(n: number): string {
   if (!Number.isFinite(n)) return '0';
-  return Number.isInteger(n) ? n.toLocaleString('en-US') : Number(n.toFixed(4)).toLocaleString('en-US');
+  return new Intl.NumberFormat('en-SG', { maximumSignificantDigits: 12 }).format(n);
 }
 
 export function formatShortDate(iso: string, withYear = true): string {

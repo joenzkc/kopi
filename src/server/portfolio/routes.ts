@@ -4,6 +4,7 @@ import { db } from '../db';
 import {
   holdingInputSchema,
   holdingUpdateSchema,
+  holdingPurchaseSchema,
   rsuGrantInputSchema,
   rsuGrantUpdateSchema,
   rsuTrancheInputSchema,
@@ -12,6 +13,9 @@ import {
 import { requireApiKeyOrSession, requireSession } from '../auth/service';
 import { getEnrichedPortfolio, searchAssets } from './prices';
 import * as actual from '../actual/client';
+import type { HoldingRecord, PriceHistoryRange } from '../../shared/types';
+import { getPriceHistory } from './history';
+import { PurchaseError, recordPurchase } from './purchases';
 
 export const portfolioRoutes = new Hono();
 
@@ -28,6 +32,26 @@ portfolioRoutes.get('/search', requireSession, async (c) => {
     typeParam === 'stock' || typeParam === 'etf' || typeParam === 'crypto' ? typeParam : 'all';
   const hits = await searchAssets(q, type);
   return c.json({ results: hits });
+});
+
+portfolioRoutes.get('/holdings/:id/history', requireApiKeyOrSession('portfolio:read'), async (c) => {
+  const range = c.req.query('range') || '1M';
+  if (!['1D', '1W', '1M', '1Y'].includes(range)) return c.json({ error: 'Choose a supported chart period.' }, 400);
+  const holding = db.query<HoldingRecord, [string]>('SELECT * FROM holdings WHERE id = ?').get(c.req.param('id'));
+  if (!holding) return c.json({ error: 'Holding not found.' }, 404);
+  if (holding.asset_type === 'cash') return c.json({ error: 'Cash balances do not have a price chart.' }, 400);
+  try { return c.json(await getPriceHistory(holding, range as PriceHistoryRange)); }
+  catch { return c.json({ error: 'Price history is unavailable. Your holdings are still shown below.' }, 502); }
+});
+
+portfolioRoutes.post('/holdings/purchase', requireSession, async (c) => {
+  const parsed = holdingPurchaseSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Check the purchase details.' }, 400);
+  try { return c.json(recordPurchase(parsed.data)); }
+  catch (error) {
+    if (error instanceof PurchaseError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
 });
 
 portfolioRoutes.post('/holdings', requireSession, async (c) => {

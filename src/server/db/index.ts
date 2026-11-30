@@ -244,6 +244,14 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_notified_schedule_created ON notified_schedule_posts(created_at);
 `);
 
+// Store a purchase receipt atomically with its balance update, so retrying a lost response cannot add it twice.
+db.exec(`CREATE TABLE IF NOT EXISTS portfolio_purchase_receipts (
+  id TEXT PRIMARY KEY,
+  fingerprint TEXT NOT NULL,
+  result_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);`);
+
 // Safe additive migration: track when an email event has already triggered a push notification
 const emailEventCols = db.query<{ name: string }, []>('PRAGMA table_info(email_events)').all();
 if (!emailEventCols.some((c) => c.name === 'notified_at')) {

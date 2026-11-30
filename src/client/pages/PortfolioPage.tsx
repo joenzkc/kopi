@@ -15,6 +15,10 @@ import { RsuGrantSheet } from '../components/RsuGrantSheet';
 import { RsuTrancheSheet } from '../components/RsuTrancheSheet';
 import { RsuSection } from '../components/RsuSection';
 import { HoldingSheet } from '../components/portfolio/HoldingSheet';
+import { AssetDetailView } from '../components/portfolio/AssetDetailView';
+import { PurchaseSheet } from '../components/portfolio/PurchaseSheet';
+import { sameInstrument } from '@shared/portfolio';
+import { useOverlayHistory } from '../lib/overlayHistory';
 import { AddMenu, ChangeModeToggle, HoldingGroups } from '../components/portfolio/HoldingsSection';
 import { AllocationCard, PortfolioHero, type AllocationSlice } from '../components/portfolio/PortfolioSummary';
 import { TYPE_META, type ChangeMode, type PortfolioFilter } from '../components/portfolio/format';
@@ -62,6 +66,10 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   const [filter, setFilter] = useState<PortfolioFilter>('all');
   const [mode, setModeState] = useState<ChangeMode>(readMode);
   const rsuRef = useRef<HTMLDivElement>(null);
+  const [detail, setDetail] = useState<EnrichedHolding | null>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
+  const [purchase, setPurchase] = useState<{ open: boolean; holding: EnrichedHolding | null; type: Exclude<AssetType, 'cash'> }>({ open: false, holding: null, type: 'stock' });
+  useOverlayHistory(Boolean(detail), () => { setDetail(null); return true; });
 
   const [holdingSheet, setHoldingSheet] = useState<{ open: boolean; editing: EnrichedHolding | null; type: AssetType }>({
     open: false,
@@ -108,6 +116,12 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   const accountMap = new Map(accounts.map((a) => [a.id, a.name]));
 
   const openHolding = (editing: EnrichedHolding | null, type: AssetType = 'stock') => setHoldingSheet({ open: true, editing, type });
+  const openPurchase = (holding: EnrichedHolding | null, type: Exclude<AssetType, 'cash'> = 'stock') => setPurchase({ open: true, holding, type: holding && holding.asset_type !== 'cash' ? holding.asset_type : type });
+  const openAsset = (holding: EnrichedHolding) => {
+    if (holding.asset_type === 'cash') { openHolding(holding, 'cash'); return; }
+    setDetail(holding);
+    requestAnimationFrame(() => { detailRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' }); detailRef.current?.focus({ preventScroll: true }); });
+  };
   const openGrant = (editing: EnrichedRsuGrant | null) => setGrantSheet({ open: true, editing });
   const saved = (refreshPrices: boolean) => (msg: string) => {
     onToast(msg);
@@ -175,7 +189,8 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
 
   const addMenu = (
     <AddMenu
-      onAddHolding={() => openHolding(null, filter === 'etf' || filter === 'crypto' ? filter : 'stock')}
+      onAddHolding={() => openPurchase(null, filter === 'etf' ? 'etf' : 'stock')}
+      onAddCrypto={() => openPurchase(null, 'crypto')}
       onAddCash={() => openHolding(null, 'cash')}
       onAddRsu={() => openGrant(null)}
       onSync={() => void handleSyncActual()}
@@ -185,6 +200,11 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
 
   return (
     <div className="flex flex-col gap-6">
+      {detail ? <div ref={detailRef} tabIndex={-1} className="scroll-mt-6 outline-none"><AssetDetailView
+        holding={holdings.find((holding) => holding.id === detail.id) || detail}
+        positions={holdings.filter((holding) => sameInstrument(holding, holdings.find((current) => current.id === detail.id) || detail))}
+        accounts={accounts} baseCurrency={cur} onBack={() => setDetail(null)} onEdit={(holding) => openHolding(holding, holding.asset_type)} onAdd={(holding) => openPurchase(holding)}
+      /></div> : <>
       {error && (
         <Card className="rounded-3xl p-4">
           <p className="text-body" style={{ color: 'var(--negative)' }}>Could not refresh portfolio: {error}</p>
@@ -223,8 +243,8 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
             Add stocks, ETFs and crypto (e.g. D05.SI, VWRA.L, BTC), cash sitting in a brokerage, or RSU grants. Everything is valued live in {cur}.
           </p>
           <div className="mt-1 flex flex-wrap justify-center gap-2">
-            <Button type="button" variant="default" onClick={() => openHolding(null, 'stock')} className="h-11 rounded-full px-5 text-label">
-              Add holding
+            <Button type="button" variant="default" onClick={() => openPurchase(null, 'stock')} className="h-11 rounded-full px-5 text-label">
+              Add stock
             </Button>
             <Button type="button" variant="secondary" onClick={() => openHolding(null, 'cash')} className="h-11 rounded-full px-5 text-label">
               Add cash
@@ -251,7 +271,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
         mode={mode}
         baseCurrency={cur}
         accountMap={accountMap}
-        onOpen={(h) => openHolding(h, h.asset_type)}
+        onOpen={openAsset}
       />
 
       {showRsuSection && (
@@ -268,6 +288,11 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
           />
         </div>
       )}
+      </>}
+
+      <PurchaseSheet open={purchase.open} onClose={() => setPurchase((current) => ({ ...current, open: false }))}
+        holdings={holdings} initialHolding={purchase.holding} initialType={purchase.type} accounts={accounts}
+        onRefresh={() => void load()} onSaved={(result) => { onToast(result.addedToExisting ? 'Purchase added to holding' : 'Holding added'); void load(true); }} />
 
       <HoldingSheet
         open={holdingSheet.open}

@@ -142,6 +142,24 @@ export interface EnrichedHolding extends HoldingRecord {
   stale: boolean;
 }
 
+export type PriceHistoryRange = '1D' | '1W' | '1M' | '1Y';
+export interface PriceHistory {
+  range: PriceHistoryRange;
+  currency: string;
+  points: Array<{ time: number; price: number }>;
+  source: 'Yahoo Finance' | 'CoinGecko';
+  fetchedAt: string;
+  stale: boolean;
+}
+
+export interface HoldingPurchaseResult {
+  holdingId: string;
+  quantity: number;
+  averageCost: number;
+  currency: string;
+  addedToExisting: boolean;
+}
+
 export interface PortfolioResponse {
   baseCurrency: string;
   holdings: EnrichedHolding[];
@@ -445,6 +463,25 @@ export const holdingInputSchema = holdingBaseSchema.refine(
 );
 
 export const holdingUpdateSchema = holdingBaseSchema.partial();
+
+export const holdingPurchaseSchema = z.object({
+  request_id: z.string().uuid(),
+  holding_id: z.string().trim().min(1).optional(),
+  symbol: z.string().trim().min(1).max(24),
+  name: z.string().trim().min(1).max(120),
+  asset_type: z.enum(['stock', 'etf', 'crypto']),
+  provider_id: z.string().trim().min(1).max(100),
+  actual_account_id: z.string().trim().min(1).nullable(),
+  currency: z.string().trim().regex(/^[a-zA-Z]{3}$/),
+  quantity: z.number().finite().positive(),
+  price: z.number().finite().min(0),
+  fees: z.number().finite().min(0).default(0),
+  previous_quantity: z.number().finite().min(0).optional(),
+  previous_average_cost: z.number().finite().min(0).optional(),
+  opening_average_cost: z.number().finite().min(0).optional(),
+});
+
+export type HoldingPurchaseInput = z.infer<typeof holdingPurchaseSchema>;
 
 const rsuTrancheBaseSchema = z.object({
   id: z.string().trim().min(1).optional(),

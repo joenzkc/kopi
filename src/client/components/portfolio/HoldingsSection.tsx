@@ -9,12 +9,14 @@ import { HOLDING_GROUP_ORDER, TYPE_META, changeColor, visibleUnits, type ChangeM
 /** "+ Add" menu: the page's only action button (add holding / cash / RSU grant, sync with Actual). */
 export function AddMenu({
   onAddHolding,
+  onAddCrypto,
   onAddCash,
   onAddRsu,
   onSync,
   syncing,
 }: {
   onAddHolding: () => void;
+  onAddCrypto: () => void;
   onAddCash: () => void;
   onAddRsu: () => void;
   onSync: () => void;
@@ -29,7 +31,8 @@ export function AddMenu({
         </Button>
       }
       items={[
-        { label: 'Add holding', icon: <LineChart />, onSelect: onAddHolding },
+        { label: 'Add stock', icon: <LineChart />, onSelect: onAddHolding },
+        { label: 'Add crypto', icon: <Plus />, onSelect: onAddCrypto },
         { label: 'Add cash', icon: <Banknote />, onSelect: onAddCash },
         { label: 'Add RSU grant', icon: <Award />, onSelect: onAddRsu },
         { type: 'separator' },
