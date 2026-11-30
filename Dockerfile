@@ -8,6 +8,7 @@ RUN bun install
 COPY tsconfig.json tsconfig.server.json vite.config.ts index.html ./
 COPY public ./public
 COPY src ./src
+COPY dev ./dev
 
 RUN bun run build:client
 
