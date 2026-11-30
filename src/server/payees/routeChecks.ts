@@ -43,6 +43,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(asy
     return Response.json({ data: 'rule-id' });
   }
   if (url.pathname.endsWith('/transactions')) {
+    if (!url.searchParams.get('since_date')) return Response.json({ error: 'since_date query parameter is required' }, { status: 400 });
     const account = decodeURIComponent(url.pathname.split('/').at(-2)!);
     return Response.json({ data: transactions.filter((tx) => tx.account === account) });
   }

@@ -33,9 +33,10 @@ export function matchingHistory(transactions: ActualTransaction[], payees: Actua
 export async function previewPayeeHistory(criteria: PayeeMatch, targetId?: string): Promise<PayeeHistoryPreview> {
   const [accounts, payees] = await Promise.all([actual.getAccounts(false), actual.getPayees()]);
   const transactions: ActualTransaction[] = [];
-  // Include closed accounts, with bounded concurrency. A failed account read fails the whole preview.
+  // Include closed accounts and all dates (Actual requires since_date), with bounded concurrency.
+  // A failed account read fails the whole preview.
   for (let start = 0; start < accounts.length; start += 4) {
-    const batch = await Promise.all(accounts.slice(start, start + 4).map((account) => actual.getAccountTransactions(account.id)));
+    const batch = await Promise.all(accounts.slice(start, start + 4).map((account) => actual.getAccountTransactions(account.id, '0001-01-01')));
     for (const rows of batch) transactions.push(...rows);
   }
   const { matches, excludedCount } = matchingHistory(transactions, payees, targetId, criteria);
