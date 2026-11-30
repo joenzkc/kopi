@@ -125,8 +125,8 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       setName('');
       setQuantity('');
       setAvgCost(cash ? '1' : '');
-      setPickerOpen(!cash);
-      setDetailsOpen(false);
+      setPickerOpen(!cash && !editing);
+      setDetailsOpen(!cash && Boolean(editing));
       setNotice(cash ? 'Enter the cash balance. The previous asset details were cleared.' : 'Choose an asset and enter its position. The previous asset details were cleared.');
     }
   }
@@ -214,6 +214,28 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
 
   const title = editing ? isCash ? 'Edit cash' : 'Edit holding' : isCash ? 'Add cash' : 'Add holding';
   const subtitle = isCash ? 'Cash held in a brokerage account' : undefined;
+  const assetSearch = (
+    <SymbolSearch
+      key={assetType}
+      disabled={saving}
+      type={assetType === 'crypto' ? 'crypto' : assetType === 'etf' ? 'etf' : 'stock'}
+      label={assetType === 'crypto' ? hasInstrument ? 'Find another coin' : 'Find a coin' : hasInstrument ? 'Find another investment' : 'Find an investment'}
+      placeholder={assetType === 'crypto' ? 'Bitcoin, ethereum…' : 'Ticker or company name…'}
+      help={assetType === 'crypto' ? undefined : 'Include the exchange if needed, e.g. D05.SI or VWRA.L.'}
+      onPick={(hit) => {
+        setAssetType(hit.asset_type);
+        setSymbol(hit.symbol);
+        setName(hit.name);
+        setProviderId(hit.provider_id);
+        setCurrency(hit.currency);
+        setPickerOpen(false);
+        setDetailsOpen(false);
+        setErrors({});
+        setNotice('');
+        focusField('quantity');
+      }}
+    />
+  );
 
   return (
     <Sheet
@@ -243,26 +265,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
               <Field label="Holding type" htmlFor={`${formId}-picker-type`}>
                 <Select id={`${formId}-picker-type`} aria-label="Holding type" disabled={saving} value={assetType} onValueChange={changeType} options={TYPE_OPTIONS} />
               </Field>
-              <SymbolSearch
-                key={assetType}
-                disabled={saving}
-                type={assetType === 'crypto' ? 'crypto' : assetType === 'etf' ? 'etf' : 'stock'}
-                label={assetType === 'crypto' ? 'Find a coin' : 'Find an investment'}
-                placeholder={assetType === 'crypto' ? 'Bitcoin, ethereum…' : 'Ticker or company name…'}
-                help={assetType === 'crypto' ? undefined : 'Include the exchange if needed, e.g. D05.SI or VWRA.L.'}
-                onPick={(hit) => {
-                  setAssetType(hit.asset_type);
-                  setSymbol(hit.symbol);
-                  setName(hit.name);
-                  setProviderId(hit.provider_id);
-                  setCurrency(hit.currency);
-                  setPickerOpen(false);
-                  setDetailsOpen(false);
-                  setErrors({});
-                  setNotice('');
-                  focusField('quantity');
-                }}
-              />
+              {assetSearch}
               <div className="flex flex-wrap gap-x-4">
                 <Button type="button" className="min-h-11 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => { setPickerOpen(false); setDetailsOpen(true); focusField('symbol'); }}>
                   Enter details manually
@@ -279,7 +282,6 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
                 <p className="break-words text-body font-semibold">{name || symbol}</p>
                 <p className="break-words text-caption" style={{ color: 'var(--text-muted)' }}>{symbol} · {TYPE_OPTIONS.find((option) => option.value === assetType)?.label}</p>
               </div>
-              <Button type="button" className="min-h-11 shrink-0 rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => { setPickerOpen(true); setDetailsOpen(false); }}>Change</Button>
             </div>
           )}
 
@@ -364,6 +366,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
               <div className="flex flex-col gap-4">
                 {!(pickerOpen && !isCash) && <Field label="Holding type" htmlFor={`${formId}-type`}><Select id={`${formId}-type`} aria-label="Holding type" disabled={saving} value={assetType} onValueChange={changeType} options={TYPE_OPTIONS} /></Field>}
                 {!isCash && <>
+                  {!pickerOpen && assetSearch}
                   <Field label="Symbol" htmlFor={`${formId}-symbol`}>
                     <Input id={`${formId}-symbol`} name="symbol" autoComplete="off" spellCheck={false} autoCapitalize="characters" value={symbol}
                       onChange={(event) => {
