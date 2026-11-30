@@ -257,9 +257,9 @@ export function BudgetCategorySheet({
           : null;
 
   return (
-    <Sheet financialForm inline={inline} open dirty={nameInput !== category.name || budgetInput !== centsToInput(category.budgeted) || moveInput !== initialMoveInput.current} onClose={onClose} title={category.name} subtitle={`${groupName} · ${monthName}`}>
+    <Sheet financialForm layout="tall" inline={inline} open dirty={nameInput !== category.name || budgetInput !== centsToInput(category.budgeted) || moveInput !== initialMoveInput.current} onClose={onClose} title={category.name} subtitle={`${groupName} · ${monthName}`}>
       {view === 'overview' && (
-        <div key="overview" className="view-in flex flex-col gap-6">
+        <div key="overview" className="flex flex-col gap-6">
           {/* Summary */}
           <section className="flex flex-col gap-2" aria-label="This month">
             <span className="text-label" style={mutedStyle}>

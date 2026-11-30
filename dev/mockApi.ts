@@ -153,6 +153,10 @@ function shellResponse(url: URL, init: RequestInit): Response {
     } satisfies BudgetMonthResponse);
   }
   if (route === '/api/budget/history') return Response.json({ months: [], categories: {} });
+  if (/^\/api\/budget\/[^/]+\/categories\/[^/]+\/transactions$/.test(route)) {
+    const [, , , month, , categoryId] = route.split('/');
+    return Response.json({ transactions: transactions.filter((t) => t.category === categoryId && t.date.startsWith(month)) });
+  }
   if (route === '/api/accounts') return Response.json({
     accounts: accounts.map((a) => ({ ...a, autoImport: false, links: [], linkedHoldings: holdings.filter((h) => h.actual_account_id === a.id).length })),
     groups: [],

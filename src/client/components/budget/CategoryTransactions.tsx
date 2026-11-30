@@ -77,7 +77,7 @@ export function CategoryTransactions({
       {!txs && !error && (
         <div className="flex flex-col gap-2 py-2" aria-busy="true">
           {[0, 1, 2].map((i) => (
-            <Skeleton key={i} className="h-12 rounded-2xl" />
+            <Skeleton key={i} className="h-12 rounded-2xl bg-secondary" />
           ))}
         </div>
       )}
