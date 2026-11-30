@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import type { ActualAccount, AssetType, EnrichedHolding } from '@shared/types';
 import { apiFetch } from '../../lib/api';
 import { HIDDEN_VALUE, useFinancialValues } from '../../lib/valueVisibility';
@@ -28,6 +28,7 @@ const TYPE_OPTIONS: Array<{ value: AssetType; label: string }> = [
 ];
 
 export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency: cur, accounts, onSaved, onError }: HoldingSheetProps) {
+  const formId = useId();
   const [assetType, setAssetType] = useState<AssetType>('stock');
   const [symbol, setSymbol] = useState('');
   const [name, setName] = useState('');
@@ -163,8 +164,22 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       : 'Live prices from Yahoo Finance';
 
   return (
-    <Sheet financialForm open={open} dirty={draft !== initialDraft} onClose={onClose} title={title} subtitle={subtitle}>
-      <form onSubmit={handleSave} className="flex flex-col gap-4">
+    <Sheet
+      financialForm
+      open={open}
+      dirty={draft !== initialDraft}
+      dismissible={!saving}
+      onClose={onClose}
+      title={title}
+      subtitle={subtitle}
+      layout="tall"
+      footer={
+        <SubmitButton form={formId} disabled={saving}>
+          {saving ? 'Saving…' : editing ? 'Save changes' : isCash ? 'Add cash' : 'Add holding'}
+        </SubmitButton>
+      }
+    >
+      <form id={formId} onSubmit={handleSave} className="flex flex-col gap-4">
         {editing && <HoldingSummary holding={editing} baseCurrency={cur} />}
 
         <Segmented value={assetType} onChange={changeType} options={TYPE_OPTIONS} ariaLabel="Holding type" />
@@ -300,16 +315,13 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
           </Field>
         )}
 
-        <div className="flex flex-col gap-1 pt-1">
-          <SubmitButton disabled={saving}>{saving ? 'Saving…' : editing ? 'Save changes' : isCash ? 'Add cash' : 'Add holding'}</SubmitButton>
-          {editing && (
-            <DeleteButton
-              disabled={saving}
-              label={editing.asset_type === 'cash' ? 'Remove cash balance' : 'Remove holding'}
-              onConfirm={() => void handleDelete()}
-            />
-          )}
-        </div>
+        {editing && (
+          <DeleteButton
+            disabled={saving}
+            label={editing.asset_type === 'cash' ? 'Remove cash balance' : 'Remove holding'}
+            onConfirm={() => void handleDelete()}
+          />
+        )}
       </form>
     </Sheet>
   );

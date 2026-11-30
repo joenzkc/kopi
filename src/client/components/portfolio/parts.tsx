@@ -157,9 +157,9 @@ export function DeleteButton({ label, onConfirm, disabled }: { label: string; on
 }
 
 /** Primary full-width submit used at the bottom of every sheet form. */
-export function SubmitButton({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
+export function SubmitButton({ children, disabled, form }: { children: ReactNode; disabled?: boolean; form?: string }) {
   return (
-    <Button type="submit" disabled={disabled} variant="default" className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
+    <Button type="submit" form={form} disabled={disabled} variant="default" className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
       {children}
     </Button>
   );

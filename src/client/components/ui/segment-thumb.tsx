@@ -6,7 +6,7 @@ type Box = { x: number; y: number; w: number; h: number; radius: string };
  * The selected option's highlight in a segmented control, which slides to the option you pick instead of jumping.
  * Put it first inside a `relative` track; give the options `relative` (so they paint above it) and no background of
  * their own. It measures the selected option, so options may differ in width, and takes that option's corner radius.
- * `index` counts the options (the thumb itself excluded); -1 shows no highlight.
+ * `index` counts the option buttons; -1 shows no highlight.
  */
 export function SegmentThumb({ index, color = 'var(--accent)' }: { index: number; color?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -20,7 +20,9 @@ export function SegmentThumb({ index, color = 'var(--accent)' }: { index: number
     if (!thumb || !track) return;
     let wasHidden = false;
     const measure = () => {
-      const option = [...track.children].filter((el) => el !== thumb)[index] as HTMLElement | undefined;
+      // Radio groups inside a form insert hidden inputs alongside their buttons. Count only the
+      // controls so those inputs cannot shift the highlight onto a different option.
+      const option = [...track.children].filter((el) => el.matches('button, [role="radio"], [role="tab"]'))[index] as HTMLElement | undefined;
       if (!option) {
         setBox(null);
         return;
