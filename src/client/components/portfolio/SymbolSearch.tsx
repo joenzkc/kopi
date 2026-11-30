@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { Button } from '@client/components/ui/button';
@@ -21,35 +21,48 @@ export function SymbolSearch({
   placeholder,
   help,
   onPick,
+  disabled = false,
 }: {
   type: 'stock' | 'etf' | 'crypto';
   label: string;
   placeholder: string;
   help?: string;
   onPick: (hit: SearchHit) => void;
+  disabled?: boolean;
 }) {
+  const inputId = useId();
+  const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [expanded, setExpanded] = useState(true);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     const q = query.trim();
     setError(null);
+    setResults([]);
+    setActiveIndex(-1);
+    setSearched(false);
     if (q.length < 2) {
-      setResults([]);
       setSearching(false);
       return;
     }
+    setSearching(true);
     let cancelled = false;
     const timer = setTimeout(async () => {
-      setSearching(true);
       try {
         const res = await apiFetch<{ results: SearchHit[] }>(
           `/api/portfolio/search?q=${encodeURIComponent(q)}&type=${type}`,
         );
-        if (!cancelled) setResults(res.results);
+        if (!cancelled) {
+          setResults(res.results);
+          setSearched(true);
+        }
       } catch {
         if (!cancelled) {
           setResults([]);
@@ -65,18 +78,65 @@ export function SymbolSearch({
     };
   }, [query, type, retry]);
 
-  const showList = query.trim().length >= 2 && (searching || results.length > 0);
+  const showList = expanded && query.trim().length >= 2 && results.length > 0;
+  useEffect(() => {
+    const list = listRef.current;
+    const option = list?.children[activeIndex] as HTMLElement | undefined;
+    if (!list || !option) return;
+    if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop;
+    else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight;
+  }, [activeIndex]);
+
+  function pick(hit: SearchHit) {
+    onPick(hit);
+    setQuery('');
+    setResults([]);
+    setExpanded(false);
+  }
 
   return (
-    <Field label={label} htmlFor="symbol-search" help={help}>
+    <Field label={label} htmlFor={inputId} help={help}>
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
         <Input
-          id="symbol-search"
+          id={inputId}
+          name="asset_search"
           type="search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={showList}
+          aria-controls={showList ? listId : undefined}
+          aria-activedescendant={showList && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
           autoComplete="off"
+          spellCheck={false}
+          disabled={disabled}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => setExpanded(true)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setResults([]);
+            setActiveIndex(-1);
+            setSearched(false);
+            setError(null);
+            setSearching(e.target.value.trim().length >= 2);
+            setExpanded(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (showList) pick(results[activeIndex < 0 ? 0 : activeIndex]);
+            } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && results.length) {
+              event.preventDefault();
+              setExpanded(true);
+              setActiveIndex((index) => event.key === 'ArrowDown' ? (index + 1) % results.length : (index <= 0 ? results.length : index) - 1);
+            } else if (event.key === 'Escape' && expanded && query.trim().length >= 2) {
+              event.preventDefault();
+              event.stopPropagation();
+              setExpanded(false);
+              setActiveIndex(-1);
+            }
+          }}
           placeholder={placeholder}
           className="pl-9"
         />
@@ -84,26 +144,26 @@ export function SymbolSearch({
       {error && (
         <div className="flex items-center gap-2 text-caption" role="status" style={{ color: 'var(--text-secondary)' }}>
           <span>{error}</span>
-          <Button type="button" className="min-h-11 shrink-0 px-2 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => setRetry((n) => n + 1)}>Retry</Button>
+          <Button type="button" disabled={disabled} className="min-h-11 shrink-0 px-2 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => setRetry((n) => n + 1)}>Retry</Button>
         </div>
       )}
+      <p role="status" aria-live="polite" className={searching || (searched && !results.length) ? 'text-caption' : 'sr-only'} style={{ color: 'var(--text-muted)' }}>
+        {searching ? 'Searching…' : searched && !results.length ? `No matching ${type === 'crypto' ? 'coins' : 'assets'} found. Try another name or enter the details manually.` : searched ? `${results.length} ${results.length === 1 ? 'result' : 'results'} found. Use the arrow keys to choose.` : ''}
+      </p>
       {showList && (
-        <div className="divider-list max-h-56 overflow-y-auto rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-          {searching && results.length === 0 && (
-            <div className="px-3.5 py-3 text-caption" style={{ color: 'var(--text-muted)' }}>
-              Searching…
-            </div>
-          )}
-          {results.map((hit) => (
+        <div ref={listRef} id={listId} role="listbox" aria-label={label} className="divider-list relative max-h-56 overflow-y-auto rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          {results.map((hit, index) => (
             <Button
               key={`${hit.asset_type}:${hit.provider_id}`}
+              id={`${listId}-${index}`}
               type="button"
-              onClick={() => {
-                onPick(hit);
-                setQuery('');
-                setResults([]);
-              }}
-              className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+              role="option"
+              aria-selected={activeIndex === index}
+              tabIndex={-1}
+              disabled={disabled}
+              onClick={() => pick(hit)}
+              className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+              style={{ backgroundColor: activeIndex === index ? 'var(--bg-hover)' : undefined }}
             >
               <span className="flex min-w-0 flex-col">
                 <span className="text-body font-semibold">{hit.symbol}</span>
