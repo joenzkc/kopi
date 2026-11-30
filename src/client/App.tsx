@@ -584,7 +584,9 @@ export function App() {
               </p>
             )}
             {/* Keyed so a new page's title settles in with its content (the same rise as .tab-panel). */}
-            <h1 key={`${tab}:${heading}`} className="view-in truncate text-title">{heading}</h1>
+            {/* Manrope's descenders extend past the tight line box. Padding protects them from
+                truncate's overflow clipping; negative margins keep the header spacing intact. */}
+            <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-title">{heading}</h1>
           </div>
           <div className="flex items-center gap-2">
             <Button
