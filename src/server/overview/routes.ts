@@ -373,7 +373,7 @@ overviewRoutes.post('/transactions', requireSession, async (c) => {
     notes: d.notes || undefined,
     cleared: d.cleared,
   });
-  return c.json({ ok: true }, 201);
+  return c.json({ ok: true, categoryLinkSaved: d.rememberCategory }, 201);
 });
 
 const transactionEditSchema = z.object({

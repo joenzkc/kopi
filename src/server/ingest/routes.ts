@@ -479,7 +479,7 @@ inboxRoutes.post('/:id/approve', requireSession, withEmailLock, async (c) => {
     `UPDATE email_events SET status = 'imported', actual_tx_id = ?, error = NULL, processed_at = ? WHERE id = ?`,
   ).run(txId, new Date().toISOString(), id);
 
-  return c.json({ ok: true, actualTxId: txId });
+  return c.json({ ok: true, actualTxId: txId, categoryLinkSaved: d.rememberCategory });
 });
 
 /** Re-reads every email still waiting for review (e.g. after the parser or your links improve). */

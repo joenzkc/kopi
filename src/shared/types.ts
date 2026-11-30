@@ -41,6 +41,8 @@ export interface ActualPayee {
   id: string;
   name: string;
   category?: string | null;
+  /** Explicit category rule, distinct from a learned category suggestion. */
+  defaultCategoryId?: string | null;
   transfer_acct?: string | null;
 }
 

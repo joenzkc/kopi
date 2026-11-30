@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, CreditCard, Delete, EyeOff, Link2, Mail, Plus, Search, X } from 'lucide-react';
 import type {
   ActualAccount,
@@ -199,6 +199,8 @@ export function TransactionFlow({
   const [toAccountId, setToAccountId] = useState(() => review?.parsed?.transferAccountId || '');
   const [remember, setRemember] = useState(true);
   const [rememberCategoryFor, setRememberCategoryFor] = useState<string | null>(null);
+  const [savedCategoryLinks, setSavedCategoryLinks] = useState<Map<string, string>>(() => new Map());
+  const categoryLinkId = useId();
   const [linkOpen, setLinkOpen] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [date, setDate] = useState(() => review?.parsed?.date || review?.received_at.slice(0, 10) || today);
@@ -209,7 +211,7 @@ export function TransactionFlow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentTransaction[]>([]);
-  const [done, setDone] = useState<{ title: string; line1: string; line2: string } | null>(null);
+  const [done, setDone] = useState<{ title: string; line1: string; line2: string; categoryLinkSaved: boolean } | null>(null);
   // Closing flips this; the parent's onClose runs once the exit transition has finished (onOpenChangeComplete).
   const [open, setOpen] = useState(true);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -251,9 +253,13 @@ export function TransactionFlow({
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || 'Account';
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
   const catName = categoryId ? catMap.get(categoryId)?.name || 'Category' : 'Uncategorized';
+  const payeeKey = payeeName.trim().toLowerCase();
+  const linkedCategoryId = savedCategoryLinks.get(payeeKey) || payees.find((p) => !p.transfer_acct && p.name.toLowerCase() === payeeKey)?.defaultCategoryId;
+  const linkedCategory = linkedCategoryId ? catMap.get(linkedCategoryId) : null;
+  const categoryAlreadyLinked = Boolean(linkedCategory && linkedCategoryId === categoryId);
   const categoryLinkKey = !isTransfer && categoryId && payeeName.trim()
     ? JSON.stringify([payeeName.trim().toLowerCase(), categoryId]) : null;
-  const rememberCategory = Boolean(categoryLinkKey && rememberCategoryFor === categoryLinkKey);
+  const rememberCategory = Boolean(categoryLinkKey && !categoryAlreadyLinked && rememberCategoryFor === categoryLinkKey);
   useEffect(() => { setRememberCategoryFor(null); }, [categoryLinkKey]);
 
   // --- keypad ---
@@ -436,8 +442,9 @@ export function TransactionFlow({
     }
     setBusy(true);
     try {
+      let categoryLinkSaved = false;
       if (review) {
-        await apiFetch(`/api/inbox/${review.id}/approve`, {
+        const result = await apiFetch<{ categoryLinkSaved?: boolean }>(`/api/inbox/${review.id}/approve`, {
           method: 'POST',
           body: JSON.stringify({
             accountId,
@@ -450,8 +457,9 @@ export function TransactionFlow({
             rememberCategory,
           }),
         });
+        categoryLinkSaved = rememberCategory && result.categoryLinkSaved === true;
       } else {
-        await apiFetch('/api/transactions', {
+        const result = await apiFetch<{ categoryLinkSaved?: boolean }>('/api/transactions', {
           method: 'POST',
           body: JSON.stringify({
             accountId,
@@ -464,7 +472,9 @@ export function TransactionFlow({
             rememberCategory,
           }),
         });
+        categoryLinkSaved = rememberCategory && result.categoryLinkSaved === true;
       }
+      if (categoryLinkSaved) setSavedCategoryLinks((links) => new Map(links).set(payeeKey, categoryId));
       invalidateRecent();
       const title = review ? 'Imported to Actual' : isTransfer ? 'Transfer recorded' : 'Added to Actual';
       const who = isTransfer
@@ -474,6 +484,7 @@ export function TransactionFlow({
         title,
         line1: isTransfer ? who : `${who} · ${catName}`,
         line2: `${isTransfer ? '' : accountName(accountId) + ' · '}${friendlyDate(date)}${!review && !cleared ? ' · Uncleared' : ''}`,
+        categoryLinkSaved,
       });
       setStep('done');
       onChanged(''); // the done screen already confirms it; no toast needed
@@ -1053,17 +1064,26 @@ export function TransactionFlow({
                       <ChevronRight className="h-4 w-4" />
                     </Button>
                   </div>
-                  {categoryLinkKey && (
-                    <Label className="flex min-h-11 items-start gap-2.5 py-2 text-caption" style={{ color: 'var(--text-secondary)' }}>
+                  {categoryLinkKey && (categoryAlreadyLinked ? (
+                    <div className="flex min-h-11 items-start gap-2.5 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                      <Check aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ color: 'var(--accent-text)' }} />
+                      <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
+                        <span><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> is the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
+                        <span className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>For future transactions.</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <Label className="flex min-h-11 items-start gap-2.5 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
                       <Input variant="unstyled" type="checkbox" disabled={busy} checked={rememberCategory}
+                        aria-labelledby={`${categoryLinkId}-label`} aria-describedby={`${categoryLinkId}-help`}
                         onChange={(e) => setRememberCategoryFor(e.target.checked ? categoryLinkKey : null)}
                         className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ accentColor: 'var(--accent)' }} />
                       <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
-                        Always use <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span>
-                        <span className="mt-0.5 block" style={{ color: 'var(--text-muted)' }}>For future transactions.</span>
+                        <span id={`${categoryLinkId}-label`}>Save <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> as the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
+                        <span id={`${categoryLinkId}-help`} className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>{linkedCategory ? `Replaces ${linkedCategory.name} for future transactions.` : 'For future transactions.'}</span>
                       </span>
                     </Label>
-                  )}
+                  ))}
                 </section>
               )}
 
@@ -1296,6 +1316,7 @@ export function TransactionFlow({
               <span className="text-body" style={{ color: 'var(--text-muted)' }}>
                 {done.line2}
               </span>
+              {done.categoryLinkSaved && <span className="mt-1 text-label" style={{ color: 'var(--accent-text)' }}>Category link saved</span>}
             </div>
             <div className="done-item mt-3 flex w-full gap-2" style={{ '--delay': '300ms' } as React.CSSProperties}>
               {!review && (

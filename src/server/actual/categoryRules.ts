@@ -39,5 +39,6 @@ export async function withCategoryDefaults(payees: ActualPayee[]): Promise<Actua
   return payees.map((payee) => ({
     ...payee,
     category: defaults.get(payee.id) || (payee.category && available.has(payee.category) ? payee.category : null),
+    defaultCategoryId: defaults.get(payee.id) || null,
   }));
 }

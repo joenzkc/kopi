@@ -199,6 +199,7 @@ test('remembering a category reuses the payee rule and updates it instead of cre
   expect(rules).toHaveLength(1);
   expect(rules[0].actions[0].value).toBe('coffee');
   expect((await withCategoryDefaults(payees)).find((p) => p.id === 'kopi')?.category).toBe('coffee');
+  expect((await withCategoryDefaults(payees)).find((p) => p.id === 'kopi')?.defaultCategoryId).toBe('coffee');
   expect(writes.some((write) => write.path.includes('/transactions'))).toBe(false);
 });
 
@@ -212,9 +213,13 @@ test('category links validate the category and refuse transfers before writing',
 test('manual transactions remember categories only when explicitly selected', async () => {
   const body = { accountId: 'account', date: '2026-11-28', amount: -4.8, payee: 'Kopi', categoryId: 'food' };
   const send = (extra: object) => app.request('/api/transactions', { method: 'POST', headers, body: JSON.stringify({ ...body, ...extra }) });
-  expect((await send({})).status).toBe(201);
+  const ordinary = await send({});
+  expect(ordinary.status).toBe(201);
+  expect(await ordinary.json()).toMatchObject({ categoryLinkSaved: false });
   expect(rules).toEqual([]);
-  expect((await send({ rememberCategory: true })).status).toBe(201);
+  const remembered = await send({ rememberCategory: true });
+  expect(remembered.status).toBe(201);
+  expect(await remembered.json()).toMatchObject({ categoryLinkSaved: true });
   expect(rules).toHaveLength(1);
   expect(writes.at(-1)?.body.transaction.category).toBe('food');
   expect((await send({ rememberCategory: true, categoryId: null })).status).toBe(400);
@@ -230,6 +235,7 @@ test('email approval saves the category link for the chosen payee and imported c
     body: JSON.stringify({ accountId: 'account', date: '2026-11-28', amount: -4.8, payee: 'Kopi', categoryId: 'coffee', rememberCategory: true, remember: false }),
   });
   expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ categoryLinkSaved: true });
   expect(rules).toHaveLength(1);
   expect(rules[0].actions[0].value).toBe('coffee');
   expect(writes.at(-1)?.body.transactions[0]).toMatchObject({ payee_name: 'Kopi', category: 'coffee' });
@@ -241,4 +247,9 @@ test('future email review resolves the saved category after identifying the paye
   expect(parsed.payee).toBe('Kopi');
   expect(parsed.categoryId).toBe('coffee');
   expect(parsed.categoryFromPayee).toBe(true);
+});
+
+test('learned category suggestions are distinct from saved category defaults', async () => {
+  payees[1].category = 'food';
+  expect((await withCategoryDefaults(payees)).find((p) => p.id === 'kopi')).toMatchObject({ category: 'food', defaultCategoryId: null });
 });
