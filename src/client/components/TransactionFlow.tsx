@@ -1059,8 +1059,8 @@ export function TransactionFlow({
                         onChange={(e) => setRememberCategoryFor(e.target.checked ? categoryLinkKey : null)}
                         className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ accentColor: 'var(--accent)' }} />
                       <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
-                        Always use <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> for {payeeName.trim()}
-                        <span className="mt-0.5 block" style={{ color: 'var(--text-muted)' }}>Applies to future transactions. Saved when you {review ? 'import' : 'add'} this one.</span>
+                        Always use <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span>
+                        <span className="mt-0.5 block" style={{ color: 'var(--text-muted)' }}>For future transactions.</span>
                       </span>
                     </Label>
                   )}
