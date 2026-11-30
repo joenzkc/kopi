@@ -133,16 +133,10 @@ export function App() {
   // Accounts page edit mode; the toggle sits in the page header next to the eye button.
   const [accountsEditing, setAccountsEditing] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
-  // When Actual data was last fetched; drives the "Synced 2 min ago" line in the page header.
-  // Starts at the saved data's age after a cold start, so the line is honest about what's on screen.
+  // Distinguishes a first load from saved data when checking the connection.
   const [syncedAt, setSyncedAt] = useState<number | null>(() => launchMeta?.at ?? null);
   // The last sync failed outright (no signal, server down): what's shown is from `syncedAt`.
   const [unreachable, setUnreachable] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // --- appearance ---
@@ -227,8 +221,8 @@ export function App() {
       rememberSignedIn(status.authenticated);
       setAuth(status);
     } catch {
-      // No answer (offline, server down). Signed in last time: stay in the app on the saved data, the sync line says
-      // it's offline. Otherwise there's nothing to show but sign-in.
+      // No answer (offline, server down). Stay on saved data if previously signed in;
+      // otherwise there's nothing to show but sign-in.
       if (!isRememberedSignedIn()) setAuth(SIGNED_OUT);
     }
   }, []);
@@ -286,7 +280,7 @@ export function App() {
             repair
               .retry()
               .then(() => showToast('Notifications are back on'))
-              .catch(() => showToast("Couldn't turn notifications on. Try Settings › Notifications", 'error'));
+              .catch(() => showToast("Couldn't turn notifications on. Try Settings â€º Notifications", 'error'));
           },
         });
       });
@@ -297,8 +291,7 @@ export function App() {
     };
   }, [auth?.authenticated, showToast]);
 
-  // The first sync after opening onto saved data spins the header's refresh icon (and the line says Syncing…), so
-  // it's clear the figures on screen are about to update.
+  // The first sync after opening onto saved data spins the header's refresh icon.
   const launched = useRef(false);
   useEffect(() => {
     if (!auth?.authenticated) return;
@@ -456,15 +449,20 @@ export function App() {
   }, []);
 
   const offline = syncedAt !== null && !meta.connected;
+  const connectionOffline = offline || unreachable;
+  const refreshing = syncing || (syncedAt === null && !unreachable);
+  useEffect(() => {
+    if (refreshing) setSpinning(true);
+  }, [refreshing]);
   const lastOffline = useRef<boolean | null>(null);
   const [connectionAnnouncement, setConnectionAnnouncement] = useState('');
   useEffect(() => {
-    if (syncedAt === null) return;
-    if (lastOffline.current !== null && lastOffline.current !== offline) {
-      setConnectionAnnouncement(offline ? 'Actual offline' : 'Actual back online');
+    if (syncedAt === null && !unreachable) return;
+    if (lastOffline.current !== connectionOffline && (lastOffline.current !== null || connectionOffline)) {
+      setConnectionAnnouncement(connectionOffline ? 'Offline. Showing saved data.' : 'Back online');
     }
-    lastOffline.current = offline;
-  }, [offline, syncedAt]);
+    lastOffline.current = connectionOffline;
+  }, [connectionOffline, syncedAt, unreachable]);
 
   if (!auth) {
     return (
@@ -486,16 +484,8 @@ export function App() {
   const navIndex = MOBILE_NAV.findIndex((item) => item?.id === navTab);
   if (navIndex >= 0) lastNavIndex.current = navIndex;
   const shownNavIndex = navIndex >= 0 ? navIndex : lastNavIndex.current;
-  const pending = syncedAt === null || syncing;
   // Amber when what's on screen may be out of date: Actual is down, or Kopi itself couldn't be reached.
-  const warn = !pending && (offline || unreachable);
-  const syncLine = pending
-    ? 'Syncing…'
-    : unreachable
-      ? `Offline · synced ${sinceLabel(now - syncedAt)}`
-      : offline
-        ? 'Actual offline'
-        : `Synced ${sinceLabel(now - syncedAt)}`;
+  const warn = !refreshing && connectionOffline;
 
   return (
     <div className="min-h-dvh md:flex" style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}>
@@ -509,15 +499,6 @@ export function App() {
           <img src="/icon.svg" alt="" className="h-9 w-9 rounded-xl" />
           <div>
             <div className="text-heading">kopi</div>
-            {/* Desktop's only sync status; the per-page line in the header is for phones. */}
-            <div className="flex items-center gap-1.5 text-caption tabular-nums" style={{ color: warn ? 'var(--warning)' : 'var(--text-muted)' }}>
-              <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: warn ? 'var(--warning)' : pending ? 'var(--text-muted)' : 'var(--positive)' }}
-              />
-              {syncLine}
-            </div>
           </div>
         </div>
         <Button type="button" onClick={() => openFlow({ mode: 'add' })} variant="default" className="flex h-12 items-center justify-center gap-2 rounded-2xl text-body">
@@ -555,11 +536,10 @@ export function App() {
 
       <PullToRefresh onRefresh={refreshAll} disabled={Boolean(flow)}>
         {/* Header and main share the page's width so the title lines up with the content. */}
-        <header className={`mx-auto flex w-full ${PAGE_WIDTH[tab]} items-end justify-between gap-3 px-5 pb-2 safe-pt md:px-10 md:pt-8`}>
+        <header className={`mx-auto flex w-full ${PAGE_WIDTH[tab]} items-center justify-between gap-3 px-5 pb-2 safe-pt md:px-10 md:pt-8`}>
           <div className="min-w-0">
-            {/* Hidden (not removed) on Settings so every page's title sits at the same height. */}
-            {tab === 'account' && account ? (
-              // Back link in the sync line's place; negative margins keep a 44px target without moving the title.
+            {tab === 'account' && account && (
+              // Negative margins keep the back link's 44px target without crowding the title.
               <Button
                 type="button"
                 onClick={() => window.history.state?.kopiNavigation ? window.history.back() : navigate(account.from)}
@@ -569,38 +549,27 @@ export function App() {
                 <ChevronLeft className="h-4 w-4" />
                 {account.from === 'home' && meta.activeBudgetName ? meta.activeBudgetName : TITLES[account.from]}
               </Button>
-            ) : (
-              <p
-                aria-hidden={tab === 'settings' || undefined}
-                className={`flex items-center gap-1.5 text-caption tabular-nums md:hidden ${tab === 'settings' ? 'invisible' : ''}`}
-                style={{ color: warn ? 'var(--warning)' : 'var(--text-muted)' }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: warn ? 'var(--warning)' : pending ? 'var(--text-muted)' : 'var(--positive)' }}
-                />
-                {syncLine}
-              </p>
             )}
             {/* Keyed so a new page's title settles in with its content (the same rise as .tab-panel). */}
             {/* Manrope's descenders extend past the tight line box. Padding protects them from
                 truncate's overflow clipping; negative margins keep the header spacing intact. */}
             <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-title">{heading}</h1>
+            {warn && <p aria-hidden="true" className="mt-1 flex items-center gap-1.5 text-caption" style={{ color: 'var(--warning)' }}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />Offline</p>}
           </div>
           <div className="flex items-center gap-2">
             <Button
               type="button"
               onClick={() => void syncFromHeader()}
-              aria-label={syncing ? 'Refreshing data' : 'Refresh data'}
-              aria-busy={syncing || undefined}
+              aria-label={refreshing ? 'Refreshing data' : warn ? 'Offline. Retry refresh' : 'Refresh data'}
+              aria-busy={refreshing || undefined}
+              disabled={refreshing}
               className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
               style={{ backgroundColor: 'var(--bg-surface)' }}
             >
               <RefreshCw
                 className={`h-[18px] w-[18px] ${spinning ? 'sync-spin' : ''}`}
                 onAnimationIteration={() => {
-                  if (!syncing) setSpinning(false);
+                  if (!refreshing) setSpinning(false);
                 }}
               />
             </Button>
@@ -721,7 +690,7 @@ export function App() {
               />
             ) : (
               <p className="py-6 text-center text-body" style={{ color: 'var(--text-muted)' }}>
-                {syncedAt === null ? 'Loading…' : 'This account is closed or no longer in Actual.'}
+                {syncedAt === null ? 'Loadingâ€¦' : 'This account is closed or no longer in Actual.'}
               </p>
             )}
           </TabPanel>
@@ -829,7 +798,7 @@ export function App() {
 }
 
 /** Renders a tab once it has been visited, then keeps it mounted and hides it while inactive.
- *  The enter animation replays each time it is shown (display:none → block restarts CSS animations). */
+ *  The enter animation replays each time it is shown (display:none â†’ block restarts CSS animations). */
 function TabPanel({ id, active, visited, children }: { id: AppTab; active: AppTab; visited: ReadonlySet<AppTab>; children: React.ReactNode }) {
   if (!visited.has(id) && id !== active) return null;
   return (
@@ -837,12 +806,4 @@ function TabPanel({ id, active, visited, children }: { id: AppTab; active: AppTa
       {children}
     </div>
   );
-}
-
-function sinceLabel(ms: number): string {
-  const mins = Math.floor(ms / 60_000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
-  const hrs = Math.floor(mins / 60);
-  return hrs < 24 ? `${hrs} h ago` : `${Math.floor(hrs / 24)} d ago`;
 }
