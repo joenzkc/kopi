@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Drawer } from '@base-ui/react/drawer';
+import { AlertDialog } from '@base-ui/react/alert-dialog';
 import type { SnapshotPoint } from '@shared/types';
 import { Button } from '@client/components/ui/button';
 import { Alert } from '@client/components/ui/alert';
@@ -15,8 +16,15 @@ interface SheetProps {
   financialForm?: boolean;
   /** Guard user dismissal while edits are unsaved. Set open=false after saving to close directly. */
   dirty?: boolean;
+  dismissible?: boolean;
   /** Render in place as a side panel (wide screens' list + detail) instead of a modal sheet. */
   inline?: boolean;
+  /** A stable top edge and keyboard-aware height for search-heavy forms. */
+  layout?: 'content' | 'tall';
+  /** Stays above the scrolling body. */
+  headerContent?: ReactNode;
+  /** Stays below the scrolling body, above the software keyboard. */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
@@ -60,10 +68,14 @@ function HiddenForm({ children }: { children: ReactNode }) {
  * Bottom sheet on phones (swipe down or tap outside to dismiss), centred panel on desktop.
  * Base UI Drawer: modal focus trap, scroll lock, nested-sheet aware; motion lives in index.css (.sheet-*).
  */
-export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = false, inline, children }: SheetProps) {
+export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = false, dismissible = true, inline, layout = 'content', headerContent, footer, children }: SheetProps) {
   const { valuesHidden } = useFinancialValues();
   const popupRef = useRef<HTMLDivElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const KeyboardProvider = layout === 'tall' ? Drawer.VirtualKeyboardProvider : Fragment;
+  const floatingDiscard = layout === 'tall' && !inline;
+  const replaceForm = confirmDiscard && !floatingDiscard;
+  const keepEditingRef = useRef<HTMLButtonElement>(null);
 
   // Pages often mount a sheet already open (`{x && <Sheet open …/>}`) and unmount it on close.
   // The drawer only animates a closed→open change, so open one frame after mount, and on dismiss
@@ -116,6 +128,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
   }
 
   useOverlayHistory(open && !inline && !closing, () => {
+    if (!dismissible) return false;
     if (dirty) {
       setConfirmDiscard(true);
       return false;
@@ -124,10 +137,15 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
     return true;
   });
 
+  useOverlayHistory(open && floatingDiscard && confirmDiscard && !closing, () => {
+    setConfirmDiscard(false);
+    return true;
+  });
+
   const body = (
     <>
-      {confirmDiscard && <DiscardChangesPrompt onDiscard={dismiss} onKeepEditing={() => setConfirmDiscard(false)} />}
-      <div hidden={confirmDiscard}>{financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}</div>
+      {replaceForm && <DiscardChangesPrompt onDiscard={dismiss} onKeepEditing={() => setConfirmDiscard(false)} />}
+      <div hidden={replaceForm}>{financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}</div>
     </>
   );
 
@@ -144,13 +162,14 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
           <div className="min-w-0 pt-1.5">
             <h2 className="text-heading">{title}</h2>
             {subtitle && (
-              <p className="mt-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
+              <p className="mt-0.5 break-words text-caption" style={{ color: 'var(--text-muted)' }}>
                 {subtitle}
               </p>
             )}
           </div>
           <Button
             type="button"
+            disabled={!dismissible}
             onClick={() => dirty ? setConfirmDiscard(true) : dismiss()}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
@@ -159,7 +178,9 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
             <X className="h-4 w-4" />
           </Button>
         </div>
+        {headerContent && <div hidden={replaceForm} className="sheet-header-content">{headerContent}</div>}
         <div className="sheet-body">{body}</div>
+        {footer && <div hidden={replaceForm} className="sheet-footer">{footer}</div>}
       </section>
     );
   }
@@ -169,6 +190,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
       open={shown}
       onOpenChange={(next, details) => {
         if (next) return;
+        if (!dismissible) { details.cancel(); return; }
         if (dirty) {
           details.cancel();
           setConfirmDiscard(true);
@@ -181,46 +203,75 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
       }}
       swipeDirection="down"
     >
-      <Drawer.Portal>
-        <Drawer.Backdrop className="sheet-backdrop" />
-        <Drawer.Viewport className="sheet-viewport">
-          <Drawer.Popup
-            ref={popupRef}
-            // Touch/mouse: focus the panel itself so opening a form doesn't summon the keyboard.
-            initialFocus={(type) => (type === 'keyboard' ? true : popupRef.current)}
-            className="sheet-popup"
-          >
-            <div aria-hidden="true" className="sheet-handle" />
-            <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-2 md:pt-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-              <div className="min-w-0 pt-1.5">
-                <Drawer.Title className="text-heading" style={{ color: 'var(--text-primary)' }}>
-                  {title}
-                </Drawer.Title>
-                {subtitle && (
-                  <Drawer.Description className="mt-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
-                    {subtitle}
-                  </Drawer.Description>
-                )}
+      <KeyboardProvider>
+        <Drawer.Portal>
+          <Drawer.Backdrop className="sheet-backdrop" />
+          <Drawer.Viewport className="sheet-viewport" data-layout={layout}>
+            <Drawer.Popup
+              ref={popupRef}
+              // Touch/mouse: focus the panel itself so opening a form doesn't summon the keyboard.
+              initialFocus={(type) => (type === 'keyboard' ? true : popupRef.current)}
+              className="sheet-popup"
+              data-layout={layout}
+            >
+              <div aria-hidden="true" className="sheet-handle" />
+              <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-2 md:pt-4" style={{ borderBottom: headerContent ? undefined : '1px solid var(--border-subtle)' }}>
+                <div className="min-w-0 pt-1.5">
+                  <Drawer.Title className="text-heading" style={{ color: 'var(--text-primary)' }}>
+                    {title}
+                  </Drawer.Title>
+                  {subtitle && (
+                    <Drawer.Description className="mt-0.5 break-words text-caption" style={{ color: 'var(--text-muted)' }}>
+                      {subtitle}
+                    </Drawer.Description>
+                  )}
+                </div>
+                <Drawer.Close
+                  disabled={!dismissible}
+                  render={
+                    <Button
+                      type="button"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                      aria-label="Close"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  }
+                />
               </div>
-              <Drawer.Close
-                render={
-                  <Button
-                    type="button"
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
-                    aria-label="Close"
-                  >
-                    <X className="h-4 w-4" />
+              {headerContent && <div hidden={replaceForm} className="sheet-header-content">{headerContent}</div>}
+              <Drawer.Content className="sheet-body">
+                {body}
+              </Drawer.Content>
+              {footer && <div hidden={replaceForm} className="sheet-footer">{footer}</div>}
+            </Drawer.Popup>
+          </Drawer.Viewport>
+        </Drawer.Portal>
+      </KeyboardProvider>
+      {floatingDiscard && (
+        <AlertDialog.Root open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+          <AlertDialog.Portal>
+            <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
+            <AlertDialog.Viewport className="sheet-discard-viewport">
+              <AlertDialog.Popup initialFocus={keepEditingRef} className="sheet-discard-popup">
+                <AlertDialog.Title className="text-heading">Discard changes?</AlertDialog.Title>
+                <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                  Your changes haven’t been saved.
+                </AlertDialog.Description>
+                <div className="mt-5 flex gap-3">
+                  <AlertDialog.Close render={<Button ref={keepEditingRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
+                    Keep editing
+                  </AlertDialog.Close>
+                  <Button type="button" variant="secondary" className="min-h-11 flex-1 rounded-xl px-3 text-label" style={{ color: 'var(--negative)' }} onClick={dismiss}>
+                    Discard
                   </Button>
-                }
-              />
-            </div>
-            <Drawer.Content className="sheet-body">
-              {body}
-            </Drawer.Content>
-          </Drawer.Popup>
-        </Drawer.Viewport>
-      </Drawer.Portal>
+                </div>
+              </AlertDialog.Popup>
+            </AlertDialog.Viewport>
+          </AlertDialog.Portal>
+        </AlertDialog.Root>
+      )}
     </Drawer.Root>
   );
 }

@@ -64,6 +64,18 @@ export interface ActualTransaction {
   schedule?: string | null;
 }
 
+export interface PayeeHistoryPreview {
+  token: string;
+  transactions: Array<{
+    id: string;
+    date: string;
+    description: string;
+    accountName: string;
+    amount: number; // minor units, in the budget currency
+  }>;
+  excludedCount: number;
+}
+
 export interface RecurConfig {
   frequency: 'daily' | 'weekly' | 'monthly' | 'yearly';
   interval?: number;

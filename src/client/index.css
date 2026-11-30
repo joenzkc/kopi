@@ -507,6 +507,64 @@ html {
   padding: 1rem 1.25rem max(1rem, env(safe-area-inset-bottom));
 }
 
+/* The keyboard changes the bottom edge, leaving the title and search in place.
+   Base UI's keyboard provider handles visualViewport measurements and iOS focus scrolling. */
+.sheet-viewport[data-layout='tall'] {
+  top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem));
+  bottom: var(--drawer-keyboard-inset, 0px);
+  align-items: stretch;
+}
+
+.sheet-popup[data-layout='tall'] {
+  height: 100%;
+  max-height: 100%;
+}
+
+.sheet-header-content {
+  flex-shrink: 0;
+  padding: 0 1.25rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.sheet-footer {
+  flex-shrink: 0;
+  padding: 0.75rem 1.25rem max(1rem, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+}
+
+/* Keep the form and its scroll position visible behind a separate confirmation.
+   This prompt has no slide animation: cancelling dismissal leaves the form in place. */
+.sheet-discard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgb(0 0 0 / 0.45);
+}
+
+.sheet-discard-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: max(1.25rem, env(safe-area-inset-top)) 1.25rem max(1.25rem, env(safe-area-inset-bottom));
+}
+
+.sheet-discard-popup {
+  width: 100%;
+  max-width: 22rem;
+  padding: 1.25rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.5rem;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 20px 60px -16px rgb(0 0 0 / 0.6);
+  outline: none;
+}
+
 @media (min-width: 768px) {
   .sheet-viewport {
     align-items: center;
@@ -534,6 +592,15 @@ html {
 
   .sheet-handle {
     display: none;
+  }
+
+  .sheet-viewport[data-layout='tall'] {
+    top: 0;
+    align-items: center;
+  }
+
+  .sheet-popup[data-layout='tall'] {
+    height: min(44rem, 100%);
   }
 }
 

@@ -725,9 +725,9 @@ export function ActivityPage({ accounts, categories, categoryGroups, payees, bas
         onClose={closeTransactionSheet}
         raw={linkTx ? linkTx.imported_payee || linkTx.payeeName : ''}
         payees={payees}
-        mergePayeeId={linkTx?.payee || null}
-        onLinked={({ targetName, merged }) =>
-          onChanged(merged ? `Merged into “${targetName}”, and future imports will match` : `Future imports will be saved as “${targetName}”`)
+        baseCurrency={baseCurrency}
+        onLinked={({ targetName, updatedCount }) =>
+          onChanged(updatedCount ? `Rule saved · ${updatedCount} previous ${updatedCount === 1 ? 'transaction' : 'transactions'} renamed to “${targetName}”` : `Future imports will be saved as “${targetName}”`)
         }
       />
 

@@ -1303,9 +1303,10 @@ export function TransactionFlow({
           onClose={() => setLinkOpen(false)}
           raw={rawPayee}
           payees={payees}
-          onLinked={({ targetName }) => {
+          baseCurrency={baseCurrency}
+          onLinked={({ targetName, updatedCount }) => {
             if (targetName) setPayeeName(targetName);
-            onChanged(`Future “${rawPayee}” will be saved as “${targetName}”`);
+            onChanged(updatedCount ? `Rule saved · ${updatedCount} previous ${updatedCount === 1 ? 'transaction' : 'transactions'} renamed to “${targetName}”` : `Future “${rawPayee}” will be saved as “${targetName}”`);
           }}
         />
       )}
