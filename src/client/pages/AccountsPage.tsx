@@ -301,12 +301,14 @@ export function AccountsPage({
         : `Invest · Actual ${formatMoney(actualCents / 100, baseCurrency, !wide && Math.abs(actualCents) >= 1_000_000)}`
       : null;
 
+    const canDrag = wide && !a.closed && !editing && groups.length > 0 && !busy;
+
     return (
       <div
         key={a.id}
-        draggable={wide && !a.closed && !busy}
+        draggable={canDrag}
         onDragStart={(e) => {
-          if (!wide || a.closed) return;
+          if (!canDrag) return;
           setDraggingId(a.id);
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', a.id);
@@ -322,11 +324,11 @@ export function AccountsPage({
           backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
         }}
       >
-        {wide && !a.closed && !editing && (
+        {canDrag && (
           <span
             aria-hidden="true"
             title="Drag to another group"
-            className="-ml-1.5 mr-1 flex shrink-0 cursor-grab items-center opacity-0 transition-opacity duration-150 group-hover:opacity-60"
+            className="-ml-1.5 mr-1.5 flex shrink-0 cursor-grab items-center opacity-35 transition-opacity duration-150 group-hover:opacity-80 active:cursor-grabbing"
             style={muted}
           >
             <GripVertical className="h-4 w-4" />
@@ -438,6 +440,13 @@ export function AccountsPage({
     const dropKey = opts?.dropKey;
     const totalCents = list.reduce((sum, a) => sum + accountDisplayCents(a), 0);
     const isDropTarget = Boolean(dropKey && dropTarget === dropKey && draggingId);
+    const draggingAccount = draggingId ? open.find((a) => a.id === draggingId) : null;
+    const draggingGroupKey = draggingAccount
+      ? draggingAccount.account_group_id && groupIds.has(draggingAccount.account_group_id)
+        ? draggingAccount.account_group_id
+        : '__ungrouped__'
+      : null;
+    const isAvailableDrop = Boolean(dropKey && draggingId && draggingGroupKey !== dropKey);
     const canDrop = Boolean(wide && dropKey);
 
     return (
@@ -504,10 +513,10 @@ export function AccountsPage({
           )}
         </div>
         <div
-          className="flex flex-col overflow-hidden rounded-3xl border transition-colors duration-150"
+          className={`flex flex-col overflow-hidden rounded-3xl border transition-colors duration-150 ${isAvailableDrop && !isDropTarget ? 'border-dashed' : ''}`}
           style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: isDropTarget ? 'var(--accent-border)' : 'transparent',
+            backgroundColor: isDropTarget ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            borderColor: isDropTarget ? 'var(--accent-border)' : isAvailableDrop ? 'var(--border-strong)' : 'transparent',
           }}
         >
           {list.length ? (

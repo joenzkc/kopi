@@ -105,10 +105,6 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
           </dd>
         </div>
       </dl>
-
-      <p className="border-t pt-4 text-caption leading-relaxed" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
-        Click an account for transactions, or hover any row to manage it. Drag rows between groups to organize.
-      </p>
     </Card>
   );
 }
