@@ -318,8 +318,8 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           )}
         </div>
         {isFreshMonth ? (
-          <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+          <div className="flex flex-col gap-3">
+            <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {data.totalSpent > 0
                 ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
                 : `Nothing budgeted for ${monthLabel(month)} yet`}
@@ -331,7 +331,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                     type="button"
                     variant="default"
                     onClick={() => setPlanningMode('copy-prev')}
-                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
+                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
                   >
                     <Copy className="h-4 w-4 shrink-0" />
                     <span>Copy {shortMonth(prevMonth)}</span>
@@ -340,8 +340,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                     type="button"
                     variant="secondary"
                     onClick={() => setPlanningMode('current')}
-                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
-                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
                   >
                     <SlidersHorizontal className="h-4 w-4 shrink-0" />
                     <span>Plan {shortMonth(month)}</span>
@@ -352,7 +351,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                   type="button"
                   variant="default"
                   onClick={() => setPlanningMode('current')}
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
                 >
                   <SlidersHorizontal className="h-4 w-4 shrink-0" />
                   <span>Plan {monthLabel(month)}</span>
@@ -492,7 +491,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                       </span>
                     </div>
                     {!empty && <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />}
-                    <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    <span className={`${empty ? 'truncate ' : ''}text-caption tabular-nums`} style={{ color: 'var(--text-muted)' }}>
                       {empty ? emptyCaption : activeCaption}
                     </span>
                   </div>

@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { ChevronDown, Copy, Filter, Repeat, RotateCcw, Sparkles } from 'lucide-react';
+import { Copy, Ellipsis, Filter, Repeat, RotateCcw, Sparkles } from 'lucide-react';
 import type { BudgetCategory, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../../lib/api';
 import { useFinancialValues } from '../../lib/valueVisibility';
@@ -33,8 +33,8 @@ const muted = { color: 'var(--text-muted)' };
 
 /**
  * Rapid month-level budget planner built for phones (and keyboard-friendly on desktop).
- * Lets you draft the entire month with live "To budget", 1-tap copy/fill from last month
- * or 3-month averages, carried-in hints, and one batch save to Actual.
+ * Flat hairline-divided rows inside the sheet, live "To budget" pinned above, keyboard-pinned
+ * quick-fill suggestions for the focused category, and one batch save to Actual.
  */
 export function PlanMonthSheet({
   data,
@@ -56,6 +56,7 @@ export function PlanMonthSheet({
   );
   // Snapshot category ids when toggling "Unbudgeted" on so rows don't vanish mid-typing.
   const [unbudgetedFilter, setUnbudgetedFilter] = useState<ReadonlySet<string> | null>(null);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -100,6 +101,32 @@ export function PlanMonthSheet({
     [visibleGroups],
   );
 
+  const focusedCategory = useMemo(
+    () => (focusedId ? allExpenseCategories.find((c) => c.id === focusedId) ?? null : null),
+    [allExpenseCategories, focusedId],
+  );
+
+  const focusedSuggestions = useMemo(() => {
+    if (!focusedCategory) return [];
+    const items: Array<{ label: string; cents: number }> = [];
+    const seen = new Set<number>();
+    const add = (label: string, cents: number | null | undefined) => {
+      if (cents === null || cents === undefined || cents <= 0 || seen.has(cents)) return;
+      seen.add(cents);
+      items.push({ label, cents });
+    };
+    if (focusedCategory.balance < 0) {
+      add('Cover', focusedCategory.budgeted - focusedCategory.balance);
+    }
+    const ref = references.byCategory[focusedCategory.id];
+    if (ref) {
+      add(prevShort ?? 'Last mo', ref.prevBudgeted);
+      add(`Spent ${prevShort ?? 'last'}`, ref.prevSpent);
+      add('3-mo avg', ref.avgSpent);
+    }
+    return items;
+  }, [focusedCategory, references.byCategory, prevShort]);
+
   function setCategoryDraft(categoryId: string, value: string) {
     setDrafts((prev) => ({ ...prev, [categoryId]: value }));
     setError(null);
@@ -121,7 +148,7 @@ export function PlanMonthSheet({
     }
     if (kind === 'copy-prev') {
       setDrafts(buildInitialDrafts(data, references, 'copy-prev'));
-      setFillNotice(prevShort ? `Filled from ${prevShort} budget` : 'Filled from last month');
+      setFillNotice(prevShort ? `Filled from ${prevShort}` : 'Filled from last month');
       return;
     }
     if (kind === 'fill-empty-prev') {
@@ -136,7 +163,7 @@ export function PlanMonthSheet({
         }
       }
       setDrafts(next);
-      if (filled > 0) setFillNotice(`Filled ${filled} unbudgeted categor${filled === 1 ? 'y' : 'ies'} from ${prevShort ?? 'last month'}`);
+      if (filled > 0) setFillNotice(`Filled ${filled} unbudgeted from ${prevShort ?? 'last month'}`);
       return;
     }
     if (kind === 'avg-spent') {
@@ -210,23 +237,29 @@ export function PlanMonthSheet({
     }
   }
 
-  function suggestionFor(c: BudgetCategory): { label: string; cents: number } | null {
-    const current = summary.parsedById[c.id];
+  function referenceLine(c: BudgetCategory): { text: string; negative?: boolean } | null {
+    const carryIn = categoryCarryIn(c);
     const ref = references.byCategory[c.id];
-    // Overspent: suggest covering the shortfall first.
+    const parts: string[] = [];
+
     if (c.balance < 0) {
-      const coverBudget = c.budgeted - c.balance;
-      if (coverBudget > 0 && current !== coverBudget) {
-        return { label: `Cover ${compactMoney(coverBudget)}`, cents: coverBudget };
-      }
+      parts.push(`${compactMoney(-c.balance)} over`);
+    } else if (carryIn > 0) {
+      parts.push(`+${compactMoney(carryIn)} carried`);
+    } else if (carryIn < 0) {
+      parts.push(`−${compactMoney(-carryIn)} carried`);
     }
-    if (ref?.prevBudgeted && ref.prevBudgeted > 0 && current !== ref.prevBudgeted) {
-      return { label: `${prevShort ?? 'Last'} ${compactMoney(ref.prevBudgeted)}`, cents: ref.prevBudgeted };
+
+    if (ref?.prevBudgeted && ref.prevBudgeted > 0) {
+      parts.push(`${prevShort ?? 'Last'} ${compactMoney(ref.prevBudgeted)}`);
+    } else if (ref?.avgSpent && ref.avgSpent > 0) {
+      parts.push(`Avg ${compactMoney(ref.avgSpent)}`);
+    } else if (c.spent > 0) {
+      parts.push(`${compactMoney(c.spent)} spent`);
     }
-    if (ref?.avgSpent && ref.avgSpent > 0 && current !== ref.avgSpent) {
-      return { label: `Avg ${compactMoney(ref.avgSpent)}`, cents: ref.avgSpent };
-    }
-    return null;
+
+    if (parts.length === 0) return null;
+    return { text: parts.join(' · '), negative: c.balance < 0 };
   }
 
   const quickFillMenuItems: MenuEntry[] = [];
@@ -280,13 +313,17 @@ export function PlanMonthSheet({
 
   const tb = summary.toBudget;
   const fullyBudgeted = tb === 0 && summary.totalBudgeted > 0;
+  const hasChanges = summary.changes.length > 0;
   const formId = `plan-month-${data.month}`;
 
   const headerContent = (
-    <div className="flex flex-col gap-3 pt-1">
+    <div className="flex min-w-0 flex-col gap-3 pt-1">
       <div className="flex items-end justify-between gap-3">
         <div className="flex min-w-0 flex-col">
-          <span className="text-caption" style={{ color: tb < 0 ? 'var(--negative)' : fullyBudgeted ? 'var(--positive)' : 'var(--text-muted)' }}>
+          <span
+            className="text-caption"
+            style={{ color: tb < 0 ? 'var(--negative)' : fullyBudgeted ? 'var(--positive)' : 'var(--text-muted)' }}
+          >
             {tb < 0 ? 'Overbudgeted' : fullyBudgeted ? 'All budgeted' : 'To budget'}
           </span>
           <span
@@ -302,28 +339,28 @@ export function PlanMonthSheet({
           </span>
           <span
             className="text-caption tabular-nums"
-            style={{ color: summary.changes.length > 0 ? 'var(--accent-text)' : 'var(--text-muted)' }}
+            style={{ color: hasChanges ? 'var(--accent-text)' : 'var(--text-muted)' }}
           >
-            {summary.changes.length > 0
-              ? `${summary.changes.length} categor${summary.changes.length === 1 ? 'y' : 'ies'} changed`
+            {hasChanges
+              ? `${summary.changes.length} changed`
               : summary.unbudgetedCount > 0
                 ? `${summary.unbudgetedCount} unbudgeted`
-                : 'No changes yet'}
+                : 'All assigned'}
           </span>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
         {showPrimaryCopy && (
           <Button
             type="button"
             variant="secondary"
             disabled={busy}
             onClick={() => applyFill('copy-prev')}
-            className="flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-label"
+            className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label"
           >
             <Copy className="h-3.5 w-3.5 shrink-0" />
-            Copy {prevShort}
+            <span>Copy {prevShort}</span>
           </Button>
         )}
         {showPrimaryFillEmpty && (
@@ -332,10 +369,10 @@ export function PlanMonthSheet({
             variant="secondary"
             disabled={busy}
             onClick={() => applyFill('fill-empty-prev')}
-            className="flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-label"
+            className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label"
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            Fill empty ({emptyWithPrevCount})
+            <span>Fill {emptyWithPrevCount} empty</span>
           </Button>
         )}
         <Menu
@@ -346,10 +383,10 @@ export function PlanMonthSheet({
               type="button"
               variant="secondary"
               disabled={busy}
-              className="flex min-h-9 items-center gap-1 rounded-xl px-3 text-label"
+              aria-label="More fill options"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
             >
-              <span>Quick fill</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+              <Ellipsis className="h-4 w-4" />
             </Button>
           }
         />
@@ -359,7 +396,7 @@ export function PlanMonthSheet({
             disabled={busy}
             aria-pressed={Boolean(unbudgetedFilter)}
             onClick={toggleUnbudgetedFilter}
-            className="ml-auto flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-label transition-colors"
+            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label transition-colors"
             style={
               unbudgetedFilter
                 ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
@@ -367,15 +404,58 @@ export function PlanMonthSheet({
             }
           >
             <Filter className="h-3.5 w-3.5 shrink-0" />
-            <span>{unbudgetedFilter ? 'Unbudgeted only' : `Unbudgeted · ${summary.unbudgetedCount}`}</span>
+            <span>{unbudgetedFilter ? 'Unbudgeted' : `Unbudgeted · ${summary.unbudgetedCount}`}</span>
           </Button>
         )}
       </div>
     </div>
   );
 
+  const focusedParsed = focusedCategory ? summary.parsedById[focusedCategory.id] : null;
+  const showFocusedAccessory = Boolean(
+    focusedCategory && (focusedSuggestions.length > 0 || (focusedParsed !== null && focusedParsed !== 0)),
+  );
+
   const footer = (
-    <div className="flex flex-col gap-2.5">
+    <div className="flex min-w-0 flex-col gap-2.5">
+      {showFocusedAccessory && focusedCategory && (
+        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <span className="shrink-0 text-caption font-semibold" style={muted}>
+            {focusedCategory.name}:
+          </span>
+          {focusedSuggestions.map((s) => {
+            const active = focusedParsed === s.cents;
+            return (
+              <Button
+                key={s.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setCategoryDraft(focusedCategory.id, centsToDraftInput(s.cents))}
+                className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-caption font-semibold tabular-nums transition-colors"
+                style={
+                  active
+                    ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
+                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }
+                }
+              >
+                <span>{s.label}</span>
+                <span style={{ color: active ? 'var(--accent-text)' : 'var(--text-muted)' }}>{compactMoney(s.cents)}</span>
+              </Button>
+            );
+          })}
+          {focusedParsed !== null && focusedParsed !== 0 && (
+            <Button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setCategoryDraft(focusedCategory.id, '')}
+              className="flex min-h-9 shrink-0 items-center rounded-xl px-2.5 text-caption font-semibold"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+      )}
       {error && <Alert as="p" variant="destructive">{error}</Alert>}
       {!error && summary.invalidIds.size > 0 && (
         <p className="text-caption" style={{ color: 'var(--negative)' }}>
@@ -394,13 +474,13 @@ export function PlanMonthSheet({
         <Button
           type="submit"
           form={formId}
-          variant="default"
-          disabled={busy || summary.changes.length === 0 || summary.invalidIds.size > 0}
+          variant={hasChanges ? 'default' : 'secondary'}
+          disabled={busy || !hasChanges || summary.invalidIds.size > 0}
           className="min-h-12 min-w-0 flex-1 rounded-2xl px-3 text-body disabled:opacity-50"
         >
           {busy
             ? 'Saving…'
-            : summary.changes.length === 0
+            : !hasChanges
               ? 'No changes'
               : `Save ${summary.changes.length} categor${summary.changes.length === 1 ? 'y' : 'ies'}`}
         </Button>
@@ -413,26 +493,25 @@ export function PlanMonthSheet({
       open
       financialForm
       layout="tall"
-      dirty={summary.changes.length > 0}
+      dirty={hasChanges}
       dismissible={!busy}
       onClose={onClose}
       title={`Plan ${monthName}`}
-      subtitle={`Assign money across categories (${baseCurrency})`}
       headerContent={headerContent}
       footer={footer}
     >
-      <form id={formId} onSubmit={handleSave}>
-        <fieldset disabled={busy} className="flex flex-col gap-5">
+      <form id={formId} onSubmit={handleSave} className="min-w-0">
+        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
           {fillNotice && (
             <div
-              className="flex items-center justify-between gap-3 rounded-2xl px-3.5 py-2.5"
+              className="flex min-w-0 items-center justify-between gap-3 rounded-2xl py-1 pl-3.5 pr-1.5"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
             >
-              <span className="text-caption font-semibold">{fillNotice}</span>
+              <span className="min-w-0 truncate text-caption font-semibold">{fillNotice}</span>
               <Button
                 type="button"
                 onClick={() => applyFill('reset')}
-                className="min-h-8 shrink-0 rounded-lg px-2 text-caption font-semibold"
+                className="shrink-0 rounded-xl px-2.5 text-caption font-semibold"
                 style={{ color: 'var(--accent-text)' }}
               >
                 Undo
@@ -441,44 +520,32 @@ export function PlanMonthSheet({
           )}
 
           {visibleGroups.map((g) => (
-            <section key={g.id} className="flex flex-col gap-1.5">
-              <div className="flex items-baseline justify-between gap-2 px-0.5">
-                <h3 className="text-label" style={muted}>{g.name}</h3>
-                <span className="text-caption tabular-nums" style={muted}>
+            <section key={g.id} className="flex min-w-0 flex-col gap-1">
+              <div className="flex items-baseline justify-between gap-2 pb-1">
+                <h3 className="min-w-0 truncate text-label" style={muted}>{g.name}</h3>
+                <span className="shrink-0 text-caption tabular-nums" style={muted}>
                   {compactMoney(summary.groupTotals[g.id] ?? 0)}
                 </span>
               </div>
 
-              <div className="flex flex-col rounded-2xl px-3" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+              <div className="flex min-w-0 flex-col">
                 {g.categories.map((c, idx) => {
                   const raw = drafts[c.id] ?? centsToDraftInput(c.budgeted);
                   const parsed = summary.parsedById[c.id];
                   const invalid = summary.invalidIds.has(c.id);
                   const changed = parsed !== null && parsed !== c.budgeted;
-                  const carryIn = categoryCarryIn(c);
-                  const suggestion = suggestionFor(c);
-                  const ref = references.byCategory[c.id];
+                  const meta = referenceLine(c);
                   const isLast = visibleOrder[visibleOrder.length - 1] === c.id;
-
-                  const metaParts: string[] = [];
-                  if (carryIn > 0) metaParts.push(`+${compactMoney(carryIn)} carried`);
-                  else if (carryIn < 0) metaParts.push(`−${compactMoney(-carryIn)} carried`);
-                  if (c.spent > 0) metaParts.push(`${compactMoney(c.spent)} spent`);
-                  if (!suggestion && ref?.prevBudgeted && ref.prevBudgeted > 0 && parsed === ref.prevBudgeted) {
-                    metaParts.push(`Matches ${prevShort ?? 'last mo'}`);
-                  } else if (!suggestion && ref?.prevSpent && ref.prevSpent > 0) {
-                    metaParts.push(`${prevShort ?? 'Last'} spent ${compactMoney(ref.prevSpent)}`);
-                  }
 
                   return (
                     <div
                       key={c.id}
-                      className="flex items-center gap-3 py-2.5"
+                      className="flex min-w-0 items-center gap-3 py-2.5"
                       style={{ borderTop: idx === 0 ? 'none' : '1px solid var(--border-subtle)' }}
                     >
-                      <Tile colorKey={c.name} label={c.name} size={32} />
+                      <Tile colorKey={c.name} label={c.name} size={34} />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           <span className="truncate text-body">{c.name}</span>
                           {c.carryover && <Repeat className="h-3.5 w-3.5 shrink-0" aria-label="Rolls over" style={muted} />}
                           {changed && (
@@ -489,24 +556,17 @@ export function PlanMonthSheet({
                             />
                           )}
                         </div>
-                        {metaParts.length > 0 && (
-                          <span className="truncate text-caption tabular-nums" style={muted}>
-                            {metaParts.join(' · ')}
-                          </span>
-                        )}
-                        {suggestion && (
-                          <Button
-                            type="button"
-                            onClick={() => setCategoryDraft(c.id, centsToDraftInput(suggestion.cents))}
-                            className="mt-0.5 self-start rounded-lg px-2 py-1 text-caption font-semibold tabular-nums transition-colors"
-                            style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--accent-text)' }}
+                        {meta && (
+                          <span
+                            className="truncate text-caption tabular-nums"
+                            style={{ color: meta.negative ? 'var(--negative)' : 'var(--text-muted)' }}
                           >
-                            Use {suggestion.label}
-                          </Button>
+                            {meta.text}
+                          </span>
                         )}
                       </div>
 
-                      <div className="w-[7.25rem] shrink-0">
+                      <div className="w-[6.75rem] shrink-0">
                         <Input
                           ref={(el) => {
                             inputRefs.current[c.id] = el;
@@ -518,16 +578,19 @@ export function PlanMonthSheet({
                           placeholder="0.00"
                           value={raw}
                           onChange={(e) => setCategoryDraft(c.id, e.target.value)}
-                          onFocus={(e) => e.target.select()}
+                          onFocus={(e) => {
+                            setFocusedId(c.id);
+                            e.target.select();
+                          }}
+                          onBlur={() => setFocusedId((cur) => (cur === c.id ? null : cur))}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                               e.preventDefault();
                               focusNext(c.id);
                             }
                           }}
-                          className="h-11 text-right tabular-nums"
+                          className="h-11 px-3 text-right tabular-nums"
                           style={{
-                            backgroundColor: 'var(--bg-surface)',
                             borderColor: invalid
                               ? 'var(--negative)'
                               : changed
