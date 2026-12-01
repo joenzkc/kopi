@@ -344,7 +344,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const tb = data.toBudget;
 
   const freshCaption = data.totalSpent > 0
-    ? `${money(data.totalSpent)} spent Ã‚Â· nothing budgeted for ${shortMonth(month)} yet`
+    ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
     : `Nothing budgeted for ${monthLabel(month)} yet`;
   const canCopyPrev = Boolean(prevMonth && prevTotalBudgeted > 0);
   // Phones: two thumb-sized halves under the figure. From sm up they hug their labels beside it, like Plan does later.
@@ -444,7 +444,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         {(
           [
             ['all', 'All'],
-            ['overspent', `Overspent${data.overspentCount ? ` Ã‚Â· ${data.overspentCount}` : ''}`],
+            ['overspent', `Overspent${data.overspentCount ? ` · ${data.overspentCount}` : ''}`],
             ['available', 'Money left'],
           ] as const
         ).map(([id, label]) => {
@@ -492,13 +492,13 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
               const over = c.balance < 0;
               const ref = references.byCategory[c.id];
               const emptyCaption = ref?.prevBudgeted && ref.prevBudgeted > 0
-                ? `Not budgeted Ã‚Â· ${prevMonth ? shortMonth(prevMonth) : 'Last mo'} ${money(ref.prevBudgeted)}`
+                ? `Not budgeted · ${prevMonth ? shortMonth(prevMonth) : 'Last mo'} ${money(ref.prevBudgeted)}`
                 : ref?.prevSpent && ref.prevSpent > 0
-                  ? `Not budgeted Ã‚Â· spent ${money(ref.prevSpent)} in ${prevMonth ? shortMonth(prevMonth) : 'last mo'}`
+                  ? `Not budgeted · spent ${money(ref.prevSpent)} in ${prevMonth ? shortMonth(prevMonth) : 'last mo'}`
                   : 'Not budgeted';
               const activeCaption = c.budgeted === 0 && c.spent === 0 && c.balance > 0
-                ? `${money(c.balance)} carried over Ã‚Â· not budgeted yet`
-                : `${money(c.spent)} spent Ã‚Â· ${money(c.budgeted)} budgeted${over ? ' Ã‚Â· overspent' : ''}`;
+                ? `${money(c.balance)} carried over · not budgeted yet`
+                : `${money(c.spent)} spent · ${money(c.budgeted)} budgeted${over ? ' · overspent' : ''}`;
               return (
                 <Button
                   key={c.id}
@@ -519,7 +519,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                         style={{ color: over ? 'var(--negative)' : c.balance === 0 ? 'var(--text-muted)' : 'var(--text-primary)' }}
                       >
                         <span className="sr-only">Balance </span>
-                        {over ? `Ã¢Ë†â€™${money(-c.balance)}` : money(c.balance)}
+                        {over ? `−${money(-c.balance)}` : money(c.balance)}
                       </span>
                     </div>
                     {!empty && <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />}
@@ -635,7 +635,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     // Columns: category, budgeted, spent, balance, [bar when there's room], last 3 months.
     const cols =
       'grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_3.5rem] items-center gap-3 @min-[40rem]:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_6rem_3.5rem]';
-    const signed = (cents: number) => (cents < 0 ? `Ã¢Ë†â€™${money(-cents)}` : money(cents));
+    const signed = (cents: number) => (cents < 0 ? `−${money(-cents)}` : money(cents));
 
     /** Spending in the three months before this one; red where the month ended overspent. Details are in the panel's chart. */
     const lastThree = (id: string) => {
@@ -647,7 +647,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
       return (
         <span
           aria-hidden="true"
-          title={pts.map(({ m, p }) => `${shortMonth(m)}: ${p ? `${money(p.spent)} of ${money(p.budgeted)}${p.balance < 0 ? ', overspent' : ''}` : 'no data'}`).join(' Ã‚Â· ')}
+          title={pts.map(({ m, p }) => `${shortMonth(m)}: ${p ? `${money(p.spent)} of ${money(p.budgeted)}${p.balance < 0 ? ', overspent' : ''}` : 'no data'}`).join(' · ')}
           className="flex h-5 items-end gap-1"
         >
           {pts.map(({ m, p }) => (
