@@ -1,10 +1,9 @@
 import { useFinancialValues } from '../lib/valueVisibility';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import {
   CalendarClock,
-  CheckCircle2,
-  Edit3,
+  ChevronRight,
   Play,
   Plus,
   Repeat,
@@ -15,44 +14,51 @@ import type { ActualAccount, ActualPayee, EnrichedSchedule, RecurConfig } from '
 import { apiFetch, formatDueBadge } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { friendlyDate, localISODate } from '../lib/recent';
+import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Sheet } from '../components/Sheet';
+import { SwipeRow } from '../components/SwipeRow';
+import { Tile } from '../components/Tile';
+import { BillsSummaryPanel, type BillsSummaryData } from '../components/bills/BillsSummaryPanel';
+import { BillEditorForm, BillEditorPanel, type BillFieldErrors, type BillPreset } from '../components/bills/BillEditorForm';
 import { Button } from '@client/components/ui/button';
-import { Input } from '@client/components/ui/input';
-import { Label } from '@client/components/ui/label';
-import { Select } from '@client/components/ui/select';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import type { ToastAction } from '@client/components/ui/toast';
 
 interface SchedulesPageProps {
   accounts: ActualAccount[];
   payees: ActualPayee[];
   baseCurrency: string;
+  active?: boolean;
   onToast: (msg: string, tone?: 'success' | 'error', privateMessage?: string, action?: ToastAction) => void;
   refreshTrigger: number;
   dataVersion: number;
-  /** Open this bill's edit sheet once schedules have loaded (Home's Coming up). `nonce` makes repeat taps count. */
+  /** Open this bill's edit panel/sheet once schedules have loaded (Home's Coming up). `nonce` makes repeat taps count. */
   openRequest?: { id: string; nonce: number } | null;
 }
 
 interface SchedulesRes {
   schedules: EnrichedSchedule[];
-  summary: {
-    activeCount: number;
-    dueSoonCount: number;
-    monthlyOutflowCents: number;
-    monthlyInflowCents: number;
-    monthlyNetCents: number;
-  };
+  summary: BillsSummaryData;
 }
 
-type Preset = 'monthly' | 'biweekly' | 'weekly' | 'yearly' | 'once';
+type BillTab = 'upcoming' | 'all' | 'completed';
 
-export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openRequest, refreshTrigger, dataVersion }: SchedulesPageProps) {
-  const { formatMoney, formatSignedMoney } = useFinancialValues();
+export function SchedulesPage({
+  accounts,
+  payees,
+  baseCurrency,
+  active = true,
+  onToast,
+  openRequest,
+  refreshTrigger,
+  dataVersion,
+}: SchedulesPageProps) {
+  const { formatSignedMoney } = useFinancialValues();
+  const wide = useMediaQuery(WIDE_QUERY);
+
   // After a cold start, open on what was shown last time; load() replaces it moments later.
   const [data, setData] = useState<SchedulesRes | null>(() => peekLaunchCache<SchedulesRes>('/api/schedules')?.data ?? null);
   const [loading, setLoading] = useState(true);
@@ -60,21 +66,24 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
   const [hiddenBills, setHiddenBills] = useState<ReadonlySet<string>>(() => new Set());
   const [deleteCandidate, setDeleteCandidate] = useState<EnrichedSchedule | null>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
-  const [tab, setTab] = useState<'upcoming' | 'all' | 'completed'>('upcoming');
+  const [postCandidate, setPostCandidate] = useState<EnrichedSchedule | null>(null);
+  const [posting, setPosting] = useState(false);
+  const cancelPostRef = useRef<HTMLButtonElement>(null);
+  const [tab, setTab] = useState<BillTab>('upcoming');
 
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [editing, setEditing] = useState<EnrichedSchedule | null>(null);
   const [name, setName] = useState('');
   const [direction, setDirection] = useState<'expense' | 'income'>('expense');
   const [amount, setAmount] = useState('');
   const [accountId, setAccountId] = useState('');
   const [payeeName, setPayeeName] = useState('');
-  const [preset, setPreset] = useState<Preset>('monthly');
+  const [preset, setPreset] = useState<BillPreset>('monthly');
   const [startDate, setStartDate] = useState(localISODate);
   const [postsTransaction, setPostsTransaction] = useState(true);
   const [skipWeekend, setSkipWeekend] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<'name' | 'amount' | 'date' | 'account', string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<BillFieldErrors>({});
   const [initialForm, setInitialForm] = useState('');
   const formState = JSON.stringify([name, direction, amount, accountId, payeeName, preset, startDate, postsTransaction, skipWeekend]);
   const accountField = useRef<HTMLDivElement>(null);
@@ -95,6 +104,22 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     void load();
   }, [load, refreshTrigger, dataVersion]);
 
+  // Escape closes inline desktop editor when no confirmation dialog is open.
+  useEffect(() => {
+    if (!active || !wide || !editorOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || deleteCandidate || postCandidate || saving) return;
+      const target = e.target as HTMLElement | null;
+      const inField = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if (!inField) {
+        setEditorOpen(false);
+        setEditing(null);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, wide, editorOpen, deleteCandidate, postCandidate, saving]);
+
   const handledRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!openRequest || !data || handledRequest.current === openRequest.nonce) return;
@@ -110,7 +135,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     const nextAmount = s ? (Math.abs(s.amountCents) / 100).toFixed(2) : '';
     const nextAccount = s ? s.account || '' : accounts.find((a) => !a.offbudget)?.id || accounts[0]?.id || '';
     const nextPayee = s?.payeeName || '';
-    let nextPreset: Preset = 'monthly';
+    let nextPreset: BillPreset = 'monthly';
     let nextDate = localISODate();
     let nextSkipWeekend = false;
     if (typeof s?.date === 'string') {
@@ -135,11 +160,20 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     setSkipWeekend(nextSkipWeekend);
     setFieldErrors({});
     setInitialForm(JSON.stringify([nextName, nextDirection, nextAmount, nextAccount, nextPayee, nextPreset, nextDate, nextPosts, nextSkipWeekend]));
-    setSheetOpen(true);
+    setEditorOpen(true);
   }
 
-  function openCreate() { populateForm(null); }
-  function openEdit(s: EnrichedSchedule) { populateForm(s); }
+  function openCreate() {
+    populateForm(null);
+  }
+  function openEdit(s: EnrichedSchedule) {
+    populateForm(s);
+  }
+  function closeEditor() {
+    if (saving) return;
+    setEditorOpen(false);
+    setEditing(null);
+  }
 
   function buildDatePayload(): string | RecurConfig {
     if (preset === 'once') return startDate;
@@ -156,7 +190,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     e.preventDefault();
     const amtNum = Number(amount);
     const amountInput = document.getElementById('bill-amount') as HTMLInputElement | null;
-    const errors: typeof fieldErrors = {};
+    const errors: BillFieldErrors = {};
     if (!name.trim()) errors.name = 'Enter a bill name';
     if (!Number.isFinite(amtNum) || amtNum < 0.01 || amountInput?.validity.stepMismatch) {
       errors.amount = 'Enter an amount of at least 0.01 with up to two decimal places';
@@ -201,7 +235,8 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
         });
         onToast(`Created bill "${payload.name}"`);
       }
-      setSheetOpen(false);
+      setEditorOpen(false);
+      setEditing(null);
       await load();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save bill', 'error');
@@ -210,16 +245,22 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     }
   }
 
-  async function handlePostNow(s: EnrichedSchedule) {
-    if (!confirm(`Post "${s.name || s.payeeName}" (${formatSignedMoney(s.amountCents / 100, baseCurrency)}) into Actual now?`)) {
-      return;
-    }
+  async function confirmPostNow(s: EnrichedSchedule) {
+    if (posting) return;
+    setPosting(true);
     try {
       const result = await apiFetch<{ alreadyPosted?: boolean }>(`/api/schedules/${s.id}/post-now`, { method: 'POST' });
       onToast(result.alreadyPosted ? `"${s.name || s.payeeName}" is already paid` : `Posted "${s.name || s.payeeName}" to Actual`);
+      setPostCandidate(null);
+      if (editing?.id === s.id) {
+        setEditorOpen(false);
+        setEditing(null);
+      }
       await load();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to post transaction', 'error');
+    } finally {
+      setPosting(false);
     }
   }
 
@@ -234,6 +275,10 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
 
   function handleDelete(s: EnrichedSchedule) {
     setBillHidden(s.id, true);
+    if (editing?.id === s.id) {
+      setEditorOpen(false);
+      setEditing(null);
+    }
     onToast('Bill deleted', 'success', undefined, {
       label: 'Undo',
       onClick: () => setBillHidden(s.id, false),
@@ -252,217 +297,371 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
     }
   }
 
-  const list = (data?.schedules || []).filter((s) => {
-    if (hiddenBills.has(s.id)) return false;
-    if (tab === 'completed') return Boolean(s.completed);
-    if (tab === 'upcoming') return !s.completed && s.status !== 'paid' && (s.daysUntilNext === null || s.daysUntilNext <= 31);
-    return !s.completed;
-  });
+  const visibleSchedules = useMemo(
+    () => (data?.schedules || []).filter((s) => !hiddenBills.has(s.id)),
+    [data, hiddenBills],
+  );
+
+  const tabCounts = useMemo(() => {
+    let upcoming = 0;
+    let all = 0;
+    let completed = 0;
+    for (const s of visibleSchedules) {
+      if (s.completed) {
+        completed += 1;
+      } else {
+        all += 1;
+        if (s.status !== 'paid' && (s.daysUntilNext === null || s.daysUntilNext <= 31)) {
+          upcoming += 1;
+        }
+      }
+    }
+    return { upcoming, all, completed };
+  }, [visibleSchedules]);
+
+  const list = useMemo(() => {
+    return visibleSchedules.filter((s) => {
+      if (tab === 'completed') return Boolean(s.completed);
+      if (tab === 'upcoming') return !s.completed && s.status !== 'paid' && (s.daysUntilNext === null || s.daysUntilNext <= 31);
+      return !s.completed;
+    });
+  }, [visibleSchedules, tab]);
+
+  const formProps = {
+    editing,
+    accounts,
+    payees,
+    baseCurrency,
+    direction,
+    onDirectionChange: setDirection,
+    name,
+    onNameChange: setName,
+    amount,
+    onAmountChange: setAmount,
+    startDate,
+    onStartDateChange: setStartDate,
+    preset,
+    onPresetChange: setPreset,
+    accountId,
+    onAccountIdChange: setAccountId,
+    payeeName,
+    onPayeeNameChange: setPayeeName,
+    postsTransaction,
+    onPostsTransactionChange: setPostsTransaction,
+    skipWeekend,
+    onSkipWeekendChange: setSkipWeekend,
+    saving,
+    fieldErrors,
+    accountFieldRef: accountField,
+    onSubmit: handleSave,
+    onPostNow: editing ? () => setPostCandidate(editing) : undefined,
+    onDelete: editing ? () => setDeleteCandidate(editing) : undefined,
+  };
+
+  function getDueBadgeStyle(s: EnrichedSchedule) {
+    const due = s.status === 'paid' ? { text: 'Paid', tone: 'paid' } : formatDueBadge(s.daysUntilNext);
+    const style =
+      due.tone === 'paid'
+        ? { backgroundColor: 'var(--positive-soft)', color: 'var(--positive)' }
+        : due.tone === 'rose'
+          ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
+          : due.tone === 'amber'
+            ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+            : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+    return { text: due.text, style };
+  }
 
   return (
-    <div className="space-y-5">
-      {/* Monthly Recurring Cashflow Card */}
-      <Card as="section" className="rounded-2xl p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <div className="text-label" style={{ color: 'var(--text-muted)' }}>
-              Est. monthly recurring outflow
-            </div>
-            <div className="mt-1 text-display tabular-nums" style={{ color: 'var(--text-primary)' }}>
-              {data ? formatMoney(data.summary.monthlyOutflowCents / 100, baseCurrency) : '—'}
-            </div>
-          </div>
+    <div className="flex flex-col gap-5 xl:grid xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start xl:gap-8">
+      {/* Main column */}
+      <div className="flex min-w-0 flex-col gap-5 xl:col-start-1 xl:row-start-1">
+        {/* Mobile & tablet flat summary card (< xl) */}
+        <div className="xl:hidden">
+          <BillsSummaryPanel summary={data?.summary ?? null} baseCurrency={baseCurrency} onCreate={openCreate} />
+        </div>
+
+        {/* Filter tabs + desktop "+ New bill" action */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <RadioGroup aria-label="Bills filter" value={tab} onValueChange={(value) => setTab(value as BillTab)} className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ['upcoming', 'Next 30 days', tabCounts.upcoming],
+                ['all', 'All active', tabCounts.all],
+                ['completed', 'Completed', tabCounts.completed],
+              ] as const
+            ).map(([k, label, count]) => {
+              const isSelected = tab === k;
+              return (
+                <RadioGroupItem
+                  key={k}
+                  type="button"
+                  value={k}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-caption font-semibold transition sm:px-3.5 sm:text-label"
+                  style={{
+                    backgroundColor: isSelected ? 'var(--text-primary)' : 'var(--bg-surface)',
+                    color: isSelected ? 'var(--bg-surface)' : 'var(--text-secondary)',
+                    border: `1px solid ${isSelected ? 'var(--text-primary)' : 'var(--border-subtle)'}`,
+                  }}
+                >
+                  <span>{label}</span>
+                  {data && (
+                    <span className="tabular-nums opacity-70">{count}</span>
+                  )}
+                </RadioGroupItem>
+              );
+            })}
+          </RadioGroup>
+
           <Button
             type="button"
             onClick={openCreate}
-            variant="default" className="flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-label"
+            variant="default"
+            className="hidden h-10 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-label xl:inline-flex"
           >
             <Plus className="h-4 w-4" />
             New bill
           </Button>
         </div>
 
-        {data && (
-          <div
-            className="mt-4 grid grid-cols-3 gap-2.5 pt-3.5 tabular-nums"
-            style={{ borderTop: '1px solid var(--border-subtle)' }}
-          >
-            <div className="surface-subtle rounded-xl p-2.5">
-              <div className="text-caption" style={{ color: 'var(--text-muted)' }}>Recurring income</div>
-              <div className="mt-0.5 text-body font-semibold" style={{ color: 'var(--positive)' }}>
-                {formatMoney(data.summary.monthlyInflowCents / 100, baseCurrency)}
-              </div>
-            </div>
-            <div className="surface-subtle rounded-xl p-2.5">
-              <div className="text-caption" style={{ color: 'var(--text-muted)' }}>Active bills</div>
-              <div className="mt-0.5 text-body font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {data.summary.activeCount}
-              </div>
-            </div>
-            <div className="surface-subtle rounded-xl p-2.5">
-              <div className="text-caption" style={{ color: 'var(--text-muted)' }}>Due within 7 days</div>
-              <div className="mt-0.5 text-body font-semibold" style={{ color: 'var(--warning)' }}>
-                {data.summary.dueSoonCount}
-              </div>
-            </div>
-          </div>
+        {error && (
+          <Card variant="flat" className="rounded-2xl p-6 text-center" role="alert">
+            <p className="text-body font-semibold" style={{ color: 'var(--negative)' }}>{error}</p>
+            <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">
+              Retry
+            </Button>
+          </Card>
         )}
-      </Card>
 
-      {/* Filter Tabs */}
-      <RadioGroup aria-label="Bills filter" value={tab} onValueChange={(value) => setTab(value as typeof tab)} className="flex flex-wrap gap-1.5">
-        {(
-          [
-            ['upcoming', 'Next 30 days'],
-            ['all', 'All active'],
-            ['completed', 'Completed'],
-          ] as const
-        ).map(([k, label]) => {
-          const active = tab === k;
-          return (
-            <RadioGroupItem
-              key={k}
-              type="button"
-              value={k}
-              className="rounded-full px-3.5 py-1.5 text-label transition"
-              style={{
-                backgroundColor: active ? 'var(--text-primary)' : 'var(--bg-surface)',
-                color: active ? 'var(--bg-surface)' : 'var(--text-secondary)',
-                border: `1px solid ${active ? 'var(--text-primary)' : 'var(--border-subtle)'}`,
-              }}
-            >
-              {label}
-            </RadioGroupItem>
-          );
-        })}
-      </RadioGroup>
-
-      {error && (
-        <Card className="rounded-2xl p-6 text-center" role="alert">
-          <p className="text-body font-semibold" style={{ color: 'var(--negative)' }}>{error}</p>
-          <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">
-            Retry
-          </Button>
-        </Card>
-      )}
-      {/* Schedules List */}
-      {loading && !data ? (
-        <div className="space-y-3">
-          <Card asChild>
-            <Skeleton className="h-24 rounded-2xl" />
+        {/* Schedules List */}
+        {loading && !data ? (
+          <div className="space-y-2.5" aria-busy="true">
+            <Skeleton className="h-20 rounded-2xl" />
+            <Skeleton className="h-20 rounded-2xl" />
+          </div>
+        ) : error && !data ? null : list.length === 0 ? (
+          <Card variant="flat" className="rounded-3xl p-8 text-center">
+            <CalendarClock className="mx-auto h-7 w-7" style={{ color: 'var(--text-muted)' }} />
+            <p className="mt-3 text-body" style={{ color: 'var(--text-primary)' }}>
+              No bills in this view
+            </p>
+            <p className="mt-1 text-caption" style={{ color: 'var(--text-muted)' }}>
+              {tab === 'upcoming'
+                ? 'Nothing due in the next 30 days.'
+                : tab === 'completed'
+                  ? 'Completed schedules appear here.'
+                  : 'Add recurring bills, subscriptions, or salary schedules.'}
+            </p>
           </Card>
-          <Card asChild>
-            <Skeleton className="h-24 rounded-2xl" />
-          </Card>
-        </div>
-      ) : error && !data ? null : list.length === 0 ? (
-        <Card className="rounded-2xl p-8 text-center">
-          <CalendarClock className="mx-auto h-8 w-8" style={{ color: 'var(--text-muted)' }} />
-          <p className="mt-3 text-body" style={{ color: 'var(--text-primary)' }}>
-            No bills in this view
-          </p>
-          <p className="mt-1 text-caption" style={{ color: 'var(--text-muted)' }}>
-            Create recurring bills, subscriptions, or salary payments in seconds.
-          </p>
-        </Card>
-      ) : (
-        <Card className="divider-list overflow-hidden rounded-2xl">
-          {list.map((s) => {
-            const due = s.status === 'paid' ? { text: 'Paid', tone: 'paid' } : formatDueBadge(s.daysUntilNext);
-            const dueStyle =
-              due.tone === 'paid'
-                ? { backgroundColor: 'var(--positive-soft)', color: 'var(--positive)' }
-                : due.tone === 'rose'
-                  ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
-                  : due.tone === 'amber'
-                    ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
-                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+        ) : (
+          <Card variant="flat" className="divider-list overflow-hidden rounded-2xl">
+            {list.map((s) => {
+              const title = s.name || s.payeeName || 'Untitled bill';
+              const due = getDueBadgeStyle(s);
+              const canPost = !s.completed && s.status !== 'paid';
+              const selected = wide && editorOpen && editing?.id === s.id;
+              const extraPayee = s.payeeName && s.payeeName.toLowerCase() !== title.toLowerCase() ? s.payeeName : null;
+              const dateLabel = s.next_date ? `${s.status === 'paid' ? 'Paid' : 'Next'} ${friendlyDate(s.next_date)}` : null;
 
-            return (
-              <div key={s.id} className="p-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-body" style={{ color: 'var(--text-primary)' }}>
-                        {s.name || s.payeeName || 'Untitled bill'}
-                      </span>
-                      {!s.completed && (
-                        <Badge className="px-2 py-0.5 text-caption font-semibold" style={dueStyle}>
-                          {due.text}
-                        </Badge>
-                      )}
-                      {s.posts_transaction && (
-                        <Badge
-                          className="inline-flex items-center gap-0.5 px-2 py-0.5 text-caption"
-                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-                        >
-                          <Zap className="h-2.5 w-2.5" />
-                          Auto-post
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
-                      <span className="inline-flex items-center gap-1">
-                        <Repeat className="h-3 w-3" />
-                        {s.recurrenceLabel}
-                      </span>
-                      {s.next_date && <span>{s.status === 'paid' ? 'Paid occurrence' : 'Next'}: {friendlyDate(s.next_date)}</span>}
-                      {s.accountName && <span>· {s.accountName}</span>}
-                    </div>
-                  </div>
-
+              if (wide) {
+                return (
                   <div
-                    className="shrink-0 text-right text-body font-semibold tabular-nums"
-                    style={{ color: s.amountCents >= 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                    key={s.id}
+                    className="group flex items-center gap-3 px-4 py-3 transition-colors"
+                    style={{ backgroundColor: selected ? 'var(--accent-soft)' : undefined }}
                   >
-                    {formatSignedMoney(s.amountCents / 100, baseCurrency)}
-                  </div>
-                </div>
+                    <Button
+                      type="button"
+                      aria-current={selected ? 'true' : undefined}
+                      onClick={() => (selected ? closeEditor() : openEdit(s))}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <Tile colorKey={s.payeeName || title} label={title} />
+                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-body font-medium" style={{ color: 'var(--text-primary)' }}>
+                            {title}
+                          </span>
+                          {!s.completed && (
+                            <Badge className="px-2 py-0.5 text-caption font-semibold" style={due.style}>
+                              {due.text}
+                            </Badge>
+                          )}
+                          {s.posts_transaction && (
+                            <Badge
+                              className="inline-flex items-center gap-0.5 px-2 py-0.5 text-caption"
+                              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                            >
+                              <Zap className="h-2.5 w-2.5" />
+                              Auto
+                            </Badge>
+                          )}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
+                          <span className="inline-flex items-center gap-1">
+                            <Repeat className="h-3 w-3 shrink-0" />
+                            {s.recurrenceLabel}
+                          </span>
+                          {dateLabel && <span>· {dateLabel}</span>}
+                          {s.accountName && <span>· {s.accountName}</span>}
+                          {extraPayee && <span>· {extraPayee}</span>}
+                        </span>
+                      </span>
+                    </Button>
 
-                <div
-                  className="mt-3 flex items-center justify-between pt-2.5"
-                  style={{ borderTop: '1px solid var(--border-subtle)' }}
-                >
-                  <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                    {s.payeeName ? `Payee: ${s.payeeName}` : 'No payee'}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    {!s.completed && s.status !== 'paid' && (
+                    <div
+                      className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                      }`}
+                    >
+                      {canPost && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => setPostCandidate(s)}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-caption font-semibold"
+                        >
+                          <Play className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
+                          Post now
+                        </Button>
+                      )}
                       <Button
                         type="button"
-                        onClick={() => void handlePostNow(s)}
-                        variant="secondary" className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-label"
+                        onClick={() => setDeleteCandidate(s)}
+                        aria-label={`Delete ${title}`}
+                        title="Delete bill"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--negative-soft)]"
+                        style={{ color: 'var(--text-muted)' }}
                       >
-                        <Play className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
-                        Post now
+                        <Trash2 className="h-3.5 w-3.5" />
                       </Button>
-                    )}
-                    <Button
-                      type="button"
-                      onClick={() => openEdit(s)}
-                      className="rounded-lg p-1.5 hover:opacity-80"
-                      style={{ color: 'var(--text-muted)' }}
-                      aria-label="Edit bill"
+                    </div>
+
+                    <span
+                      className="min-w-[5.5rem] shrink-0 text-right text-body font-semibold tabular-nums"
+                      style={{ color: s.amountCents >= 0 ? 'var(--positive)' : 'var(--text-primary)' }}
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={() => setDeleteCandidate(s)}
-                      className="rounded-lg p-1.5 hover:opacity-80"
-                      style={{ color: 'var(--negative)' }}
-                      aria-label="Delete bill"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </Button>
+                      {formatSignedMoney(s.amountCents / 100, baseCurrency)}
+                    </span>
                   </div>
-                </div>
-              </div>
-            );
-          })}
-        </Card>
+                );
+              }
+
+              return (
+                <SwipeRow
+                  key={s.id}
+                  surface="var(--bg-surface)"
+                  right={
+                    canPost
+                      ? {
+                          label: 'Post now',
+                          icon: <Play />,
+                          tone: 'accent',
+                          mode: 'return',
+                          onAction: () => {
+                            setPostCandidate(s);
+                            return true;
+                          },
+                        }
+                      : undefined
+                  }
+                  left={{
+                    label: 'Delete',
+                    icon: <Trash2 />,
+                    tone: 'negative',
+                    mode: 'return',
+                    onAction: () => {
+                      setDeleteCandidate(s);
+                      return true;
+                    },
+                  }}
+                >
+                  <Button
+                    type="button"
+                    onClick={() => openEdit(s)}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left"
+                  >
+                    <Tile colorKey={s.payeeName || title} label={title} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-body font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {title}
+                        </span>
+                        {!s.completed && (
+                          <Badge className="shrink-0 px-2 py-0.5 text-caption font-semibold" style={due.style}>
+                            {due.text}
+                          </Badge>
+                        )}
+                        {s.posts_transaction && (
+                          <Zap className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} aria-label="Auto-post enabled" />
+                        )}
+                      </span>
+                      <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                        {[s.recurrenceLabel, dateLabel, s.accountName].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <span
+                      className="shrink-0 text-right text-body font-semibold tabular-nums"
+                      style={{ color: s.amountCents >= 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                    >
+                      {formatSignedMoney(s.amountCents / 100, baseCurrency)}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
+                  </Button>
+                </SwipeRow>
+              );
+            })}
+          </Card>
+        )}
+      </div>
+
+      {/* Desktop sticky right rail (xl+): Editor when creating/editing, otherwise flat Summary */}
+      {wide && (
+        <aside className="xl:sticky xl:top-8 xl:col-start-2 xl:row-start-1">
+          {editorOpen ? (
+            <BillEditorPanel {...formProps} onClose={closeEditor} />
+          ) : (
+            <BillsSummaryPanel summary={data?.summary ?? null} baseCurrency={baseCurrency} />
+          )}
+        </aside>
       )}
 
+      {/* Post-now confirmation AlertDialog (replaces window.confirm) */}
+      <AlertDialog.Root open={postCandidate !== null} onOpenChange={(open) => { if (!open && !posting) setPostCandidate(null); }}>
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
+          <AlertDialog.Viewport className="sheet-discard-viewport">
+            <AlertDialog.Popup initialFocus={cancelPostRef} className="sheet-discard-popup">
+              <AlertDialog.Title className="text-heading">Post bill now?</AlertDialog.Title>
+              <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                Record “{postCandidate?.name || postCandidate?.payeeName || 'Untitled bill'}” (
+                {postCandidate ? formatSignedMoney(postCandidate.amountCents / 100, baseCurrency) : ''}) in Actual now?
+              </AlertDialog.Description>
+              <div className="mt-5 flex gap-3">
+                <AlertDialog.Close
+                  render={
+                    <Button ref={cancelPostRef} type="button" variant="secondary" disabled={posting} className="min-h-11 flex-1 rounded-xl px-3 text-label" />
+                  }
+                >
+                  Cancel
+                </AlertDialog.Close>
+                <Button
+                  type="button"
+                  variant="default"
+                  disabled={posting}
+                  className="min-h-11 flex-1 rounded-xl px-3 text-label"
+                  onClick={() => {
+                    if (postCandidate) void confirmPostNow(postCandidate);
+                  }}
+                >
+                  {posting ? 'Posting…' : 'Post now'}
+                </Button>
+              </div>
+            </AlertDialog.Popup>
+          </AlertDialog.Viewport>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
+
+      {/* Delete confirmation AlertDialog */}
       <AlertDialog.Root open={deleteCandidate !== null} onOpenChange={(open) => { if (!open) setDeleteCandidate(null); }}>
         <AlertDialog.Portal>
           <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
@@ -495,138 +694,19 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
         </AlertDialog.Portal>
       </AlertDialog.Root>
 
-      {/* Create / Edit bill Sheet */}
-      <Sheet
-        financialForm
-        open={sheetOpen}
-        dirty={formState !== initialForm}
-        onClose={() => setSheetOpen(false)}
-        title={editing ? 'Edit bill' : 'New bill'}
-        subtitle="Saved directly to Actual Budget"
-      >
-        <form noValidate onSubmit={handleSave} className="space-y-4">
-          <RadioGroup aria-label="Bill type" value={direction} onValueChange={(value) => setDirection(value as typeof direction)} className="grid grid-cols-2 gap-2">
-            {(['expense', 'income'] as const).map((dir) => {
-              const active = direction === dir;
-              return (
-                <RadioGroupItem
-                  key={dir}
-                  type="button"
-                  value={dir}
-                  className="rounded-xl py-2 text-label capitalize transition"
-                  style={{
-                    backgroundColor: active
-                      ? dir === 'expense'
-                        ? 'var(--negative-soft)'
-                        : 'var(--positive-soft)'
-                      : 'var(--bg-subtle)',
-                    color: active
-                      ? dir === 'expense'
-                        ? 'var(--negative)'
-                        : 'var(--positive)'
-                      : 'var(--text-secondary)',
-                  }}
-                >
-                  {dir}
-                </RadioGroupItem>
-              );
-            })}
-          </RadioGroup>
-
-          <div>
-            <Label htmlFor="bill-name" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>Bill name</Label>
-            <Input id="bill-name" aria-invalid={Boolean(fieldErrors.name)} aria-describedby={fieldErrors.name ? 'bill-name-error' : undefined} required value={name} onChange={(e) => setName(e.target.value)} placeholder="Rent, Spotify, Salary…" />
-            {fieldErrors.name && <p id="bill-name-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>{fieldErrors.name}</p>}
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <Label htmlFor="bill-amount" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>Amount ({baseCurrency})</Label>
-              <Input id="bill-amount" aria-invalid={Boolean(fieldErrors.amount)} aria-describedby={fieldErrors.amount ? 'bill-amount-error' : undefined} required type="number" step="0.01" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-              {fieldErrors.amount && <p id="bill-amount-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>{fieldErrors.amount}</p>}
-            </div>
-            <div>
-              <Label htmlFor="bill-date" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>Start / next date</Label>
-              <Input id="bill-date" aria-invalid={Boolean(fieldErrors.date)} aria-describedby={fieldErrors.date ? 'bill-date-error' : undefined} required type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-              {fieldErrors.date && <p id="bill-date-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>{fieldErrors.date}</p>}
-            </div>
-          </div>
-
-          <fieldset>
-            <legend className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>Frequency</legend>
-            <RadioGroup aria-label="Frequency" value={preset} onValueChange={(value) => setPreset(value as Preset)} className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
-              {(
-                [
-                  ['monthly', 'Monthly'],
-                  ['biweekly', '2 weeks'],
-                  ['weekly', 'Weekly'],
-                  ['yearly', 'Yearly'],
-                  ['once', 'Once'],
-                ] as const
-              ).map(([p, label]) => {
-                const active = preset === p;
-                return (
-                  <RadioGroupItem
-                    key={p}
-                    type="button"
-                    value={p}
-                    className="rounded-xl py-2 text-label transition"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-                      color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
-                      border: `1px solid ${active ? 'var(--accent-border)' : 'transparent'}`,
-                    }}
-                  >
-                    {label}
-                  </RadioGroupItem>
-                );
-              })}
-            </RadioGroup>
-          </fieldset>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div ref={accountField} role="group" aria-labelledby="bill-account-label" aria-describedby={fieldErrors.account ? 'bill-account-error' : undefined}>
-              <Label id="bill-account-label" htmlFor="schedule-account" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>Account</Label>
-              <Select
-                id="schedule-account"
-                required
-                value={accountId || null}
-                onValueChange={setAccountId}
-                placeholder="Select account…"
-                options={accounts.map((a) => ({ value: a.id, label: a.name }))}
-              />
-              {fieldErrors.account && <p id="bill-account-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>{fieldErrors.account}</p>}
-            </div>
-            <div>
-              <Label htmlFor="bill-payee" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>Payee</Label>
-              <Input id="bill-payee" list="bill-payees-list" value={payeeName} onChange={(e) => setPayeeName(e.target.value)} placeholder="Type or pick payee" />
-              <datalist id="bill-payees-list">
-                {payees.map((p) => (
-                  <option key={p.id} value={p.name} />
-                ))}
-              </datalist>
-            </div>
-          </div>
-
-          <div className="surface-subtle space-y-2.5 rounded-xl p-3.5">
-            <Label htmlFor="bill-auto-post" className="flex cursor-pointer items-center justify-between gap-3 text-label" style={{ color: 'var(--text-primary)' }}>
-              <span>Auto-post transaction when due</span>
-              <Switch id="bill-auto-post" checked={postsTransaction} onCheckedChange={setPostsTransaction} className="flex min-h-11 shrink-0 items-center"><SwitchThumb /></Switch>
-            </Label>
-            {preset !== 'once' && (
-              <Label htmlFor="bill-weekend" className="flex cursor-pointer items-center justify-between gap-3 text-label" style={{ color: 'var(--text-primary)' }}>
-                <span>Move weekend due dates to Friday</span>
-                <Switch id="bill-weekend" checked={skipWeekend} onCheckedChange={setSkipWeekend} className="flex min-h-11 shrink-0 items-center"><SwitchThumb /></Switch>
-              </Label>
-            )}
-          </div>
-
-          <Button type="submit" disabled={saving} variant="default" className="flex w-full items-center justify-center gap-2 rounded-xl py-3 text-body disabled:opacity-50">
-            <CheckCircle2 className="h-4 w-4" />
-            {saving ? 'Saving…' : editing ? 'Update bill' : 'Create bill'}
-          </Button>
-        </form>
-      </Sheet>
+      {/* Mobile / tablet Create / Edit bill Sheet (< xl) */}
+      {!wide && (
+        <Sheet
+          financialForm
+          open={editorOpen}
+          dirty={formState !== initialForm}
+          onClose={closeEditor}
+          title={editing ? 'Edit bill' : 'New bill'}
+          subtitle="Saved directly to Actual Budget"
+        >
+          <BillEditorForm {...formProps} />
+        </Sheet>
+      )}
     </div>
   );
 }

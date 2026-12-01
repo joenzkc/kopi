@@ -18,10 +18,66 @@ export const NO_FILTERS: ActivityFilters = { kind: 'all', categoryId: null, acco
 
 export const KIND_LABELS: Record<ActivityKind, string> = { all: 'All', out: 'Money out', in: 'Money in', transfers: 'Transfers' };
 
-const ANY = '__any';
+export const ANY_FILTER = '__any';
 
 export function activeFilterCount(f: ActivityFilters): number {
   return (f.kind !== 'all' ? 1 : 0) + (f.categoryId !== null ? 1 : 0) + (f.accountId !== null ? 1 : 0);
+}
+
+export function useActivityFilterOptions({
+  transactions,
+  categories,
+  categoryGroups = [],
+  accounts,
+}: {
+  transactions: RecentTransaction[];
+  categories: ActualCategory[];
+  categoryGroups?: ActualCategoryGroup[];
+  accounts: ActualAccount[];
+}) {
+  // Only offer categories/accounts that appear in the loaded activity, with how often they appear.
+  const { categoryCounts, accountCounts, uncategorized } = useMemo(() => {
+    const cats = new Map<string, number>();
+    const accts = new Map<string, number>();
+    let none = 0;
+    for (const t of transactions) {
+      if (t.category) cats.set(t.category, (cats.get(t.category) || 0) + 1);
+      else if (!t.isTransfer) none++;
+      accts.set(t.account, (accts.get(t.account) || 0) + 1);
+    }
+    return { categoryCounts: cats, accountCounts: accts, uncategorized: none };
+  }, [transactions]);
+
+  const categoryOptions = useMemo(() => {
+    const byId = new Map(categories.map((c) => [c.id, c]));
+    const groups: SelectGroup[] = [{ label: 'Any', options: [{ value: ANY_FILTER, label: 'All categories' }] }];
+    const seen = new Set<string>();
+    for (const g of categoryGroups) {
+      const opts: SelectOption[] = categories
+        .filter((c) => c.group_id === g.id && categoryCounts.has(c.id))
+        .map((c) => {
+          seen.add(c.id);
+          return { value: c.id, label: c.name, hint: categoryCounts.get(c.id) };
+        });
+      if (opts.length) groups.push({ label: g.name, options: opts });
+    }
+    const rest: SelectOption[] = [...categoryCounts.keys()]
+      .filter((id) => !seen.has(id))
+      .map((id) => ({ value: id, label: byId.get(id)?.name || 'Unknown category', hint: categoryCounts.get(id) }));
+    if (uncategorized) rest.push({ value: '', label: 'Uncategorized', hint: uncategorized });
+    if (rest.length) groups.push({ label: 'Other', options: rest });
+    return groups;
+  }, [categories, categoryGroups, categoryCounts, uncategorized]);
+
+  const accountOptions = useMemo<SelectOption[]>(() => {
+    const names = new Map(accounts.map((a) => [a.id, a.name]));
+    const used = [...accountCounts.entries()]
+      .map(([id, n]) => ({ value: id, label: names.get(id) || 'Unknown account', hint: n }))
+      .sort((a, b) => b.hint - a.hint);
+    return [{ value: ANY_FILTER, label: 'All accounts' }, ...used];
+  }, [accounts, accountCounts]);
+
+  return { categoryOptions, accountOptions };
 }
 
 export function matchesFilters(t: RecentTransaction, f: ActivityFilters): boolean {
@@ -58,47 +114,12 @@ export function ActivityFilterSheet({
   accounts: ActualAccount[];
   resultCount: number;
 }) {
-  // Only offer categories/accounts that appear in the loaded activity, with how often they appear.
-  const { categoryCounts, accountCounts, uncategorized } = useMemo(() => {
-    const cats = new Map<string, number>();
-    const accts = new Map<string, number>();
-    let none = 0;
-    for (const t of transactions) {
-      if (t.category) cats.set(t.category, (cats.get(t.category) || 0) + 1);
-      else if (!t.isTransfer) none++;
-      accts.set(t.account, (accts.get(t.account) || 0) + 1);
-    }
-    return { categoryCounts: cats, accountCounts: accts, uncategorized: none };
-  }, [transactions]);
-
-  const categoryOptions = useMemo(() => {
-    const byId = new Map(categories.map((c) => [c.id, c]));
-    const groups: SelectGroup[] = [{ label: 'Any', options: [{ value: ANY, label: 'All categories' }] }];
-    const seen = new Set<string>();
-    for (const g of categoryGroups) {
-      const opts: SelectOption[] = categories
-        .filter((c) => c.group_id === g.id && categoryCounts.has(c.id))
-        .map((c) => {
-          seen.add(c.id);
-          return { value: c.id, label: c.name, hint: categoryCounts.get(c.id) };
-        });
-      if (opts.length) groups.push({ label: g.name, options: opts });
-    }
-    const rest: SelectOption[] = [...categoryCounts.keys()]
-      .filter((id) => !seen.has(id))
-      .map((id) => ({ value: id, label: byId.get(id)?.name || 'Unknown category', hint: categoryCounts.get(id) }));
-    if (uncategorized) rest.push({ value: '', label: 'Uncategorized', hint: uncategorized });
-    if (rest.length) groups.push({ label: 'Other', options: rest });
-    return groups;
-  }, [categories, categoryGroups, categoryCounts, uncategorized]);
-
-  const accountOptions = useMemo<SelectOption[]>(() => {
-    const names = new Map(accounts.map((a) => [a.id, a.name]));
-    const used = [...accountCounts.entries()]
-      .map(([id, n]) => ({ value: id, label: names.get(id) || 'Unknown account', hint: n }))
-      .sort((a, b) => b.hint - a.hint);
-    return [{ value: ANY, label: 'All accounts' }, ...used];
-  }, [accounts, accountCounts]);
+  const { categoryOptions, accountOptions } = useActivityFilterOptions({
+    transactions,
+    categories,
+    categoryGroups,
+    accounts,
+  });
 
   const kinds = Object.keys(KIND_LABELS) as ActivityKind[];
   const active = activeFilterCount(filters);
@@ -137,9 +158,9 @@ export function ActivityFilterSheet({
           </label>
           <Select
             id="activity-filter-category"
-            value={filters.categoryId ?? ANY}
+            value={filters.categoryId ?? ANY_FILTER}
             options={categoryOptions}
-            onValueChange={(v) => onChange({ ...filters, categoryId: v === ANY ? null : v })}
+            onValueChange={(v) => onChange({ ...filters, categoryId: v === ANY_FILTER ? null : v })}
           />
         </div>
 
@@ -149,9 +170,9 @@ export function ActivityFilterSheet({
           </label>
           <Select
             id="activity-filter-account"
-            value={filters.accountId ?? ANY}
+            value={filters.accountId ?? ANY_FILTER}
             options={accountOptions}
-            onValueChange={(v) => onChange({ ...filters, accountId: v === ANY ? null : v })}
+            onValueChange={(v) => onChange({ ...filters, accountId: v === ANY_FILTER ? null : v })}
           />
         </div>
 

@@ -129,13 +129,23 @@ const categoryGroups = [
   { id: 'sample-living', name: 'Essentials', categories: categories.slice(0, 3) },
   { id: 'sample-lifestyle', name: 'Lifestyle', categories: categories.slice(3) },
 ];
-const payees = [{ id: 'sample-kopi', name: 'Kopi', category: 'sample-food' }];
+const payees = [
+  { id: 'sample-kopi', name: 'Kopi', category: 'sample-food' },
+  { id: 'sample-grab', name: 'Grab Transport', category: 'sample-transport' },
+  { id: 'sample-sp', name: 'SP Group', category: 'sample-utilities' },
+  { id: 'sample-employer', name: 'Acme Pte Ltd', category: null },
+  { id: 'sample-spotify', name: 'Spotify', category: 'sample-shopping' },
+];
 let settings = {
   baseCurrency: 'SGD', budgetSyncId: 'sample-budget', appearance: DEFAULT_APPEARANCE,
   hiddenHomeAccounts: [] as string[], defaultEmailAccountId: '', webhookSecret: 'sample-only',
 };
 const sampleNow = new Date();
-const sampleDate = sampleNow.getFullYear() + '-' + String(sampleNow.getMonth() + 1).padStart(2, '0') + '-' + String(sampleNow.getDate()).padStart(2, '0');
+function shiftSampleDay(delta: number): string {
+  const d = new Date(sampleNow.getFullYear(), sampleNow.getMonth(), sampleNow.getDate() + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const sampleDate = shiftSampleDay(0);
 const sampleMonth = sampleDate.slice(0, 7);
 function shiftSampleMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number);
@@ -143,11 +153,144 @@ function shiftSampleMonth(month: string, delta: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 const sampleAvailableMonths = [-3, -2, -1, 0, 1].map((d) => shiftSampleMonth(sampleMonth, d));
-const transactions = [{
-  id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
-  date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
-  category: 'sample-food', categoryName: 'Food', cleared: true, isTransfer: false, notes: '',
-}];
+const transactions = [
+  {
+    id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
+    date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
+    category: 'sample-food', categoryName: 'Food', cleared: true, isTransfer: false, notes: 'Team lunch',
+  },
+  {
+    id: 'sample-grab-1', account: 'sample-uob-one', accountName: 'UOB One Card',
+    date: sampleDate, amount: -1850, payee: 'sample-grab', payeeName: 'Grab Transport',
+    category: 'sample-transport', categoryName: 'Transport', cleared: false, isTransfer: false, notes: '',
+  },
+  {
+    id: 'sample-salary', account: 'sample-ocbc', accountName: 'OCBC 360',
+    date: shiftSampleDay(-1), amount: 520000, payee: 'sample-employer', payeeName: 'Acme Pte Ltd',
+    category: null, categoryName: null, cleared: true, isTransfer: false, notes: 'Monthly salary',
+  },
+  {
+    id: 'sample-sp-bill', account: 'sample-bank', accountName: 'DBS Multiplier',
+    date: shiftSampleDay(-1), amount: -14620, payee: 'sample-sp', payeeName: 'SP Group',
+    category: 'sample-utilities', categoryName: 'Utilities', cleared: true, isTransfer: false, notes: '',
+  },
+  {
+    id: 'sample-card-pay', account: 'sample-bank', accountName: 'DBS Multiplier',
+    date: shiftSampleDay(-3), amount: -50000, payee: null, payeeName: 'Transfer to UOB One Card',
+    category: null, categoryName: null, cleared: true, isTransfer: true, transferAccountId: 'sample-uob-one', notes: '',
+  },
+];
+
+const sampleInboxEvents = [
+  {
+    id: 'sample-email-1',
+    source: 'webhook',
+    message_id: 'msg-sample-1',
+    sender: 'ibanking.alert@dbs.com',
+    subject: 'Card Transaction Alert',
+    body_text: 'A transaction of SGD 14.80 was charged to your card at YA KUN KAYA TOAST.',
+    received_at: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    status: 'pending_review' as const,
+    parsed: {
+      amount: -14.8,
+      currency: 'SGD',
+      amountBase: -14.8,
+      payee: 'Ya Kun Kaya Toast',
+      date: sampleDate,
+      accountId: 'sample-uob-one',
+      categoryId: 'sample-food',
+      notes: '',
+      confidence: 0.94,
+      matchedRuleName: null,
+      direction: 'expense' as const,
+      accountRef: { fingerprint: 'uob-card-4821', kind: 'card' as const, label: 'UOB card ••4821' },
+    },
+    confidence: 0.94,
+    actual_tx_id: null,
+    error: null,
+    created_at: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+    processed_at: new Date(Date.now() - 24 * 60 * 1000).toISOString(),
+  },
+];
+
+const sampleSchedules = [
+  {
+    id: 'sched-rent',
+    name: 'Rent',
+    next_date: shiftSampleDay(2),
+    completed: false,
+    posts_transaction: true,
+    payee: null,
+    payeeName: 'Landlord',
+    account: 'sample-bank',
+    accountName: 'DBS Multiplier',
+    amount: -240000,
+    amountCents: -240000,
+    amountOp: 'is' as const,
+    date: { frequency: 'monthly' as const, interval: 1, start: shiftSampleDay(2), endMode: 'never' as const },
+    recurrenceLabel: 'Monthly',
+    daysUntilNext: 2,
+    status: 'due_soon' as const,
+    monthlyEquivalentCents: -240000,
+  },
+  {
+    id: 'sched-sp',
+    name: 'SP Utilities',
+    next_date: shiftSampleDay(6),
+    completed: false,
+    posts_transaction: false,
+    payee: 'sample-sp',
+    payeeName: 'SP Group',
+    account: 'sample-bank',
+    accountName: 'DBS Multiplier',
+    amount: -14500,
+    amountCents: -14500,
+    amountOp: 'is' as const,
+    date: { frequency: 'monthly' as const, interval: 1, start: shiftSampleDay(6), endMode: 'never' as const },
+    recurrenceLabel: 'Monthly',
+    daysUntilNext: 6,
+    status: 'due_soon' as const,
+    monthlyEquivalentCents: -14500,
+  },
+  {
+    id: 'sched-spotify',
+    name: 'Spotify Family',
+    next_date: shiftSampleDay(14),
+    completed: false,
+    posts_transaction: true,
+    payee: 'sample-spotify',
+    payeeName: 'Spotify',
+    account: 'sample-uob-one',
+    accountName: 'UOB One Card',
+    amount: -1798,
+    amountCents: -1798,
+    amountOp: 'is' as const,
+    date: { frequency: 'monthly' as const, interval: 1, start: shiftSampleDay(14), endMode: 'never' as const },
+    recurrenceLabel: 'Monthly',
+    daysUntilNext: 14,
+    status: 'upcoming' as const,
+    monthlyEquivalentCents: -1798,
+  },
+  {
+    id: 'sched-salary',
+    name: 'Salary',
+    next_date: shiftSampleDay(25),
+    completed: false,
+    posts_transaction: true,
+    payee: 'sample-employer',
+    payeeName: 'Acme Pte Ltd',
+    account: 'sample-ocbc',
+    accountName: 'OCBC 360',
+    amount: 520000,
+    amountCents: 520000,
+    amountOp: 'is' as const,
+    date: { frequency: 'monthly' as const, interval: 1, start: shiftSampleDay(25), endMode: 'never' as const, skipWeekend: true, weekendSolveMode: 'before' as const },
+    recurrenceLabel: 'Monthly',
+    daysUntilNext: 25,
+    status: 'upcoming' as const,
+    monthlyEquivalentCents: 520000,
+  },
+];
 
 const budgetMonths = new Map<string, { toBudget: number; categories: Array<{ id: string; budgeted: number; spent: number; balance: number; carryover: boolean }> }>();
 function sampleBudget(month: string): BudgetMonthResponse {
@@ -331,9 +474,22 @@ function shellResponse(url: URL, init: RequestInit): Response {
   if (route === '/api/transactions/recent' || /^\/api\/accounts\/[^/]+\/transactions$/.test(route)) {
     return Response.json({ transactions: transactions.filter((t) => !route.startsWith('/api/accounts/') || t.account === route.split('/')[3]) });
   }
-  if (route === '/api/inbox') return Response.json({ events: [], pendingCount: 0 });
-  if (route === '/api/inbox/summary') return Response.json({ lastReceivedAt: null, lastSender: null, total: 0, pending: 0, imported: 0, senders: [] });
-  if (route === '/api/schedules') return Response.json({ schedules: [], summary: { activeCount: 0, dueSoonCount: 0, monthlyOutflowCents: 0, monthlyInflowCents: 0, monthlyNetCents: 0 } });
+  if (route === '/api/inbox') return Response.json({ events: sampleInboxEvents, pendingCount: sampleInboxEvents.length });
+  if (route === '/api/inbox/summary') return Response.json({ lastReceivedAt: sampleInboxEvents[0]?.received_at ?? null, lastSender: sampleInboxEvents[0]?.sender ?? null, total: sampleInboxEvents.length, pending: sampleInboxEvents.length, imported: 0, senders: [] });
+  if (route === '/api/schedules') {
+    const monthlyOutflowCents = sampleSchedules.filter((s) => s.amountCents < 0).reduce((sum, s) => sum + Math.abs(s.monthlyEquivalentCents), 0);
+    const monthlyInflowCents = sampleSchedules.filter((s) => s.amountCents > 0).reduce((sum, s) => sum + s.monthlyEquivalentCents, 0);
+    return Response.json({
+      schedules: sampleSchedules,
+      summary: {
+        activeCount: sampleSchedules.length,
+        dueSoonCount: sampleSchedules.filter((s) => s.daysUntilNext !== null && s.daysUntilNext <= 7).length,
+        monthlyOutflowCents,
+        monthlyInflowCents,
+        monthlyNetCents: monthlyInflowCents - monthlyOutflowCents,
+      },
+    });
+  }
   if (route === '/api/email-rules') return Response.json({ rules: [] });
   if (route === '/api/auth/passkeys') return Response.json({ passkeys: [] });
   if (route === '/api/auth/sessions') return Response.json({ sessions: [] });

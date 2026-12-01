@@ -83,15 +83,14 @@ const TITLES: Record<AppTab, string> = {
   account: 'Account',
 };
 
-/** Max width of each page's header and content. Home and Account get a second column on wide
- *  screens (xl), so they may grow; the other pages are still the phone column. */
+/** Max width of each page's header and content. Pages with a desktop side rail grow to 90rem on xl screens. */
 const PAGE_WIDTH: Record<AppTab, string> = {
   home: 'max-w-3xl xl:max-w-[90rem]',
-  activity: 'max-w-3xl',
+  activity: 'max-w-3xl xl:max-w-[90rem]',
   budget: 'max-w-3xl xl:max-w-[90rem]',
   accounts: 'max-w-3xl xl:max-w-[90rem]',
   invest: 'max-w-3xl xl:max-w-[90rem]',
-  bills: 'max-w-3xl',
+  bills: 'max-w-3xl xl:max-w-[90rem]',
   settings: 'max-w-3xl',
   account: 'max-w-3xl xl:max-w-[90rem]',
 };
@@ -637,6 +636,7 @@ export function App() {
               payees={meta.payees}
               baseCurrency={baseCurrency}
               dataVersion={dataVersion}
+              active={tab === 'activity'}
               onOpenFlow={openFlow}
               onChanged={handleChanged}
               onToast={showToast}
@@ -664,7 +664,7 @@ export function App() {
             <PortfolioPage accounts={meta.accounts} onToast={showToast} refreshTrigger={refreshTrigger} />
           </TabPanel>
           <TabPanel id="bills" active={tab} visited={visited}>
-            <SchedulesPage accounts={meta.accounts} payees={meta.payees} baseCurrency={baseCurrency} onToast={showToast} refreshTrigger={refreshTrigger} dataVersion={dataVersion} openRequest={billRequest} />
+            <SchedulesPage accounts={meta.accounts} payees={meta.payees} baseCurrency={baseCurrency} active={tab === 'bills'} onToast={showToast} refreshTrigger={refreshTrigger} dataVersion={dataVersion} openRequest={billRequest} />
           </TabPanel>
           <TabPanel id="settings" active={tab} visited={visited}>
             <SettingsPage
