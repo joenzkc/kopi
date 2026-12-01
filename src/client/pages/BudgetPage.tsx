@@ -292,18 +292,40 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const overallRatio = data.totalBudgeted > 0 ? Math.min(1, data.totalSpent / data.totalBudgeted) : 0;
   const tb = data.toBudget;
 
+  const freshCaption = data.totalSpent > 0
+    ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
+    : `Nothing budgeted for ${monthLabel(month)} yet`;
+  const canCopyPrev = Boolean(prevMonth && prevTotalBudgeted > 0);
+  // Phones: two thumb-sized halves under the figure. From sm up they hug their labels beside it, like Plan does later.
+  const freshButton = 'flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label sm:min-h-10 sm:flex-none sm:px-4';
+  const freshActions = (
+    <div className="flex gap-2 sm:shrink-0">
+      {canCopyPrev && prevMonth && (
+        <Button type="button" variant="default" onClick={() => setPlanningMode('copy-prev')} className={freshButton}>
+          <Copy className="h-4 w-4 shrink-0" />
+          <span>Copy {shortMonth(prevMonth)}</span>
+        </Button>
+      )}
+      <Button type="button" variant={canCopyPrev ? 'secondary' : 'default'} onClick={() => setPlanningMode('current')} className={freshButton}>
+        <SlidersHorizontal className="h-4 w-4 shrink-0" />
+        <span>Plan {shortMonth(month)}</span>
+      </Button>
+    </div>
+  );
+
   const summaryCard = (
     <>
       {/* Summary */}
       <Card as="section" variant="flat" className="flex flex-col gap-4 rounded-3xl p-5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
+        <div className={`flex gap-3 ${isFreshMonth ? 'flex-col sm:flex-row sm:items-start sm:justify-between' : 'items-start justify-between'}`}>
+          <div className="flex min-w-0 flex-col gap-1">
             <span className="text-label" style={{ color: 'var(--text-muted)' }}>
               {tb < 0 ? 'Overbudgeted' : 'To budget'}
             </span>
             <span className="text-display tabular-nums" style={{ color: tb < 0 ? 'var(--negative)' : 'var(--text-primary)' }}>
               {money(Math.abs(tb))}
             </span>
+            {isFreshMonth && <span className="pt-1 text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>{freshCaption}</span>}
           </div>
           {expenseCategories.length > 0 && !isFreshMonth && (
             <Button
@@ -316,50 +338,9 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
               <span>Plan</span>
             </Button>
           )}
+          {isFreshMonth && freshActions}
         </div>
-        {isFreshMonth ? (
-          <div className="flex flex-col gap-3">
-            <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              {data.totalSpent > 0
-                ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
-                : `Nothing budgeted for ${monthLabel(month)} yet`}
-            </span>
-            <div className="flex gap-2">
-              {prevMonth && prevTotalBudgeted > 0 ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="default"
-                    onClick={() => setPlanningMode('copy-prev')}
-                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
-                  >
-                    <Copy className="h-4 w-4 shrink-0" />
-                    <span>Copy {shortMonth(prevMonth)}</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() => setPlanningMode('current')}
-                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
-                  >
-                    <SlidersHorizontal className="h-4 w-4 shrink-0" />
-                    <span>Plan {shortMonth(month)}</span>
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="default"
-                  onClick={() => setPlanningMode('current')}
-                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3 text-label"
-                >
-                  <SlidersHorizontal className="h-4 w-4 shrink-0" />
-                  <span>Plan {monthLabel(month)}</span>
-                </Button>
-              )}
-            </div>
-          </div>
-        ) : (
+        {!isFreshMonth && (
           <div className="flex flex-col gap-2">
             <ProgressBar ratio={overallRatio} color={overallRatio >= 1 ? 'var(--negative)' : 'var(--budget-ok)'} label="Spent of budgeted this month" />
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
