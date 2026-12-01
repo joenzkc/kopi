@@ -67,8 +67,13 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const [loadedData, setData] = useState<BudgetMonthResponse | null>(
     () => peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null,
   );
-  const data = loadedData?.month === month ? loadedData : null;
-  const [loading, setLoading] = useState(true);
+  // Months seen or prefetched this session, so stepping between months shows figures at once and refreshes behind.
+  const monthCache = useRef(new Map<string, BudgetMonthResponse>());
+  const inFlight = useRef(new Map<string, Promise<BudgetMonthResponse>>());
+  const exact = loadedData?.month === month ? loadedData : monthCache.current.get(month) ?? null;
+  // A month not fetched yet keeps the previous one on screen, dimmed and inert, instead of dropping to placeholders.
+  const data = exact ?? loadedData;
+  const stale = Boolean(data && data.month !== month);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -90,66 +95,107 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     if (next === month) return;
     monthDir.current = next > month ? 1 : -1;
     setPlanningMode(null);
+    setEditingId(null);
     setMonth(next);
   };
   useLayoutEffect(() => {
     if (monthDir.current) slideIn(labelRef.current, monthDir.current);
   }, [month]);
 
+  /** One request per month at a time; the result also lands in the month cache unless it was invalidated meanwhile. */
+  const cacheGen = useRef(0);
+  const fetchMonth = useCallback((m: string) => {
+    const pending = inFlight.current.get(m);
+    if (pending) return pending;
+    const gen = cacheGen.current;
+    const request = apiFetch<BudgetMonthResponse>(`/api/budget?month=${m}`)
+      .then((res) => {
+        if (gen === cacheGen.current) monthCache.current.set(m, res);
+        return res;
+      })
+      .finally(() => {
+        if (inFlight.current.get(m) === request) inFlight.current.delete(m);
+      });
+    inFlight.current.set(m, request);
+    return request;
+  }, []);
+
+  /** Warms the months either side so the arrows land on figures already in hand. */
+  const prefetchNeighbours = useCallback(
+    (res: BudgetMonthResponse) => {
+      for (const delta of [-1, 1]) {
+        const m = shiftMonth(res.month, delta);
+        if (res.months.length && !res.months.includes(m)) continue;
+        if (monthCache.current.has(m) || inFlight.current.has(m)) continue;
+        void fetchMonth(m).catch(() => undefined);
+      }
+    },
+    [fetchMonth],
+  );
+
+  /** Any month's figures can change after an edit (rollover carries into later months), so start the cache over. */
+  const invalidateMonths = useCallback(() => {
+    cacheGen.current++;
+    monthCache.current.clear();
+    inFlight.current.clear();
+  }, []);
+
   const loadSeq = useRef(0);
   const load = useCallback(async (m: string) => {
     const seq = ++loadSeq.current;
-    setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch<BudgetMonthResponse>(`/api/budget?month=${m}`);
+      const res = await fetchMonth(m);
       if (seq !== loadSeq.current) return;
       setData(res);
       setError(null);
+      prefetchNeighbours(res);
     } catch (err) {
       if (seq !== loadSeq.current) return;
-      setData(null);
       setError(err instanceof Error ? err.message : 'Could not load budget');
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
     }
-  }, []);
+  }, [fetchMonth, prefetchNeighbours]);
 
+  // A refresh or a transaction edit elsewhere can change any month's figures.
+  const lastVersions = useRef({ refreshTrigger, dataVersion });
   useEffect(() => {
+    const prev = lastVersions.current;
+    if (prev.refreshTrigger !== refreshTrigger || prev.dataVersion !== dataVersion) {
+      invalidateMonths();
+      lastVersions.current = { refreshTrigger, dataVersion };
+    }
     void load(month);
     return () => { loadSeq.current++; };
-  }, [load, month, refreshTrigger, dataVersion]);
+  }, [load, invalidateMonths, month, refreshTrigger, dataVersion]);
 
-  // Refetched whenever the month's data reloads, so history charts and quick-budget suggestions stay current on phone and desktop.
+  // Refetched whenever the month's data reloads, so history charts and quick-budget suggestions stay current.
+  // The previous window stays in place meanwhile; it still covers the months either side of the one on screen.
   useEffect(() => {
-    if (!data) return;
+    if (!exact) return;
     let cancelled = false;
-    apiFetch<BudgetHistoryResponse>(`/api/budget/history?month=${data.month}&count=6`)
+    apiFetch<BudgetHistoryResponse>(`/api/budget/history?month=${exact.month}&count=6`)
       .then((res) => {
         if (!cancelled) setHistory(res);
       })
-      .catch(() => {
-        if (!cancelled) setHistory(null);
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [data]);
+  }, [exact]);
 
   useLayoutEffect(() => {
-    if (!data || slidMonth.current === data.month) return;
-    slidMonth.current = data.month;
+    if (!exact || slidMonth.current === exact.month) return;
+    slidMonth.current = exact.month;
     if (monthDir.current) slideIn(contentRef.current, monthDir.current);
-  }, [data]);
+  }, [exact]);
 
-  const months = loadedData?.months ?? [];
+  const months = data?.months ?? [];
   const canPrev = months.length === 0 || months.includes(shiftMonth(month, -1));
   const canNext = months.length === 0 || months.includes(shiftMonth(month, 1));
   const isCurrent = month === currentMonthKey();
 
-  // Ignore history still loading for the previous month: it must end at the month on screen.
-  const hist = data && history && history.months[history.months.length - 1] === data.month ? history : null;
-  const references = useMemo(() => buildBudgetReferences(data?.month ?? month, hist), [data?.month, month, hist]);
+  const hist = history;
+  const references = useMemo(() => buildBudgetReferences(month, hist), [month, hist]);
 
   const expenseGroups = useMemo(() => {
     if (!data) return [];
@@ -193,13 +239,18 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   }, [data, editingId]);
 
   const closeEditor = useCallback(() => setEditingId(null), []);
+  /** After any budget write: other months may have shifted, then reload the one on screen. */
+  const reloadAfterEdit = useCallback(() => {
+    invalidateMonths();
+    void load(month);
+  }, [invalidateMonths, load, month]);
   const handleSaved = useCallback(
     (message: string, close: boolean) => {
       if (close) setEditingId(null);
       onToast(message, 'success', 'Budget updated');
-      void load(month);
+      reloadAfterEdit();
     },
-    [load, month, onToast],
+    [reloadAfterEdit, onToast],
   );
 
   const handleCreated = useCallback(
@@ -210,18 +261,18 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         // Open the new bucket so money can go into it straight away (shows once the reload lands).
         setEditingId(created.id);
       }
-      void load(month);
+      reloadAfterEdit();
     },
-    [load, month, onToast],
+    [reloadAfterEdit, onToast],
   );
 
   const handlePlanSaved = useCallback(
     (message: string) => {
       setPlanningMode(null);
       onToast(message, 'success', 'Budget updated');
-      void load(month);
+      reloadAfterEdit();
     },
-    [load, month, onToast],
+    [reloadAfterEdit, onToast],
   );
 
   // Keep the announcement mounted across loading, error and responsive layouts.
@@ -265,7 +316,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     </div>
   );
 
-  if (error && !data) {
+  if (error && !exact) {
     return renderPage(
       <div className="flex flex-col gap-5">
         {monthNav}
@@ -293,7 +344,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const tb = data.toBudget;
 
   const freshCaption = data.totalSpent > 0
-    ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
+    ? `${money(data.totalSpent)} spent Ã‚Â· nothing budgeted for ${shortMonth(month)} yet`
     : `Nothing budgeted for ${monthLabel(month)} yet`;
   const canCopyPrev = Boolean(prevMonth && prevTotalBudgeted > 0);
   // Phones: two thumb-sized halves under the figure. From sm up they hug their labels beside it, like Plan does later.
@@ -393,7 +444,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         {(
           [
             ['all', 'All'],
-            ['overspent', `Overspent${data.overspentCount ? ` · ${data.overspentCount}` : ''}`],
+            ['overspent', `Overspent${data.overspentCount ? ` Ã‚Â· ${data.overspentCount}` : ''}`],
             ['available', 'Money left'],
           ] as const
         ).map(([id, label]) => {
@@ -441,13 +492,13 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
               const over = c.balance < 0;
               const ref = references.byCategory[c.id];
               const emptyCaption = ref?.prevBudgeted && ref.prevBudgeted > 0
-                ? `Not budgeted · ${prevMonth ? shortMonth(prevMonth) : 'Last mo'} ${money(ref.prevBudgeted)}`
+                ? `Not budgeted Ã‚Â· ${prevMonth ? shortMonth(prevMonth) : 'Last mo'} ${money(ref.prevBudgeted)}`
                 : ref?.prevSpent && ref.prevSpent > 0
-                  ? `Not budgeted · spent ${money(ref.prevSpent)} in ${prevMonth ? shortMonth(prevMonth) : 'last mo'}`
+                  ? `Not budgeted Ã‚Â· spent ${money(ref.prevSpent)} in ${prevMonth ? shortMonth(prevMonth) : 'last mo'}`
                   : 'Not budgeted';
               const activeCaption = c.budgeted === 0 && c.spent === 0 && c.balance > 0
-                ? `${money(c.balance)} carried over · not budgeted yet`
-                : `${money(c.spent)} spent · ${money(c.budgeted)} budgeted${over ? ' · overspent' : ''}`;
+                ? `${money(c.balance)} carried over Ã‚Â· not budgeted yet`
+                : `${money(c.spent)} spent Ã‚Â· ${money(c.budgeted)} budgeted${over ? ' Ã‚Â· overspent' : ''}`;
               return (
                 <Button
                   key={c.id}
@@ -468,7 +519,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                         style={{ color: over ? 'var(--negative)' : c.balance === 0 ? 'var(--text-muted)' : 'var(--text-primary)' }}
                       >
                         <span className="sr-only">Balance </span>
-                        {over ? `−${money(-c.balance)}` : money(c.balance)}
+                        {over ? `Ã¢Ë†â€™${money(-c.balance)}` : money(c.balance)}
                       </span>
                     </div>
                     {!empty && <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />}
@@ -570,7 +621,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           initialMode={planningMode}
           onClose={() => setPlanningMode(null)}
           onSaved={handlePlanSaved}
-          onPartialSave={() => void load(month)}
+          onPartialSave={reloadAfterEdit}
         />
       )}
     </>
@@ -584,19 +635,19 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     // Columns: category, budgeted, spent, balance, [bar when there's room], last 3 months.
     const cols =
       'grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_3.5rem] items-center gap-3 @min-[40rem]:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_6rem_3.5rem]';
-    const signed = (cents: number) => (cents < 0 ? `−${money(-cents)}` : money(cents));
+    const signed = (cents: number) => (cents < 0 ? `Ã¢Ë†â€™${money(-cents)}` : money(cents));
 
     /** Spending in the three months before this one; red where the month ended overspent. Details are in the panel's chart. */
     const lastThree = (id: string) => {
-      const end = hist ? hist.months.length - 1 : 0;
-      const idx = [end - 3, end - 2, end - 1].filter((i) => i >= 0);
+      // The history window can trail the month on screen briefly while it refreshes, so pick by month, not position.
+      const idx = hist ? hist.months.map((m, i) => (m < data.month ? i : -1)).filter((i) => i >= 0).slice(-3) : [];
       if (!hist || idx.length === 0) return <span />;
       const pts = idx.map((i) => ({ m: hist.months[i], p: hist.categories[id]?.[i] ?? null }));
       const scale = Math.max(1, ...pts.map(({ p }) => Math.max(p?.spent ?? 0, p?.budgeted ?? 0)));
       return (
         <span
           aria-hidden="true"
-          title={pts.map(({ m, p }) => `${shortMonth(m)}: ${p ? `${money(p.spent)} of ${money(p.budgeted)}${p.balance < 0 ? ', overspent' : ''}` : 'no data'}`).join(' · ')}
+          title={pts.map(({ m, p }) => `${shortMonth(m)}: ${p ? `${money(p.spent)} of ${money(p.budgeted)}${p.balance < 0 ? ', overspent' : ''}` : 'no data'}`).join(' Ã‚Â· ')}
           className="flex h-5 items-end gap-1"
         >
           {pts.map(({ m, p }) => (
@@ -615,10 +666,10 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     };
 
     return renderPage(
-      <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-8" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
+      <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-8">
         <div className="flex min-w-0 flex-col gap-5">
           {monthNav}
-          <div ref={contentRef} className="flex min-w-0 flex-col gap-5">
+          <div ref={contentRef} className="flex min-w-0 flex-col gap-5" style={{ opacity: stale ? 0.55 : 1, pointerEvents: stale ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={stale || undefined}>
           {summaryCard}
           {overspentBanner}
           {filterControl}
@@ -736,9 +787,9 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     );
   }
   return renderPage(
-    <div className="flex flex-col gap-5" style={{ opacity: loading ? 0.6 : 1, transition: 'opacity 150ms' }}>
+    <div className="flex flex-col gap-5">
       {monthNav}
-      <div ref={contentRef} className="flex flex-col gap-5">
+      <div ref={contentRef} className="flex flex-col gap-5" style={{ opacity: stale ? 0.55 : 1, pointerEvents: stale ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={stale || undefined}>
         {summaryCard}
         {overspentBanner}
         {filterControl}
