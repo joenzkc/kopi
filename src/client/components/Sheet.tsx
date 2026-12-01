@@ -158,7 +158,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
         className="view-in flex max-h-[calc(100dvh-3rem)] flex-col overflow-hidden rounded-3xl border"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
       >
-        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4" style={{ borderBottom: headerContent ? undefined : '1px solid var(--border-subtle)' }}>
           <div className="min-w-0 pt-1.5">
             <h2 className="text-heading">{title}</h2>
             {subtitle && (

@@ -7,6 +7,7 @@ import * as actual from '../actual/client';
 import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
 import { localISODate } from '../dates';
 import { getEnrichedPortfolio } from '../portfolio/prices';
+import { linkedValuesByAccount } from '../portfolio/linked';
 import { getEnrichedSchedules } from '../schedules/routes';
 import { normalizeBudgetMonth } from './budget';
 import { clearDeletedTransactionLinks, lockEmail, markTransactionDeleted } from '../ingest/billMatches';
@@ -74,17 +75,7 @@ overviewRoutes.get('/overview', requireSession, async (c) => {
   const portfolio = await portfolioPromise;
 
   // Map linked portfolio values per Actual account so we never double-count linked off-budget accounts
-  const linkedByAccount = new Map<string, number>();
-  for (const h of portfolio.holdings) {
-    if (h.actual_account_id && h.marketValueBase !== null) {
-      linkedByAccount.set(h.actual_account_id, (linkedByAccount.get(h.actual_account_id) || 0) + h.marketValueBase);
-    }
-  }
-  for (const g of portfolio.rsuGrants) {
-    if (g.include_in_total && g.actual_account_id && g.heldValueBase !== null) {
-      linkedByAccount.set(g.actual_account_id, (linkedByAccount.get(g.actual_account_id) || 0) + g.heldValueBase);
-    }
-  }
+  const linkedByAccount = linkedValuesByAccount(portfolio);
 
   let actualCash = 0;
   let actualOffBudgetUnlinked = 0;

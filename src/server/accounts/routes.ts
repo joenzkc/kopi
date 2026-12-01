@@ -5,13 +5,21 @@ import { requireSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { fingerprintFor, refLabel } from '../ingest/extract';
 import { deleteLink, getAutoImportAccounts, listLinks, setAutoImport, upsertLink } from '../ingest/links';
+import { getEnrichedPortfolio } from '../portfolio/prices';
+import { linkedValuesByAccount } from '../portfolio/linked';
 
 export const accountRoutes = new Hono();
 
-/** All accounts, closed ones included, with balances and how many portfolio holdings sync into each. */
+/** All accounts, closed ones included, with balances and how many portfolio holdings sync into each. Accounts with
+ *  synced holdings also carry their live value (`linkedPortfolioValue`, major units), the same figure Home shows. */
 accountRoutes.get('/', requireSession, async (c) => {
   try {
-    const [accounts, groups] = await Promise.all([actual.getAccounts(true), actual.getAccountGroups().catch(() => [])]);
+    const [accounts, groups, portfolio] = await Promise.all([
+      actual.getAccounts(true),
+      actual.getAccountGroups().catch(() => []),
+      getEnrichedPortfolio(false).catch(() => null),
+    ]);
+    const linkedValues = portfolio ? linkedValuesByAccount(portfolio) : new Map<string, number>();
     const holdingLinks = db
       .query<{ actual_account_id: string; n: number }, []>(
         'SELECT actual_account_id, COUNT(*) AS n FROM holdings WHERE actual_account_id IS NOT NULL GROUP BY actual_account_id',
@@ -35,6 +43,7 @@ accountRoutes.get('/', requireSession, async (c) => {
       accounts: accounts.map((a) => ({
         ...a,
         linkedHoldings: linked.get(a.id) || 0,
+        ...(linkedValues.has(a.id) ? { linkedPortfolioValue: linkedValues.get(a.id) } : {}),
         autoImport: autoImport.has(a.id),
         links: links.filter((l) => l.accountId === a.id),
       })),

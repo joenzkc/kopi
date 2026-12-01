@@ -4,9 +4,28 @@ import type { EnrichedHolding, PortfolioResponse, OverviewResponse, BudgetMonthR
 import { DEFAULT_APPEARANCE } from '../src/shared/types';
 import { combinePurchase, sameInstrument } from '../src/shared/portfolio';
 const accounts = [
-  { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
-  { id: 'sample-broker', name: 'Sample brokerage', offbudget: true, closed: false, workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
+  { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
+  { id: 'sample-ocbc', name: 'OCBC 360', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 1210050, clearedBalance: 1210050, unclearedBalance: 0 },
+  { id: 'sample-uob-one', name: 'UOB One Card', offbudget: false, closed: false, account_group_id: 'sample-cards', workingBalance: -84312, clearedBalance: -84312, unclearedBalance: 0 },
+  { id: 'sample-citi', name: 'Citi Rewards', offbudget: false, closed: false, account_group_id: 'sample-cards', workingBalance: -21890, clearedBalance: -21890, unclearedBalance: 0 },
+  { id: 'sample-youtrip', name: 'YouTrip', offbudget: false, closed: false, account_group_id: null, workingBalance: 12040, clearedBalance: 12040, unclearedBalance: 0 },
+  { id: 'sample-broker', name: 'Sample brokerage', offbudget: true, closed: false, account_group_id: 'sample-investments', workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
+  { id: 'sample-cpf', name: 'CPF Ordinary Account', offbudget: true, closed: false, account_group_id: 'sample-investments', workingBalance: 4823100, clearedBalance: 4823100, unclearedBalance: 0 },
+  { id: 'sample-old-posb', name: 'POSB Savings (old)', offbudget: false, closed: true, account_group_id: null, workingBalance: 0, clearedBalance: 0, unclearedBalance: 0 },
 ];
+const accountGroups = [
+  { id: 'sample-banks', name: 'Banks' },
+  { id: 'sample-cards', name: 'Credit cards' },
+  { id: 'sample-investments', name: 'Investments' },
+];
+const accountLinks: Record<string, Array<{ fingerprint: string; kind: 'card' | 'account' | 'wallet' | 'alert'; label: string; accountId: string; source: 'learned' | 'manual'; conflicts: number; updatedAt: string }>> = {
+  'sample-uob-one': [{ fingerprint: 'uob-card-4821', kind: 'card', label: 'UOB card ••4821', accountId: 'sample-uob-one', source: 'learned', conflicts: 0, updatedAt: '2026-11-20T00:00:00Z' }],
+  'sample-citi': [{ fingerprint: 'citi-card-0093', kind: 'card', label: 'Citi card ••0093', accountId: 'sample-citi', source: 'manual', conflicts: 0, updatedAt: '2026-11-20T00:00:00Z' }],
+  'sample-bank': [
+    { fingerprint: 'dbs-acct-2210', kind: 'account', label: 'DBS account ••2210', accountId: 'sample-bank', source: 'learned', conflicts: 0, updatedAt: '2026-11-20T00:00:00Z' },
+    { fingerprint: 'dbs-paylah', kind: 'wallet', label: 'DBS PayLah!', accountId: 'sample-bank', source: 'learned', conflicts: 0, updatedAt: '2026-11-20T00:00:00Z' },
+  ],
+};
 const makeHolding = (id: string, symbol: string, name: string, type: 'stock' | 'etf' | 'crypto', quantity: number, price: number): EnrichedHolding => ({
   id, symbol, name, asset_type: type, provider_id: type === 'crypto' ? 'tether' : symbol, quantity, avg_cost: type === 'etf' ? 100 : 0,
   currency: 'USD', actual_account_id: 'sample-broker', notes: '', updated_at: new Date().toISOString(), price, priceCurrency: 'USD',
@@ -242,6 +261,15 @@ function shellResponse(url: URL, init: RequestInit): Response {
     category.name = name;
     return Response.json({ ok: true });
   }
+  if (/^\/api\/accounts\/[^/]+$/.test(route) && method === 'PATCH') {
+    const acc = accounts.find((a) => a.id === route.split('/')[3]);
+    if (!acc) return Response.json({ error: 'Account not found' }, { status: 404 });
+    const body = JSON.parse(String(init.body));
+    if (typeof body.name === 'string' && body.name.trim()) acc.name = body.name.trim();
+    if (typeof body.offbudget === 'boolean') acc.offbudget = body.offbudget;
+    if (body.accountGroupId !== undefined) acc.account_group_id = body.accountGroupId;
+    return Response.json({ ok: true });
+  }
   // No unhandled API request can fall through to a real backend.
   if (method !== 'GET') return Response.json({ error: 'This action is unavailable with sample data.' }, { status: 400 });
   if (route === '/api/actual/meta') return Response.json({
@@ -251,13 +279,13 @@ function shellResponse(url: URL, init: RequestInit): Response {
   if (route === '/api/overview') {
     const p = portfolio();
     const investments = p.totals.marketValueBase;
-    const actualCash = accounts[0].workingBalance / 100;
+    const actualCash = accounts.filter((a) => !a.offbudget && !a.closed).reduce((sum, a) => sum + a.workingBalance, 0) / 100;
     return Response.json({
       baseCurrency: 'SGD', actualConnected: true, budgetName: 'Sample budget', budgetSyncId: 'sample-budget',
       netWorth: { total: actualCash + investments, actualCash, actualOffBudgetUnlinked: 0, investments,
         dayChangeBase: p.totals.dayChangeBase, dayChangePct: p.totals.dayChangePct },
-      accounts: accounts.map((a) => ({ ...a, ...(a.offbudget ? { linkedPortfolioValue: investments } : {}) })),
-      accountGroups: [], upcomingSchedules: [], pendingInboxCount: 0, snapshots: [], refreshedAt: new Date().toISOString(),
+      accounts: accounts.filter((a) => !a.closed).map((a) => ({ ...a, ...(a.id === 'sample-broker' ? { linkedPortfolioValue: investments } : {}) })),
+      accountGroups, upcomingSchedules: [], pendingInboxCount: 0, snapshots: [], refreshedAt: new Date().toISOString(),
     } satisfies OverviewResponse);
   }
   if (route === '/api/budget') {
@@ -287,10 +315,19 @@ function shellResponse(url: URL, init: RequestInit): Response {
     const [, , , month, , categoryId] = route.split('/');
     return Response.json({ transactions: transactions.filter((t) => t.category === categoryId && t.date.startsWith(month)) });
   }
-  if (route === '/api/accounts') return Response.json({
-    accounts: accounts.map((a) => ({ ...a, autoImport: false, links: [], linkedHoldings: holdings.filter((h) => h.actual_account_id === a.id).length })),
-    groups: [],
-  });
+  if (route === '/api/accounts') {
+    const investments = portfolio().totals.marketValueBase;
+    return Response.json({
+      accounts: accounts.map((a) => ({
+        ...a,
+        autoImport: a.id === 'sample-uob-one',
+        links: accountLinks[a.id] ?? [],
+        linkedHoldings: holdings.filter((h) => h.actual_account_id === a.id).length,
+        ...(a.id === 'sample-broker' ? { linkedPortfolioValue: investments } : {}),
+      })),
+      groups: accountGroups,
+    });
+  }
   if (route === '/api/transactions/recent' || /^\/api\/accounts\/[^/]+\/transactions$/.test(route)) {
     return Response.json({ transactions: transactions.filter((t) => !route.startsWith('/api/accounts/') || t.account === route.split('/')[3]) });
   }

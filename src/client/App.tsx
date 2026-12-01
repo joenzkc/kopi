@@ -89,7 +89,7 @@ const PAGE_WIDTH: Record<AppTab, string> = {
   home: 'max-w-3xl xl:max-w-[90rem]',
   activity: 'max-w-3xl',
   budget: 'max-w-3xl xl:max-w-[90rem]',
-  accounts: 'max-w-3xl',
+  accounts: 'max-w-3xl xl:max-w-[90rem]',
   invest: 'max-w-3xl xl:max-w-[90rem]',
   bills: 'max-w-3xl',
   settings: 'max-w-3xl',
@@ -650,10 +650,12 @@ export function App() {
               categories={meta.categories}
               baseCurrency={baseCurrency}
               dataVersion={dataVersion}
+              active={tab === 'accounts'}
               hiddenHomeAccounts={hiddenHomeAccounts}
               onToggleHome={setAccountOnHome}
               onOpenAccount={openAccount}
               editing={accountsEditing}
+              onToggleEditing={() => setAccountsEditing((v) => !v)}
               onChanged={handleChanged}
               onToast={showToast}
             />

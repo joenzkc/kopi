@@ -1,16 +1,23 @@
 import { useFinancialValues } from '../lib/valueVisibility';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, CreditCard, Pencil, Plus, X } from 'lucide-react';
-import type { AccountLink, ActualAccount, ActualCategory } from '@shared/types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, Eye, EyeOff, GripVertical, Pencil, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import type { ActualCategory } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { parseAmountCents } from '../lib/amount';
+import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import {
+  accountDisplayCents,
+  summarizeOpenAccounts,
+  type AccountGroup,
+  type ManagedAccount,
+} from '../lib/accountsSummary';
 import { Sheet } from '../components/Sheet';
 import { Tile } from '../components/Tile';
+import { AccountKindSegmented, AccountManagePanel, KIND_HELP } from '../components/accounts/AccountManagePanel';
+import { AccountsSummaryPanel } from '../components/accounts/AccountsSummaryPanel';
+import { AddToGroupSheet } from '../components/accounts/AddToGroupSheet';
 import { Button } from '@client/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
-import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Checkbox } from '@client/components/ui/checkbox';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
 import { Input } from '@client/components/ui/input';
@@ -19,18 +26,15 @@ import { Select } from '@client/components/ui/select';
 import { Alert } from '@client/components/ui/alert';
 import { Skeleton } from '@client/components/ui/skeleton';
 
-type ManagedAccount = ActualAccount & { linkedHoldings: number; autoImport: boolean; links: AccountLink[] };
-
 /** Edit-mode controls slide/fade in instead of popping. They stay mounted (inert while hidden) so they can animate. */
 const EDIT_MOTION = 'transition-[width,margin,opacity,scale,flex-grow] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none';
-
-const KNOWN_ISSUERS = ['DBS', 'UOB', 'OCBC', 'Citi', 'MariBank', 'HSBC', 'StanChart', 'Amex', 'Trust', 'GXS', 'Revolut', 'Wise', 'YouTrip'];
-type AccountGroup = { id: string; name: string };
 
 interface AccountsPageProps {
   categories: ActualCategory[];
   baseCurrency: string;
   dataVersion: number;
+  /** Whether the Accounts tab is currently visible (guards page-level keyboard shortcuts). */
+  active: boolean;
   /** Account ids hidden from the Home screen carousel. */
   hiddenHomeAccounts: string[];
   onToggleHome: (accountId: string, show: boolean) => void;
@@ -38,49 +42,29 @@ interface AccountsPageProps {
   onOpenAccount: (accountId: string) => void;
   /** Edit mode (Home ticks, group edits, tap to manage), toggled by the pen button in the page header. */
   editing: boolean;
+  onToggleEditing: () => void;
   onChanged: (message: string) => void;
   onToast: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-const KIND_HELP = {
-  budget: 'Counts toward your monthly budget. For bank accounts and credit cards you spend from.',
-  tracking: 'Counts toward net worth only. For investments, loans, property and savings you don’t budget.',
-};
+const muted = { color: 'var(--text-muted)' };
 
-function Segmented({
-  value,
-  onChange,
-  label,
-}: {
-  value: boolean; // offbudget
-  onChange: (offbudget: boolean) => void;
-  label: string;
-}) {
-  return (
-    <RadioGroup value={value ? 'tracking' : 'budget'} onValueChange={(kind) => onChange(kind === 'tracking')} aria-label={label} className="relative grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-      <SegmentThumb index={value ? 1 : 0} />
-      {[
-        { off: false, text: 'Budget' },
-        { off: true, text: 'Tracking' },
-      ].map((o) => {
-        const on = value === o.off;
-        return (
-          <RadioGroupItem
-            key={o.text}
-            value={o.off ? 'tracking' : 'budget'}
-            className="relative h-10 rounded-xl text-label transition-colors duration-150"
-            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-          >
-            {o.text}
-          </RadioGroupItem>
-        );
-      })}
-    </RadioGroup>
-  );
-}
+export function AccountsPage({
+  categories,
+  baseCurrency,
+  dataVersion,
+  active,
+  hiddenHomeAccounts,
+  onToggleHome,
+  onOpenAccount,
+  editing,
+  onToggleEditing,
+  onChanged,
+  onToast,
+}: AccountsPageProps) {
+  const { formatMoney, valuesHidden } = useFinancialValues();
+  const wide = useMediaQuery(WIDE_QUERY);
 
-export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHomeAccounts, onToggleHome, onOpenAccount, editing, onChanged, onToast }: AccountsPageProps) {
-  const { formatMoney } = useFinancialValues();
   // After a cold start, open on what was shown last time; load() replaces it moments later.
   const [launch] = useState(() => peekLaunchCache<{ accounts: ManagedAccount[]; groups?: AccountGroup[] }>('/api/accounts'));
   const [accounts, setAccounts] = useState<ManagedAccount[]>(() => launch?.data.accounts ?? []);
@@ -89,34 +73,33 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
   const [error, setError] = useState<string | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  // Add sheet
+  // Drag-and-drop between groups on desktop
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null); // group id or '__ungrouped__'
+
+  // Add account sheet
   const [addOpen, setAddOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newOff, setNewOff] = useState(false);
   const [newBalance, setNewBalance] = useState('');
   const [newGroup, setNewGroup] = useState('');
+  const [addFieldError, setAddFieldError] = useState<{ field: 'name' | 'balance'; text: string } | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
 
-  // Group sheet (new / rename / delete)
+  // Group sheet (new / rename / delete) & bulk add-to-group picker
   const [groupSheet, setGroupSheet] = useState<{ mode: 'new' } | { mode: 'edit'; group: AccountGroup } | null>(null);
   const [groupName, setGroupName] = useState('');
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
+  const [addingToGroup, setAddingToGroup] = useState<AccountGroup | null>(null);
 
-  // Manage sheet
+  // Selected account for manage panel (right column on xl+, bottom sheet below xl)
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editOff, setEditOff] = useState(false);
-  const [confirmKind, setConfirmKind] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const [transferTo, setTransferTo] = useState('');
-  const [transferCat, setTransferCat] = useState('');
-  const [sheetError, setSheetError] = useState<string | null>(null);
-  const [linkIssuer, setLinkIssuer] = useState('');
-  const [linkKind, setLinkKind] = useState<'card' | 'account' | 'wallet'>('card');
-  const [linkLast4, setLinkLast4] = useState('');
-  const [unlinking, setUnlinking] = useState<AccountLink | null>(null);
 
   const money = useCallback((cents: number) => formatMoney(cents / 100, baseCurrency), [baseCurrency, formatMoney]);
+  const negColor = (cents: number) => (!valuesHidden && cents < 0 ? 'var(--negative)' : undefined);
 
   const load = useCallback(async () => {
     try {
@@ -135,27 +118,61 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
     void load();
   }, [load, dataVersion]);
 
-  const open = accounts.filter((a) => !a.closed);
-  const groupIds = new Set(groups.map((g) => g.id));
-  const ungrouped = open.filter((a) => !a.account_group_id || !groupIds.has(a.account_group_id));
-  const closed = accounts.filter((a) => a.closed);
-  const selected = accounts.find((a) => a.id === selectedId) || null;
-  const expenseCategories = useMemo(() => categories.filter((c) => !c.is_income && !c.hidden), [categories]);
-
-  function openManage(a: ManagedAccount) {
-    setSelectedId(a.id);
-    setEditName(a.name);
-    setEditOff(a.offbudget);
-    setConfirmKind(false);
-    setClosing(false);
-    setTransferTo('');
-    setTransferCat('');
+  const openAddSheet = useCallback(() => {
     setSheetError(null);
-    setLinkIssuer('');
-    setLinkKind('card');
-    setLinkLast4('');
-    setUnlinking(null);
-  }
+    setAddFieldError(null);
+    setAddOpen(true);
+  }, []);
+
+  // Desktop keyboard shortcuts: / focuses search, N opens Add account, E toggles edit mode.
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
+      if (addOpen || groupSheet || addingToGroup || (!wide && selectedId)) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        openAddSheet();
+      } else if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        onToggleEditing();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active, addOpen, groupSheet, addingToGroup, wide, selectedId, openAddSheet, onToggleEditing]);
+
+  const open = useMemo(() => accounts.filter((a) => !a.closed), [accounts]);
+  const closed = useMemo(() => accounts.filter((a) => a.closed), [accounts]);
+  const stats = useMemo(() => summarizeOpenAccounts(open), [open]);
+
+  const trimmedQuery = query.trim().toLowerCase();
+  const matchesQuery = useCallback(
+    (a: ManagedAccount) => {
+      if (!trimmedQuery) return true;
+      if (a.name.toLowerCase().includes(trimmedQuery)) return true;
+      const kind = a.offbudget ? 'tracking' : 'budget';
+      if (kind.includes(trimmedQuery)) return true;
+      return a.links.some((l) => l.label.toLowerCase().includes(trimmedQuery));
+    },
+    [trimmedQuery],
+  );
+
+  const filteredOpen = useMemo(() => open.filter(matchesQuery), [open, matchesQuery]);
+  const filteredClosed = useMemo(() => closed.filter(matchesQuery), [closed, matchesQuery]);
+  const groupIds = useMemo(() => new Set(groups.map((g) => g.id)), [groups]);
+  const ungrouped = useMemo(
+    () => filteredOpen.filter((a) => !a.account_group_id || !groupIds.has(a.account_group_id)),
+    [filteredOpen, groupIds],
+  );
+  const selected = useMemo(() => accounts.find((a) => a.id === selectedId) || null, [accounts, selectedId]);
 
   async function run(action: () => Promise<unknown>, success: string, after?: () => void) {
     setBusy(true);
@@ -178,10 +195,21 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
     e.preventDefault();
     const name = newName.trim();
     const balanceCents = newBalance.trim() ? parseAmountCents(newBalance) : 0;
-    if (!name) return setSheetError('Give the account a name.');
-    if (balanceCents === null) return setSheetError('Starting balance must be a number.');
+    if (!name) {
+      setAddFieldError({ field: 'name', text: 'Give the account a name.' });
+      return;
+    }
+    if (balanceCents === null) {
+      setAddFieldError({ field: 'balance', text: 'Starting balance must be a number.' });
+      return;
+    }
+    setAddFieldError(null);
     void run(
-      () => apiFetch('/api/accounts', { method: 'POST', body: JSON.stringify({ name, offbudget: newOff, initialBalance: balanceCents / 100, accountGroupId: newGroup || null }) }),
+      () =>
+        apiFetch('/api/accounts', {
+          method: 'POST',
+          body: JSON.stringify({ name, offbudget: newOff, initialBalance: balanceCents / 100, accountGroupId: newGroup || null }),
+        }),
       `Added "${name}"`,
       () => {
         setAddOpen(false);
@@ -190,22 +218,6 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
         setNewOff(false);
         setNewGroup('');
       },
-    );
-  }
-
-  function saveName() {
-    if (!selected) return;
-    const name = editName.trim();
-    if (!name || name === selected.name) return;
-    void run(() => apiFetch(`/api/accounts/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ name }) }), `Renamed to "${name}"`);
-  }
-
-  function moveToGroup(groupId: string) {
-    if (!selected) return;
-    const target = groups.find((g) => g.id === groupId);
-    void run(
-      () => apiFetch(`/api/accounts/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ accountGroupId: groupId || null }) }),
-      target ? `Moved ${selected.name} to ${target.name}` : `${selected.name} is no longer in a group`,
     );
   }
 
@@ -239,81 +251,89 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
     void run(() => apiFetch(`/api/accounts/groups/${g.id}`, { method: 'DELETE' }), `Deleted "${g.name}"`, () => setGroupSheet(null));
   }
 
-  function saveKind() {
-    if (!selected) return;
+  function moveAccountToGroup(accountId: string, groupId: string | null) {
+    const acc = open.find((a) => a.id === accountId);
+    if (!acc) return;
+    const currentGroupId = acc.account_group_id && groupIds.has(acc.account_group_id) ? acc.account_group_id : null;
+    if (currentGroupId === groupId) return;
+    const targetGroup = groupId ? groups.find((g) => g.id === groupId) : null;
     void run(
-      () => apiFetch(`/api/accounts/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ offbudget: editOff }) }),
-      `${selected.name} is now a ${editOff ? 'tracking' : 'budget'} account`,
-      () => setConfirmKind(false),
+      () => apiFetch(`/api/accounts/${accountId}`, { method: 'PATCH', body: JSON.stringify({ accountGroupId: groupId }) }),
+      targetGroup ? `Moved ${acc.name} to ${targetGroup.name}` : `${acc.name} is now ungrouped`,
     );
   }
 
-  const selectedBalance = selected?.workingBalance ?? 0;
-  const target = accounts.find((a) => a.id === transferTo);
-  const needsCategory = Boolean(selected && !selected.offbudget && target?.offbudget);
-  const canClose = selectedBalance === 0 || (Boolean(transferTo) && (!needsCategory || Boolean(transferCat)));
-
-  function closeAccount() {
-    if (!selected) return;
-    void run(
-      () =>
-        apiFetch(`/api/accounts/${selected.id}/close`, {
-          method: 'POST',
-          body: JSON.stringify(
-            selectedBalance !== 0 ? { transferAccountId: transferTo, ...(needsCategory ? { transferCategoryId: transferCat } : {}) } : {},
-          ),
-        }),
-      `Closed "${selected.name}"`,
-      () => setSelectedId(null),
-    );
-  }
-
-  function unlink(link: AccountLink) {
-    void run(() => apiFetch(`/api/accounts/links/${encodeURIComponent(link.fingerprint)}`, { method: 'DELETE' }), `Unlinked ${link.label}`, () => setUnlinking(null));
-  }
-
-  function addLink() {
-    if (!selected) return;
-    if (!linkIssuer.trim()) return setSheetError('Enter the bank, e.g. UOB.');
-    if (!/^\d{4}$/.test(linkLast4)) return setSheetError('Enter the last 4 digits.');
-    void run(
-      () =>
-        apiFetch(`/api/accounts/${selected.id}/links`, {
-          method: 'POST',
-          body: JSON.stringify({ issuer: linkIssuer.trim(), kind: linkKind, last4: linkLast4 }),
-        }),
-      `Linked ${linkIssuer.trim()} ••${linkLast4} to ${selected.name}`,
-      () => {
-        setLinkIssuer('');
-        setLinkLast4('');
-      },
-    );
-  }
-
-  function toggleAutoImport(on: boolean) {
-    if (!selected) return;
-    void run(
-      () => apiFetch(`/api/accounts/${selected.id}/prefs`, { method: 'PATCH', body: JSON.stringify({ autoImport: on }) }),
-      on ? `Emails for ${selected.name} will import automatically` : `Emails for ${selected.name} will wait for review`,
-    );
-  }
-
-  function reopenAccount() {
-    if (!selected) return;
-    void run(() => apiFetch(`/api/accounts/${selected.id}/reopen`, { method: 'POST' }), `Reopened "${selected.name}"`, () => setSelectedId(null));
-  }
+  const handlePanelSaved = useCallback(
+    async (message: string, closePanel?: boolean) => {
+      if (closePanel) setSelectedId(null);
+      onChanged(message);
+      await load();
+    },
+    [onChanged, load],
+  );
 
   const row = (a: ManagedAccount, i: number) => {
-    const bal = a.workingBalance ?? 0;
+    const displayCents = accountDisplayCents(a);
+    const actualCents = a.workingBalance ?? 0;
+    const isLinkedLive = a.linkedPortfolioValue !== undefined;
     const onHome = !hiddenHomeAccounts.includes(a.id);
+    const isSelected = selectedId === a.id;
+    const linkCount = a.links.filter((l) => l.kind !== 'alert').length || a.links.length;
+
+    const metaParts: string[] = [];
+    if (a.closed) {
+      metaParts.push('Closed');
+    } else {
+      if (editing) metaParts.push(onHome ? 'On Home' : 'Hidden from Home');
+      metaParts.push(a.offbudget ? 'Tracking' : 'Budget');
+      if (!editing && !onHome) metaParts.push('Hidden from Home');
+    }
+    if (isLinkedLive) {
+      metaParts.push(`Actual ${money(actualCents)}`);
+    }
+    if (a.linkedHoldings > 0) {
+      metaParts.push(`${a.linkedHoldings} holding${a.linkedHoldings === 1 ? '' : 's'}`);
+    }
+    if (linkCount > 0) {
+      metaParts.push(`${linkCount} linked`);
+    }
+
     return (
       <div
         key={a.id}
-        className="flex items-center"
-        style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)', opacity: a.closed ? 0.7 : 1 }}
+        draggable={wide && !a.closed && !busy}
+        onDragStart={(e) => {
+          if (!wide || a.closed) return;
+          setDraggingId(a.id);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', a.id);
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDropTarget(null);
+        }}
+        className={`group flex items-center px-4 transition-colors duration-150 ${isSelected ? '' : 'hover:bg-[var(--bg-hover)]'}`}
+        style={{
+          borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)',
+          opacity: draggingId === a.id ? 0.45 : a.closed ? 0.72 : 1,
+          backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
+        }}
       >
+        {wide && !a.closed && !editing && (
+          <span
+            aria-hidden="true"
+            title="Drag to another group"
+            className="-ml-1.5 mr-1 flex shrink-0 cursor-grab items-center opacity-0 transition-opacity duration-150 group-hover:opacity-60"
+            style={muted}
+          >
+            <GripVertical className="h-4 w-4" />
+          </span>
+        )}
         {!a.closed && (
-          <div inert={!editing} className={`flex shrink-0 overflow-hidden ${EDIT_MOTION} ${editing ? '-ml-2.5 mr-1 w-11 opacity-100' : 'ml-0 mr-0 w-0 opacity-0'}`}>
+          <div
+            inert={!editing}
+            className={`flex shrink-0 overflow-hidden ${EDIT_MOTION} ${editing ? '-ml-2.5 mr-1 w-11 opacity-100' : 'ml-0 mr-0 w-0 opacity-0'}`}
+          >
             <Checkbox
               checked={onHome}
               onCheckedChange={(checked) => onToggleHome(a.id, checked)}
@@ -324,153 +344,393 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
         )}
         <Button
           type="button"
-          onClick={() => (editing || a.closed ? openManage(a) : onOpenAccount(a.id))}
-          title={editing || a.closed ? undefined : `${a.name} transactions`}
+          onClick={() => (editing || a.closed ? setSelectedId(a.id) : onOpenAccount(a.id))}
+          title={editing || a.closed ? `Manage ${a.name}` : `${a.name} transactions`}
+          aria-current={isSelected ? 'true' : undefined}
           className="press flex min-w-0 flex-1 items-center gap-3 py-3 text-left"
         >
-          <Tile colorKey={a.name} label={a.name} size={40} />
+          <Tile colorKey={a.name} label={a.name} size={wide ? 36 : 40} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="line-clamp-2 text-body [overflow-wrap:anywhere]">{a.name}</span>
-            <span key={editing ? 'edit' : 'browse'} className="truncate text-caption motion-safe:animate-[tab-fade_200ms_ease]" style={{ color: 'var(--text-muted)' }}>
-              {/* Edit mode: the caption explains the checkbox beside it, so the page needs no hint line. */}
-              {editing && !a.closed ? (onHome ? 'On Home' : 'Hidden from Home') : a.closed ? 'Closed' : a.offbudget ? 'Tracking' : 'Budget'}
-              {!editing && !a.closed && !onHome && ' · hidden from Home'}
-              {!editing && a.links.length > 0 && ` · ${a.links.filter((l) => l.kind !== 'alert').length || a.links.length} linked`}
-              {!editing && a.linkedHoldings > 0 && (
-                <>
-                  {' · '}
-                  {a.linkedHoldings} holding{a.linkedHoldings === 1 ? '' : 's'} synced
-                </>
-              )}
+            <span className="sr-only">, </span>
+            <span
+              key={editing ? 'edit' : 'browse'}
+              className="truncate text-caption motion-safe:animate-[tab-fade_200ms_ease]"
+              style={muted}
+            >
+              {metaParts.join(' · ')}
             </span>
           </span>
-          <span className="text-body font-semibold tabular-nums" style={{ color: bal < 0 ? 'var(--negative)' : 'var(--text-primary)' }}>
-            {money(bal)}
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+          <span className="sr-only">, </span>
+          {!wide && (
+            <>
+              <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
+                {money(displayCents)}
+              </span>
+              {editing || a.closed ? (
+                <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" style={muted} />
+              ) : (
+                <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" style={muted} />
+              )}
+            </>
+          )}
         </Button>
+
+        {wide && (
+          <div className="ml-2 flex shrink-0 items-center gap-1.5">
+            {!a.closed && !editing && (
+              <div
+                className={`flex items-center gap-0.5 transition-opacity duration-150 ${
+                  isSelected ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                }`}
+              >
+                <Button
+                  type="button"
+                  onClick={() => onToggleHome(a.id, !onHome)}
+                  aria-label={onHome ? `Hide ${a.name} from Home` : `Show ${a.name} on Home`}
+                  title={onHome ? 'Hide from Home' : 'Show on Home'}
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-subtle)]"
+                  style={onHome ? muted : { color: 'var(--text-secondary)' }}
+                >
+                  {onHome ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => setSelectedId(isSelected ? null : a.id)}
+                  aria-label={`Manage ${a.name}`}
+                  title="Manage account"
+                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-subtle)]"
+                  style={isSelected ? { color: 'var(--accent-text)' } : muted}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
+            <span className="min-w-[6.5rem] text-right text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
+              {money(displayCents)}
+            </span>
+          </div>
+        )}
       </div>
     );
   };
 
-  const section = (title: string, list: ManagedAccount[], group?: AccountGroup) => (
-    <section key={group?.id ?? title} className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 px-1">
-        <div className="flex min-w-0 items-center gap-1">
-          <h2 className="truncate text-heading">{title}</h2>
-          {group && (
+  const section = (title: string, list: ManagedAccount[], opts?: { group?: AccountGroup; showTotal?: boolean; dropKey?: string }) => {
+    const group = opts?.group;
+    const showTotal = opts?.showTotal ?? true;
+    const dropKey = opts?.dropKey;
+    const totalCents = list.reduce((sum, a) => sum + accountDisplayCents(a), 0);
+    const isDropTarget = Boolean(dropKey && dropTarget === dropKey && draggingId);
+    const canDrop = Boolean(wide && dropKey);
+
+    return (
+      <section
+        key={group?.id ?? title}
+        className="flex flex-col gap-2"
+        onDragOver={
+          canDrop
+            ? (e) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dropTarget !== dropKey) setDropTarget(dropKey!);
+              }
+            : undefined
+        }
+        onDragLeave={
+          canDrop
+            ? (e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropTarget === dropKey) {
+                  setDropTarget(null);
+                }
+              }
+            : undefined
+        }
+        onDrop={
+          canDrop
+            ? (e) => {
+                e.preventDefault();
+                const id = e.dataTransfer.getData('text/plain') || draggingId;
+                setDropTarget(null);
+                setDraggingId(null);
+                if (id) moveAccountToGroup(id, group?.id ?? null);
+              }
+            : undefined
+        }
+      >
+        <div className={`group/header flex items-center justify-between gap-2 ${wide ? 'px-4' : 'px-1'}`}>
+          <div className="flex min-w-0 items-center gap-1">
+            <h2 className="truncate text-heading">{title}</h2>
+            {group && (
+              <Button
+                type="button"
+                inert={!editing && !wide}
+                onClick={() => openGroupSheet(group)}
+                aria-label={`Rename or delete ${group.name}`}
+                title="Rename or delete group"
+                className={`-my-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--bg-hover)] ${EDIT_MOTION} ${
+                  editing
+                    ? 'opacity-100'
+                    : wide
+                      ? 'opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100'
+                      : 'scale-75 opacity-0'
+                }`}
+                style={muted}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
+          {showTotal && (
+            <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: negColor(totalCents) ?? 'var(--text-muted)' }}>
+              {money(totalCents)}
+            </span>
+          )}
+        </div>
+        <div
+          className="flex flex-col overflow-hidden rounded-3xl border transition-colors duration-150"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: isDropTarget ? 'var(--accent-border)' : 'transparent',
+          }}
+        >
+          {list.length ? (
+            list.map(row)
+          ) : (
+            <div className="flex items-center justify-between gap-3 px-4 py-4">
+              <p className="text-body" style={muted}>
+                No accounts in this group yet.
+              </p>
+              {group && open.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setAddingToGroup(group)}
+                  className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl px-3 text-label"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add accounts</span>
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  };
+
+  const showSearch = wide || accounts.length >= 6 || query.length > 0;
+
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      {showSearch && (
+        <div className="relative min-w-[12rem] flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden="true" style={muted} />
+          <Input
+            ref={searchRef}
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={wide ? 'Filter accounts… (/)' : 'Filter accounts…'}
+            aria-label="Filter accounts"
+            className="h-11 rounded-2xl pl-10 pr-10"
+            style={{ backgroundColor: 'var(--bg-surface)' }}
+          />
+          {query && (
             <Button
               type="button"
-              inert={!editing}
-              onClick={() => openGroupSheet(group)}
-              aria-label={`Rename or delete ${group.name}`}
-              className={`-my-3 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${EDIT_MOTION} ${editing ? 'opacity-100' : 'scale-75 opacity-0'}`}
-              style={{ color: 'var(--text-muted)' }}
+              onClick={() => {
+                setQuery('');
+                searchRef.current?.focus();
+              }}
+              aria-label="Clear filter"
+              className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"
+              style={muted}
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" />
             </Button>
           )}
         </div>
-        <span className="shrink-0 text-body tabular-nums" style={{ color: 'var(--text-muted)' }}>
-          {money(list.reduce((sum, a) => sum + (a.workingBalance ?? 0), 0))}
-        </span>
-      </div>
-      <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-        {list.length ? (
-          list.map(row)
-        ) : (
-          <p className="py-4 text-body" style={{ color: 'var(--text-muted)' }}>
-            No accounts yet. Tap an account and choose this group to move it here.
-          </p>
-        )}
-      </div>
-    </section>
-  );
-
-  const groupSelect = (id: string, value: string, onChange: (v: string) => void) => (
-    <div>
-      <Label htmlFor={id} className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-        Group
-      </Label>
-      <Select
-        id={id}
-        value={value}
-        onValueChange={onChange}
-        placeholder="No group"
-        options={[{ value: '', label: 'No group' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]}
-      />
+      )}
+      {wide && (
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => openGroupSheet()}
+            className="flex h-11 items-center gap-1.5 rounded-2xl px-4 text-label"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add group</span>
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={openAddSheet}
+            className="flex h-11 items-center gap-1.5 rounded-2xl px-4 text-label"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add account</span>
+          </Button>
+        </div>
+      )}
     </div>
   );
 
-  return (
-    <Collapsible open={showClosed} onOpenChange={setShowClosed} className="flex flex-col gap-5">
+  const visibleGroups = groups
+    .map((g) => ({ g, list: filteredOpen.filter((a) => a.account_group_id === g.id) }))
+    .filter(({ list }) => (trimmedQuery ? list.length > 0 : editing || wide || list.length > 0));
+
+  const showUngrouped =
+    trimmedQuery ? ungrouped.length > 0 : ungrouped.length > 0 || groups.length === 0 || Boolean(draggingId);
+
+  const accountLists = (
+    <div className="flex min-w-0 flex-col gap-5">
+      {!wide && !loading && !error && open.length > 0 && (
+        <AccountsSummaryPanel stats={stats} baseCurrency={baseCurrency} openCount={open.length} compact />
+      )}
+
+      {!loading && !error && (showSearch || wide) && toolbar}
 
       {error && (
-        <p className="rounded-2xl p-4 text-body font-semibold" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
-          {error}
-        </p>
+        <Alert
+          variant="destructive"
+          className="flex items-center justify-between gap-3 rounded-2xl p-4"
+        >
+          <span className="min-w-0 text-body font-semibold">{error}</span>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setLoading(true);
+              void load();
+            }}
+            className="min-h-10 shrink-0 rounded-xl px-4 text-label"
+          >
+            Retry
+          </Button>
+        </Alert>
       )}
-      {loading && accounts.length === 0 && !error && (
-        <Skeleton className="h-48 rounded-3xl" aria-busy="true" />
-      )}
+
+      {loading && accounts.length === 0 && !error && <Skeleton className="h-48 rounded-3xl" aria-busy="true" />}
 
       {!loading && !error && (
         <>
-          {groups
-            .map((g) => ({ g, list: open.filter((a) => a.account_group_id === g.id) }))
-            .filter(({ list }) => editing || list.length > 0)
-            .map(({ g, list }) => section(g.name, list, g))}
-          {(ungrouped.length > 0 || groups.length === 0) && section(groups.length ? 'No group' : 'Accounts', ungrouped)}
-          <div className="flex">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setSheetError(null);
-                setAddOpen(true);
-              }}
-              className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-body"
-            >
-              <Plus className="h-4 w-4" />
-              Add account
-            </Button>
-            <div inert={!editing} className={`flex basis-0 overflow-hidden ${EDIT_MOTION} ${editing ? 'ml-2 grow opacity-100' : 'ml-0 grow-0 opacity-0'}`}>
-              <Button type="button" variant="secondary" onClick={() => openGroupSheet()} className="flex h-12 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl text-body">
+          {visibleGroups.map(({ g, list }) => section(g.name, list, { group: g, dropKey: g.id }))}
+          {showUngrouped &&
+            section(groups.length ? 'Ungrouped' : 'Accounts', ungrouped, {
+              dropKey: groups.length ? '__ungrouped__' : undefined,
+            })}
+
+          {trimmedQuery && visibleGroups.length === 0 && ungrouped.length === 0 && filteredClosed.length === 0 && (
+            <p className="py-8 text-center text-body" style={muted}>
+              No accounts match “{query.trim()}”.
+            </p>
+          )}
+
+          {!wide && (
+            <div className="flex">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={openAddSheet}
+                className="flex h-12 flex-1 items-center justify-center gap-2 rounded-2xl text-body"
+              >
                 <Plus className="h-4 w-4" />
-                Add group
+                Add account
               </Button>
+              <div inert={!editing} className={`flex basis-0 overflow-hidden ${EDIT_MOTION} ${editing ? 'ml-2 grow opacity-100' : 'ml-0 grow-0 opacity-0'}`}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => openGroupSheet()}
+                  className="flex h-12 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl text-body"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add group
+                </Button>
+              </div>
             </div>
-          </div>
-          {closed.length > 0 && (
+          )}
+
+          {filteredClosed.length > 0 && (
             <>
-              <CollapsibleTrigger className="self-center text-label" style={{ color: 'var(--accent-text)' }}>
-                {showClosed ? 'Hide closed accounts' : `Show ${closed.length} closed account${closed.length === 1 ? '' : 's'}`}
+              <CollapsibleTrigger
+                className="inline-flex min-h-11 items-center self-center rounded-xl px-4 text-label transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                {showClosed
+                  ? 'Hide closed accounts'
+                  : `Show ${filteredClosed.length} closed account${filteredClosed.length === 1 ? '' : 's'}`}
               </CollapsibleTrigger>
-              {showClosed && <CollapsibleContent asChild>{section('Closed', closed)}</CollapsibleContent>}
+              {showClosed && (
+                <CollapsibleContent asChild>
+                  {section('Closed', filteredClosed, { showTotal: false })}
+                </CollapsibleContent>
+              )}
             </>
           )}
         </>
       )}
+    </div>
+  );
 
+  const sheets = (
+    <>
       {/* ---------- Add account ---------- */}
-      <Sheet financialForm open={addOpen} dirty={newName !== '' || newBalance !== '' || newOff || newGroup !== ''} onClose={() => setAddOpen(false)} title="Add account" subtitle="Creates the account in Actual">
+      <Sheet
+        financialForm
+        open={addOpen}
+        dirty={newName !== '' || newBalance !== '' || newOff || newGroup !== ''}
+        onClose={() => setAddOpen(false)}
+        title="Add account"
+        subtitle="Creates the account in Actual"
+      >
         <form onSubmit={createAccount} className="flex flex-col gap-4">
           <div>
             <Label htmlFor="acc-name" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Name
             </Label>
-            <Input id="acc-name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Everyday Savings" maxLength={100} />
+            <Input
+              id="acc-name"
+              value={newName}
+              aria-invalid={addFieldError?.field === 'name' ? true : undefined}
+              aria-describedby={addFieldError?.field === 'name' ? 'acc-name-err' : undefined}
+              onChange={(e) => {
+                setNewName(e.target.value);
+                if (addFieldError?.field === 'name') setAddFieldError(null);
+              }}
+              placeholder="e.g. Everyday Savings"
+              maxLength={100}
+            />
+            {addFieldError?.field === 'name' && (
+              <p id="acc-name-err" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                {addFieldError.text}
+              </p>
+            )}
           </div>
           <div className="flex flex-col gap-2">
             <span className="text-label" style={{ color: 'var(--text-secondary)' }}>
               Type
             </span>
-            <Segmented value={newOff} onChange={setNewOff} label="Account type" />
-            <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
+            <AccountKindSegmented value={newOff} onChange={setNewOff} label="Account type" />
+            <p className="text-caption" style={muted}>
               {newOff ? KIND_HELP.tracking : KIND_HELP.budget}
             </p>
           </div>
-          {groups.length > 0 && groupSelect('acc-group', newGroup, setNewGroup)}
+          {groups.length > 0 && (
+            <div>
+              <Label htmlFor="acc-group" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                Group
+              </Label>
+              <Select
+                id="acc-group"
+                value={newGroup}
+                onValueChange={setNewGroup}
+                placeholder="Ungrouped"
+                options={[{ value: '', label: 'Ungrouped' }, ...groups.map((g) => ({ value: g.id, label: g.name }))]}
+              />
+            </div>
+          )}
           <div>
             <Label htmlFor="acc-balance" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Starting balance ({baseCurrency})
@@ -479,13 +739,24 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
               id="acc-balance"
               inputMode="text"
               value={newBalance}
-              onChange={(e) => setNewBalance(e.target.value)}
+              aria-invalid={addFieldError?.field === 'balance' ? true : undefined}
+              aria-describedby={addFieldError?.field === 'balance' ? 'acc-balance-err' : undefined}
+              onChange={(e) => {
+                setNewBalance(e.target.value);
+                if (addFieldError?.field === 'balance') setAddFieldError(null);
+              }}
               placeholder="0.00"
               className="tabular-nums"
             />
-            <p className="mt-1 text-caption" style={{ color: 'var(--text-muted)' }}>
-              Use a negative number for a credit card or loan you owe on.
-            </p>
+            {addFieldError?.field === 'balance' ? (
+              <p id="acc-balance-err" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                {addFieldError.text}
+              </p>
+            ) : (
+              <p className="mt-1 text-caption" style={muted}>
+                Use a negative number for a credit card or loan you owe on.
+              </p>
+            )}
           </div>
           {sheetError && (
             <Alert as="p" variant="destructive">
@@ -496,270 +767,6 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
             {busy ? 'Adding…' : 'Add account'}
           </Button>
         </form>
-      </Sheet>
-
-      {/* ---------- Manage account ---------- */}
-      <Sheet open={Boolean(selected)} dirty={Boolean(selected && (editName !== selected.name || editOff !== selected.offbudget || linkIssuer !== '' || linkLast4 !== '' || transferTo !== '' || transferCat !== ''))} onClose={() => setSelectedId(null)} title={selected?.name || 'Account'} subtitle={selected ? `Balance ${money(selectedBalance)}` : undefined}>
-        {selected && (
-          <div className="flex flex-col gap-5">
-            {selected.closed ? (
-              <div className="flex flex-col gap-3">
-                <p className="text-body" style={{ color: 'var(--text-secondary)' }}>
-                  This account is closed. Reopening brings it back into Actual with its history intact.
-                </p>
-                <Button type="button" disabled={busy} onClick={reopenAccount} variant="default" className="h-12 rounded-2xl text-body disabled:opacity-50">
-                  {busy ? 'Reopening…' : 'Reopen account'}
-                </Button>
-              </div>
-            ) : (
-              <>
-                {/* Rename */}
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="acc-edit-name" className="text-label" style={{ color: 'var(--text-secondary)' }}>
-                    Name
-                  </Label>
-                  <div className="flex gap-2">
-                    <Input id="acc-edit-name" value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={100} />
-                    <Button
-                      type="button"
-                      onClick={saveName}
-                      disabled={busy || !editName.trim() || editName.trim() === selected.name}
-                      variant="secondary" className="shrink-0 rounded-xl px-4 text-label disabled:opacity-40"
-                    >
-                      Save
-                    </Button>
-                  </div>
-                </div>
-
-                {groupSelect('acc-edit-group', selected.account_group_id || '', moveToGroup)}
-
-                {/* Budget vs tracking */}
-                <div className="flex flex-col gap-2">
-                  <span className="text-label" style={{ color: 'var(--text-secondary)' }}>
-                    Type
-                  </span>
-                  <Segmented
-                    value={editOff}
-                    onChange={(v) => {
-                      setEditOff(v);
-                      setConfirmKind(v !== selected.offbudget);
-                    }}
-                    label="Account type"
-                  />
-                  <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                    {editOff ? KIND_HELP.tracking : KIND_HELP.budget}
-                  </p>
-                  {confirmKind && (
-                    <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--warning-soft)' }}>
-                      <p className="flex gap-2 text-caption leading-relaxed" style={{ color: 'var(--warning)' }}>
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                        <span>
-                          {editOff
-                            ? 'Its past transactions will stop counting toward your budget, so spending in earlier months and your To budget amount will change.'
-                            : 'Its past transactions will start counting toward your budget. Uncategorized ones will need categories, and earlier months may change.'}{' '}
-                          Actual’s own app doesn’t offer this switch for existing accounts; closing this one and adding a new account is the cautious alternative.
-                        </span>
-                      </p>
-                      <div className="flex gap-2">
-                        <Button
-                          type="button"
-                          onClick={() => {
-                            setEditOff(selected.offbudget);
-                            setConfirmKind(false);
-                          }}
-                          variant="secondary" className="h-10 flex-1 rounded-xl text-label"
-                        >
-                          Cancel
-                        </Button>
-                        <Button type="button" disabled={busy} onClick={saveKind} variant="default" className="h-10 flex-1 rounded-xl text-label disabled:opacity-50">
-                          {busy ? 'Switching…' : `Make it ${editOff ? 'tracking' : 'budget'}`}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Email import: linked cards/accounts + auto-import */}
-                <div className="flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <div>
-                    <h3 className="text-heading">Email import</h3>
-                    <p className="mt-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
-                      Bank alerts from these go to {selected.name}. Kopi learns them the first time you review one.
-                    </p>
-                  </div>
-                  {selected.links.length === 0 ? (
-                    <p className="rounded-xl px-3 py-2.5 text-caption" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}>
-                      Nothing linked yet.
-                    </p>
-                  ) : (
-                    <div className="flex flex-col rounded-2xl px-3" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                      {selected.links.map((l, i) => (
-                        <div key={l.fingerprint} className="flex items-center gap-2.5 py-2.5" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
-                          <CreditCard className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                          <span className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-body">{l.label}</span>
-                            <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                              {l.kind === 'alert' ? 'Alert type' : l.source === 'manual' ? 'Added by you' : 'Learned from a review'}
-                              {l.conflicts > 0 ? ' · used for different accounts, always reviewed' : ''}
-                            </span>
-                          </span>
-                          <Button
-                            type="button"
-                            onClick={() => setUnlinking(l)}
-                            disabled={busy}
-                            aria-label={`Unlink ${l.label}`}
-                            className="flex h-9 w-9 items-center justify-center rounded-full"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            <X className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {unlinking && (
-                    <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--negative-soft)' }}>
-                      <p className="text-caption">Unlink {unlinking.label}? Future alerts will need to be reviewed to choose an account.</p>
-                      <div className="flex gap-2">
-                        <Button type="button" variant="secondary" disabled={busy} onClick={() => setUnlinking(null)} className="h-11 flex-1 rounded-xl text-label">Keep linked</Button>
-                        <Button type="button" disabled={busy} onClick={() => unlink(unlinking)} className="h-11 flex-1 rounded-xl text-label" style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}>Unlink card</Button>
-                      </div>
-                    </div>
-                  )}
-                  <div className="grid grid-cols-[1fr_auto_5.5rem] gap-2">
-                    <Input
-                      aria-label="Bank"
-                      list="known-issuers"
-                      value={linkIssuer}
-                      onChange={(e) => setLinkIssuer(e.target.value)}
-                      placeholder="Bank"
-                    />
-                    <datalist id="known-issuers">
-                      {KNOWN_ISSUERS.map((b) => (
-                        <option key={b} value={b} />
-                      ))}
-                    </datalist>
-                    <Select
-                      aria-label="Type"
-                      value={linkKind}
-                      onValueChange={setLinkKind}
-                      options={[
-                        { value: 'card', label: 'Card' },
-                        { value: 'account', label: 'Account' },
-                        { value: 'wallet', label: 'Wallet' },
-                      ]}
-                      className="w-auto"
-                    />
-                    <Input
-                      aria-label="Last 4 digits"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={linkLast4}
-                      onChange={(e) => setLinkLast4(e.target.value.replace(/\D/g, ''))}
-                      placeholder="1234"
-                      className="tabular-nums"
-                    />
-                  </div>
-                  <Button type="button" onClick={addLink} disabled={busy} variant="secondary" className="h-10 rounded-xl text-label disabled:opacity-50">
-                    Link card or account
-                  </Button>
-                  <Switch
-                    checked={selected.autoImport}
-                    onCheckedChange={toggleAutoImport}
-                    disabled={busy}
-                    className="flex items-center justify-between gap-3 rounded-2xl px-3 py-3 text-left"
-                    style={{ backgroundColor: 'var(--bg-subtle)' }}
-                  >
-                    <span className="flex flex-col">
-                      <span className="text-body font-semibold">Import automatically</span>
-                      <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                        Skip review when a linked card’s email is read cleanly. Foreign-currency and transfer emails still wait for you.
-                      </span>
-                    </span>
-                    <SwitchThumb className="shrink-0" />
-                  </Switch>
-                </div>
-
-                {/* Close */}
-                <div className="flex flex-col gap-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {!closing ? (
-                    <Button
-                      type="button"
-                      onClick={() => setClosing(true)}
-                      className="h-12 rounded-2xl text-body"
-                      style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
-                    >
-                      Close account…
-                    </Button>
-                  ) : (
-                    <>
-                      <h3 className="text-heading">Close {selected.name}</h3>
-                      <p className="text-caption leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                        Closed accounts keep their history but disappear from your lists. You can reopen it later.
-                      </p>
-                      {selected.linkedHoldings > 0 && (
-                        <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
-                          {selected.linkedHoldings} portfolio holding{selected.linkedHoldings === 1 ? ' syncs' : 's sync'} into this account. Unlink {selected.linkedHoldings === 1 ? 'it' : 'them'} in Invest so syncing doesn’t fail.
-                        </p>
-                      )}
-                      {selectedBalance !== 0 && (
-                        <>
-                          <div>
-                            <Label htmlFor="acc-transfer" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                              Move the remaining {money(selectedBalance)} to
-                            </Label>
-                            <Select
-                              id="acc-transfer"
-                              value={transferTo || null}
-                              onValueChange={setTransferTo}
-                              placeholder="Choose an account…"
-                              options={open
-                                .filter((a) => a.id !== selected.id)
-                                .map((a) => ({ value: a.id, label: a.name, hint: a.offbudget ? 'Tracking' : 'Budget' }))}
-                            />
-                          </div>
-                          {needsCategory && (
-                            <div>
-                              <Label htmlFor="acc-transfer-cat" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                                Category for money leaving the budget
-                              </Label>
-                              <Select
-                                id="acc-transfer-cat"
-                                value={transferCat || null}
-                                onValueChange={setTransferCat}
-                                placeholder="Choose a category…"
-                                options={expenseCategories.map((c) => ({ value: c.id, label: c.name }))}
-                              />
-                            </div>
-                          )}
-                        </>
-                      )}
-                      <div className="flex gap-2">
-                        <Button type="button" onClick={() => setClosing(false)} variant="secondary" className="h-12 flex-1 rounded-2xl text-body">
-                          Keep open
-                        </Button>
-                        <Button
-                          type="button"
-                          disabled={busy || !canClose}
-                          onClick={closeAccount}
-                          className="h-12 flex-1 rounded-2xl text-body disabled:opacity-40"
-                          style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}
-                        >
-                          {busy ? 'Closing…' : 'Close account'}
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              </>
-            )}
-            {sheetError && (
-              <Alert as="p" variant="destructive">
-                {sheetError}
-              </Alert>
-            )}
-          </div>
-        )}
       </Sheet>
 
       {/* ---------- New / edit group ---------- */}
@@ -805,7 +812,7 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
                   </Button>
                 ) : (
                   <>
-                    <p className="text-caption leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-caption leading-relaxed" style={muted}>
                       The accounts in “{groupSheet.group.name}” stay as they are and become ungrouped. Nothing else changes.
                     </p>
                     <div className="flex gap-2">
@@ -829,6 +836,76 @@ export function AccountsPage({ categories, baseCurrency, dataVersion, hiddenHome
           </form>
         )}
       </Sheet>
+
+      {/* ---------- Add multiple accounts to a group ---------- */}
+      {addingToGroup && (
+        <AddToGroupSheet
+          key={addingToGroup.id}
+          group={addingToGroup}
+          candidates={open.filter((a) => a.account_group_id !== addingToGroup.id)}
+          groups={groups}
+          baseCurrency={baseCurrency}
+          onClose={() => setAddingToGroup(null)}
+          onSaved={(msg) => handlePanelSaved(msg)}
+        />
+      )}
+
+      {/* ---------- Mobile manage sheet ---------- */}
+      {!wide && selected && (
+        <AccountManagePanel
+          key={selected.id}
+          account={selected}
+          openAccounts={open}
+          groups={groups}
+          categories={categories}
+          baseCurrency={baseCurrency}
+          onHome={!hiddenHomeAccounts.includes(selected.id)}
+          onToggleHome={onToggleHome}
+          onOpenTransactions={onOpenAccount}
+          onClose={() => setSelectedId(null)}
+          onSaved={handlePanelSaved}
+          onToast={onToast}
+        />
+      )}
+    </>
+  );
+
+  if (wide) {
+    return (
+      <Collapsible open={showClosed} onOpenChange={setShowClosed}>
+        <div className="grid grid-cols-[minmax(0,1fr)_24rem] items-start gap-8">
+          {accountLists}
+          <div className="sticky top-6">
+            {selected ? (
+              <AccountManagePanel
+                key={selected.id}
+                inline
+                account={selected}
+                openAccounts={open}
+                groups={groups}
+                categories={categories}
+                baseCurrency={baseCurrency}
+                onHome={!hiddenHomeAccounts.includes(selected.id)}
+                onToggleHome={onToggleHome}
+                onOpenTransactions={onOpenAccount}
+                onClose={() => setSelectedId(null)}
+                onSaved={handlePanelSaved}
+                onToast={onToast}
+              />
+            ) : (
+              <AccountsSummaryPanel stats={stats} baseCurrency={baseCurrency} openCount={open.length} />
+            )}
+          </div>
+        </div>
+        {sheets}
+      </Collapsible>
+    );
+  }
+
+  return (
+    <Collapsible open={showClosed} onOpenChange={setShowClosed}>
+      {accountLists}
+      {sheets}
     </Collapsible>
   );
 }
