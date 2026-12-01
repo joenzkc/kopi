@@ -288,15 +288,18 @@ export function AccountsPage({
       metaParts.push(a.offbudget ? 'Tracking' : 'Budget');
       if (!editing && !onHome) metaParts.push('Hidden from Home');
     }
-    if (isLinkedLive) {
-      metaParts.push(`Actual ${money(actualCents)}`);
-    }
     if (a.linkedHoldings > 0) {
       metaParts.push(`${a.linkedHoldings} holding${a.linkedHoldings === 1 ? '' : 's'}`);
     }
     if (linkCount > 0) {
-      metaParts.push(`${linkCount} linked`);
+      metaParts.push(`${linkCount} email link${linkCount === 1 ? '' : 's'}`);
     }
+
+    const balanceSub = isLinkedLive
+      ? Math.abs(displayCents - actualCents) < 100
+        ? 'Invest · synced'
+        : `Invest · Actual ${formatMoney(actualCents / 100, baseCurrency, !wide && Math.abs(actualCents) >= 1_000_000)}`
+      : null;
 
     return (
       <div
@@ -364,8 +367,15 @@ export function AccountsPage({
           <span className="sr-only">, </span>
           {!wide && (
             <>
-              <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
-                {money(displayCents)}
+              <span className="flex shrink-0 flex-col items-end">
+                <span className="text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
+                  {money(displayCents)}
+                </span>
+                {balanceSub && (
+                  <span className="text-caption tabular-nums" style={muted}>
+                    {balanceSub}
+                  </span>
+                )}
               </span>
               {editing || a.closed ? (
                 <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" style={muted} />
@@ -406,8 +416,15 @@ export function AccountsPage({
                 </Button>
               </div>
             )}
-            <span className="min-w-[6.5rem] text-right text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
-              {money(displayCents)}
+            <span className="flex min-w-[6.5rem] flex-col items-end text-right">
+              <span className="text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
+                {money(displayCents)}
+              </span>
+              {balanceSub && (
+                <span className="text-caption tabular-nums" style={muted}>
+                  {balanceSub}
+                </span>
+              )}
             </span>
           </div>
         )}

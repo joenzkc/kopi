@@ -278,7 +278,9 @@ export function AccountManagePanel({
   }
 
   const subtitle = isLinkedLive
-    ? `${money(displayBalance)} live · Actual ${money(actualBalance)}`
+    ? Math.abs(displayBalance - actualBalance) < 100
+      ? `Invest ${money(displayBalance)} · synced with Actual`
+      : `Invest ${money(displayBalance)} · Actual ${money(actualBalance)}`
     : `Balance ${money(actualBalance)}`;
 
   const linkCount = account.links.filter((l) => l.kind !== 'alert').length || account.links.length;
