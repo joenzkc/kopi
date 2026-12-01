@@ -658,6 +658,59 @@ overviewRoutes.patch('/budget/:month/categories/:categoryId', requireSession, as
   }
 });
 
+const batchBudgetSchema = z.object({
+  updates: z
+    .array(
+      z.object({
+        categoryId: z.string().min(1),
+        budgeted: z.number().int().min(-MAX_CENTS).max(MAX_CENTS),
+      }),
+    )
+    .min(1, 'No budget changes to save')
+    .max(500),
+});
+
+/** Saves multiple category budget amounts for a month in one request (used by Plan month / Copy last month). */
+overviewRoutes.post('/budget/:month/batch', requireSession, async (c) => {
+  const month = c.req.param('month');
+  if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400);
+
+  const body = await c.req.json().catch(() => null);
+  const parsed = batchBudgetSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Invalid budget updates' }, 400);
+
+  // Deduplicate by categoryId, keeping the last entry if repeated.
+  const desired = new Map<string, number>();
+  for (const item of parsed.data.updates) {
+    desired.set(item.categoryId, item.budgeted);
+  }
+
+  try {
+    const cats = await expenseCategoriesForMonth(month);
+    for (const categoryId of desired.keys()) {
+      if (!cats.has(categoryId)) {
+        return c.json({ error: 'One or more categories are not budgetable this month' }, 404);
+      }
+    }
+
+    const changes = [...desired.entries()].filter(([id, budgeted]) => budgeted !== cats.get(id)!.budgeted);
+    let updatedCount = 0;
+    for (const [categoryId, budgeted] of changes) {
+      try {
+        await actual.setCategoryBudget(month, categoryId, { budgeted });
+        updatedCount += 1;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Could not update budget in Actual';
+        const message = updatedCount > 0 ? `Saved ${updatedCount} of ${changes.length} categories before an error: ${reason}` : reason;
+        return c.json({ error: message, updatedCount }, 502);
+      }
+    }
+    return c.json({ ok: true, updatedCount });
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : 'Could not update budget in Actual' }, 502);
+  }
+});
+
 /**
  * Moves budgeted money between two categories, or between a category and "To budget" (null side).
  * Done as two awaited budget writes rather than actual-http-api's categorytransfers endpoint,

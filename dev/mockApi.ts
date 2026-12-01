@@ -102,9 +102,14 @@ const budgets = [{ id: 'sample-budget', cloudFileId: 'sample-budget', groupId: '
 const categories = [
   { id: 'sample-food', name: 'Food', group_id: 'sample-living' },
   { id: 'sample-transport', name: 'Transport', group_id: 'sample-living' },
+  { id: 'sample-utilities', name: 'Utilities', group_id: 'sample-living' },
   { id: 'sample-shopping', name: 'Shopping', group_id: 'sample-lifestyle' },
+  { id: 'sample-travel', name: 'Travel', group_id: 'sample-lifestyle' },
 ];
-const categoryGroups = [{ id: 'sample-living', name: 'Essentials', categories: categories.slice(0, 2) }, { id: 'sample-lifestyle', name: 'Lifestyle', categories: categories.slice(2) }];
+const categoryGroups = [
+  { id: 'sample-living', name: 'Essentials', categories: categories.slice(0, 3) },
+  { id: 'sample-lifestyle', name: 'Lifestyle', categories: categories.slice(3) },
+];
 const payees = [{ id: 'sample-kopi', name: 'Kopi', category: 'sample-food' }];
 let settings = {
   baseCurrency: 'SGD', budgetSyncId: 'sample-budget', appearance: DEFAULT_APPEARANCE,
@@ -112,6 +117,13 @@ let settings = {
 };
 const sampleNow = new Date();
 const sampleDate = sampleNow.getFullYear() + '-' + String(sampleNow.getMonth() + 1).padStart(2, '0') + '-' + String(sampleNow.getDate()).padStart(2, '0');
+const sampleMonth = sampleDate.slice(0, 7);
+function shiftSampleMonth(month: string, delta: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+const sampleAvailableMonths = [-3, -2, -1, 0, 1].map((d) => shiftSampleMonth(sampleMonth, d));
 const transactions = [{
   id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
   date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
@@ -120,20 +132,52 @@ const transactions = [{
 
 const budgetMonths = new Map<string, { toBudget: number; categories: Array<{ id: string; budgeted: number; spent: number; balance: number; carryover: boolean }> }>();
 function sampleBudget(month: string): BudgetMonthResponse {
-  if (!budgetMonths.has(month)) budgetMonths.set(month, { toBudget: 6970, categories: [
-    { id: 'sample-food', budgeted: 20000, spent: 39919, balance: -15202, carryover: false },
-    { id: 'sample-transport', budgeted: 12000, spent: 4230, balance: 7770, carryover: false },
-    { id: 'sample-shopping', budgeted: 30000, spent: 7500, balance: 22500, carryover: false },
-  ] });
+  if (!budgetMonths.has(month)) {
+    if (month > sampleMonth) {
+      // Fresh new month: nothing budgeted yet, one rollover balance, rest empty.
+      budgetMonths.set(month, {
+        toBudget: 120000,
+        categories: [
+          { id: 'sample-food', budgeted: 0, spent: 0, balance: 0, carryover: false },
+          { id: 'sample-transport', budgeted: 0, spent: 0, balance: 0, carryover: false },
+          { id: 'sample-utilities', budgeted: 0, spent: 0, balance: 0, carryover: false },
+          { id: 'sample-shopping', budgeted: 0, spent: 0, balance: 22500, carryover: false },
+          { id: 'sample-travel', budgeted: 0, spent: 0, balance: 0, carryover: false },
+        ],
+      });
+    } else if (month < sampleMonth) {
+      budgetMonths.set(month, {
+        toBudget: 0,
+        categories: [
+          { id: 'sample-food', budgeted: 35000, spent: 34200, balance: 800, carryover: false },
+          { id: 'sample-transport', budgeted: 12000, spent: 10850, balance: 1150, carryover: false },
+          { id: 'sample-utilities', budgeted: 15000, spent: 14600, balance: 400, carryover: false },
+          { id: 'sample-shopping', budgeted: 30000, spent: 21000, balance: 9000, carryover: false },
+          { id: 'sample-travel', budgeted: 10000, spent: 0, balance: 10000, carryover: false },
+        ],
+      });
+    } else {
+      budgetMonths.set(month, {
+        toBudget: 6970,
+        categories: [
+          { id: 'sample-food', budgeted: 20000, spent: 39919, balance: -15202, carryover: false },
+          { id: 'sample-transport', budgeted: 12000, spent: 4230, balance: 7770, carryover: false },
+          { id: 'sample-utilities', budgeted: 0, spent: 0, balance: 0, carryover: false },
+          { id: 'sample-shopping', budgeted: 30000, spent: 7500, balance: 22500, carryover: false },
+          { id: 'sample-travel', budgeted: 0, spent: 0, balance: 0, carryover: false },
+        ],
+      });
+    }
+  }
   const state = budgetMonths.get(month)!;
   const groups = categoryGroups.map((group) => {
     const rows = group.categories.map((category) => ({ ...state.categories.find((c) => c.id === category.id)!, name: category.name }));
     return { id: group.id, name: group.name, isIncome: false, received: 0, categories: rows,
       budgeted: rows.reduce((sum, c) => sum + c.budgeted, 0), spent: rows.reduce((sum, c) => sum + c.spent, 0), balance: rows.reduce((sum, c) => sum + c.balance, 0) };
   });
-  return { month, months: [], toBudget: state.toBudget, groups,
+  return { month, months: sampleAvailableMonths, toBudget: state.toBudget, groups,
     totalBudgeted: groups.reduce((sum, g) => sum + g.budgeted, 0), totalSpent: groups.reduce((sum, g) => sum + g.spent, 0),
-    totalBalance: groups.reduce((sum, g) => sum + g.balance, 0), totalIncome: 68970,
+    totalBalance: groups.reduce((sum, g) => sum + g.balance, 0), totalIncome: month > sampleMonth ? 0 : 68970,
     overspentCount: state.categories.filter((c) => c.balance < 0).length };
 }
 
@@ -149,12 +193,29 @@ function shellResponse(url: URL, init: RequestInit): Response {
     if (method === 'PATCH') settings = { ...settings, ...JSON.parse(String(init.body)) };
     return Response.json(settings);
   }
-  const budgetRoute = /^\/api\/budget\/(\d{4}-\d{2})\/(move|categories\/([^/]+))$/.exec(route);
+  const budgetRoute = /^\/api\/budget\/(\d{4}-\d{2})\/(move|batch|categories\/([^/]+))$/.exec(route);
   if (budgetRoute && (method === 'POST' || method === 'PATCH')) {
     const [, month, action, categoryId] = budgetRoute;
     sampleBudget(month);
     const state = budgetMonths.get(month)!;
     const body = JSON.parse(String(init.body));
+    if (action === 'batch' && method === 'POST') {
+      const updates: Array<{ categoryId: string; budgeted: number }> = Array.isArray(body.updates) ? body.updates : [];
+      if (!updates.length) return Response.json({ error: 'No budget changes to save.' }, { status: 400 });
+      let updatedCount = 0;
+      for (const item of updates) {
+        const category = state.categories.find((c) => c.id === item.categoryId);
+        if (!category || !Number.isSafeInteger(item.budgeted)) return Response.json({ error: 'Invalid budget update.' }, { status: 400 });
+        if (category.budgeted !== item.budgeted) {
+          const delta = item.budgeted - category.budgeted;
+          category.budgeted = item.budgeted;
+          category.balance += delta;
+          state.toBudget -= delta;
+          updatedCount += 1;
+        }
+      }
+      return Response.json({ ok: true, updatedCount });
+    }
     if (action === 'move' && method === 'POST') {
       const from = state.categories.find((c) => c.id === body.fromCategoryId);
       const to = state.categories.find((c) => c.id === body.toCategoryId);
@@ -202,7 +263,26 @@ function shellResponse(url: URL, init: RequestInit): Response {
   if (route === '/api/budget') {
     return Response.json(sampleBudget(url.searchParams.get('month') || sampleDate.slice(0, 7)));
   }
-  if (route === '/api/budget/history') return Response.json({ months: [], categories: {} });
+  if (route === '/api/budget/history') {
+    const end = url.searchParams.get('month') || sampleMonth;
+    const count = Math.min(12, Math.max(1, Number(url.searchParams.get('count')) || 6));
+    const wanted = Array.from({ length: count }, (_, i) => shiftSampleMonth(end, i - (count - 1)));
+    const months = wanted.filter((m) => sampleAvailableMonths.includes(m));
+    const histCats: Record<string, Array<{ budgeted: number; spent: number; balance: number } | null>> = {};
+    months.forEach((m, i) => {
+      for (const g of sampleBudget(m).groups) {
+        if (g.isIncome) continue;
+        for (const cat of g.categories) {
+          (histCats[cat.id] ??= Array.from({ length: months.length }, () => null))[i] = {
+            budgeted: cat.budgeted,
+            spent: cat.spent,
+            balance: cat.balance,
+          };
+        }
+      }
+    });
+    return Response.json({ months, categories: histCats });
+  }
   if (/^\/api\/budget\/[^/]+\/categories\/[^/]+\/transactions$/.test(route)) {
     const [, , , month, , categoryId] = route.split('/');
     return Response.json({ transactions: transactions.filter((t) => t.category === categoryId && t.date.startsWith(month)) });

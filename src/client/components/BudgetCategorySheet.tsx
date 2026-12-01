@@ -3,6 +3,7 @@ import { ArrowLeftRight, ChevronRight, PencilLine, Settings2 } from 'lucide-reac
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryPoint, BudgetMonthResponse, RecentTransaction } from '@shared/types';
 import { apiFetch, formatMoney } from '../lib/api';
 import { parseAmountCents } from '../lib/amount';
+import { centsToDraftInput, parseDraftCents, shiftMonth, shortMonth } from '../lib/budgetPlanning';
 import { Sheet } from './Sheet';
 import { ProgressBar, barColor, spentRatio } from './budget/ProgressBar';
 import { CategoryTransactions } from './budget/CategoryTransactions';
@@ -55,7 +56,7 @@ function BalanceRow({ label, value, negative = false }: { label: string; value: 
 
 export function BudgetCategorySheet({ budgetId, category, groupName, data, monthName, baseCurrency, accounts, categories, payees, onClose, onSaved, onTransactionChanged, inline, history }: BudgetCategorySheetProps) {
   const [view, setView] = useState<View>('overview');
-  const [budgetInput, setBudgetInput] = useState(() => category ? centsToInput(category.budgeted) : '');
+  const [budgetInput, setBudgetInput] = useState(() => category ? centsToDraftInput(category.budgeted) : '');
   const [nameInput, setNameInput] = useState(() => category?.name || '');
   const [carryover, setCarryover] = useState(() => category?.carryover || false);
   const [coverSource, setCoverSource] = useState('');
@@ -73,14 +74,45 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
   const otherGroups = useMemo(() => data.groups.filter((g) => !g.isIncome)
     .map((g) => ({ ...g, categories: g.categories.filter((c) => c.id !== category?.id) }))
     .filter((g) => g.categories.length), [data.groups, category?.id]);
+  const budgetSuggestions = useMemo(() => {
+    if (!history || history.months.length === 0) return [];
+    const expectedPrev = shiftMonth(data.month, -1);
+    const prevIdx = history.months.indexOf(expectedPrev);
+    const prevPoint = prevIdx >= 0 ? (history.points[prevIdx] ?? null) : null;
+    const priorPoints = history.months
+      .map((m, i) => (m < data.month ? (history.points[i] ?? null) : null))
+      .filter((p): p is NonNullable<typeof p> => p !== null)
+      .slice(-3);
+    const avgSpent = priorPoints.length > 0
+      ? Math.round(priorPoints.reduce((s, p) => s + p.spent, 0) / priorPoints.length)
+      : null;
+
+    const items: Array<{ label: string; cents: number }> = [];
+    const seen = new Set<number>();
+    const add = (label: string, cents: number | null | undefined) => {
+      if (cents === null || cents === undefined || cents <= 0 || seen.has(cents)) return;
+      seen.add(cents);
+      items.push({ label, cents });
+    };
+    const prevShort = shortMonth(expectedPrev);
+    if (prevPoint) {
+      add(`${prevShort} budget`, prevPoint.budgeted);
+      add(`Spent in ${prevShort}`, prevPoint.spent);
+    }
+    if (avgSpent && avgSpent > 0) {
+      add('3-mo avg', avgSpent);
+    }
+    return items;
+  }, [history, data.month]);
   if (!category) return null;
 
   const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
   const others = otherGroups.flatMap((g) => g.categories);
   const availableGroups = otherGroups.map((g) => ({ ...g, categories: g.categories.filter((c) => c.balance > 0) })).filter((g) => g.categories.length);
   const over = category.balance < 0;
+  const isEmptyCategory = category.budgeted === 0 && category.spent === 0 && category.balance === 0;
   const shortage = Math.max(0, -category.balance);
-  const newBudgeted = parseAmountCents(budgetInput);
+  const newBudgeted = parseDraftCents(budgetInput);
   const budgetDelta = newBudgeted === null ? 0 : newBudgeted - category.budgeted;
   const toBudgetAfter = data.toBudget - budgetDelta;
   const sourceCategory = others.find((c) => coverSource === 'category:' + c.id);
@@ -96,7 +128,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
   const moveTo = moveDir === 'in' ? category.name : otherName;
   const moveSourceBalance = moveDir === 'in' ? otherBalance : category.balance;
   const moveTargetBalance = moveDir === 'in' ? category.balance : otherBalance;
-  const dirty = view === 'budget' ? budgetInput !== centsToInput(category.budgeted)
+  const dirty = view === 'budget' ? budgetInput !== centsToDraftInput(category.budgeted)
     : view === 'settings' ? nameInput !== category.name || carryover !== category.carryover
     : view === 'cover' ? Boolean(coverSource) || coverInput !== initialCover.current
     : view === 'move' ? Boolean(moveInput || moveOther) : false;
@@ -107,7 +139,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
 
   function openView(next: View) {
     setError(null);
-    if (next === 'budget') setBudgetInput(centsToInput(category!.budgeted));
+    if (next === 'budget') setBudgetInput(centsToDraftInput(category!.budgeted));
     if (next === 'settings') { setNameInput(category!.name); setCarryover(category!.carryover); }
     if (next === 'cover') {
       setCoverSource('');
@@ -204,7 +236,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
         <span className="text-caption tabular-nums" style={muted}>{money(category.spent)} spent of {money(category.budgeted)} budgeted</span>
       </section>
       <div className="grid grid-cols-2 gap-2">
-        <Button type="button" variant="secondary" onClick={() => openView('budget')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><PencilLine className="h-4 w-4 shrink-0" />Change budget</Button>
+        <Button type="button" variant={isEmptyCategory ? 'default' : 'secondary'} onClick={() => openView('budget')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><PencilLine className="h-4 w-4 shrink-0" />{isEmptyCategory ? 'Set budget' : 'Change budget'}</Button>
         <Button type="button" variant="secondary" onClick={() => openView('move')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><ArrowLeftRight className="h-4 w-4 shrink-0" />Move money</Button>
       </div>
       {over && <Button type="button" onClick={() => openView('cover')} className="press -mt-3 flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label" style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}><span>Cover {money(shortage)} overspending</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
@@ -216,7 +248,43 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
     {view === 'budget' && <form id={formId} onSubmit={saveBudget}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <dl><BalanceRow label="Current budget" value={money(category.budgeted)} /></dl>
-        <div className="flex flex-col gap-2"><Label htmlFor="budget-amount" className="text-label" style={muted}>New budget</Label><AmountInput id="budget-amount" value={budgetInput} onChange={(value) => { setBudgetInput(value); setError(null); }} currency={baseCurrency} /></div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="budget-amount" className="text-label" style={muted}>New budget</Label>
+          <AmountInput id="budget-amount" value={budgetInput} onChange={(value) => { setBudgetInput(value); setError(null); }} currency={baseCurrency} />
+          {(budgetSuggestions.length > 0 || category.budgeted !== 0) && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {budgetSuggestions.map((s) => {
+                const active = newBudgeted === s.cents;
+                return (
+                  <Button
+                    key={s.label}
+                    type="button"
+                    onClick={() => { setBudgetInput(centsToDraftInput(s.cents)); setError(null); }}
+                    className="flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-caption font-semibold tabular-nums transition-colors"
+                    style={
+                      active
+                        ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
+                        : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }
+                    }
+                  >
+                    <span>{s.label}</span>
+                    <span>{money(s.cents)}</span>
+                  </Button>
+                );
+              })}
+              {category.budgeted !== 0 && newBudgeted !== 0 && (
+                <Button
+                  type="button"
+                  onClick={() => { setBudgetInput(''); setError(null); }}
+                  className="flex min-h-9 items-center rounded-xl px-3 text-caption font-semibold"
+                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                >
+                  Clear
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         {newBudgeted !== null && <section aria-label="Budget change" className="flex flex-col gap-3">
           <p className="text-body">{budgetDelta > 0 ? 'Add ' + money(budgetDelta) + ' to ' + category.name + '.' : budgetDelta < 0 ? 'Return ' + money(-budgetDelta) + ' to To budget.' : 'Enter the total you want budgeted for this month.'}</p>
           <dl className="flex flex-col gap-3"><BalanceRow label="To budget after saving" value={money(toBudgetAfter)} negative={toBudgetAfter < 0} /></dl>

@@ -18,7 +18,7 @@ export function normalizeBudgetMonth(raw: RawBudgetMonth, months: string[], fall
             name: cat.name,
             budgeted: cat.budgeted ?? 0,
             // Actual reports spending as a negative number; flip it so the UI can reason in "spent" terms.
-            spent: isIncome ? (cat.received ?? 0) : -(cat.spent ?? 0),
+            spent: isIncome ? (cat.received ?? 0) : (cat.spent ? -cat.spent : 0),
             balance,
             carryover: Boolean(cat.carryover),
           };

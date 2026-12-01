@@ -1,14 +1,16 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle, ChevronLeft, ChevronRight, PiggyBank, Plus, Repeat } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Copy, PiggyBank, Plus, Repeat, SlidersHorizontal } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import { buildBudgetReferences, shiftMonth, shortMonth } from '../lib/budgetPlanning';
 import { Tile } from '../components/Tile';
 import { BudgetCategorySheet } from '../components/BudgetCategorySheet';
 import { ProgressBar, barColor, spentRatio } from '../components/budget/ProgressBar';
 import { NewBudgetItemSheet, type NewBudgetItem } from '../components/budget/NewBudgetItemSheet';
+import { PlanMonthSheet } from '../components/budget/PlanMonthSheet';
 import { historyBarColor } from '../components/budget/CategoryHistory';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -38,20 +40,9 @@ export function currentMonthKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
-function shiftMonth(month: string, delta: number): string {
-  const [y, m] = month.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
 function monthLabel(month: string): string {
   const [y, m] = month.split('-').map(Number);
   return new Date(y, m - 1, 1).toLocaleDateString('en-SG', { month: 'long', year: 'numeric' });
-}
-
-function shortMonth(month: string): string {
-  const [y, m] = month.split('-').map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString('en-SG', { month: 'short' });
 }
 
 /** Slides a month in from the side it lies on: later months from the right, earlier from the left. Web Animations
@@ -80,11 +71,9 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
-  const [showEmpty, setShowEmpty] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState<NewBudgetItem | null>(null);
-  // Categories created here stay listed even while empty, so they don't vanish behind "Show empty".
-  const [keepVisible, setKeepVisible] = useState<ReadonlySet<string>>(() => new Set());
+  const [planningMode, setPlanningMode] = useState<'current' | 'copy-prev' | null>(null);
   // Wide screens: categories as a table with the selected one in a side panel, plus recent months' history.
   const wide = useMediaQuery(WIDE_QUERY);
   const [history, setHistory] = useState<BudgetHistoryResponse | null>(null);
@@ -100,6 +89,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const goToMonth = (next: string) => {
     if (next === month) return;
     monthDir.current = next > month ? 1 : -1;
+    setPlanningMode(null);
     setMonth(next);
   };
   useLayoutEffect(() => {
@@ -130,9 +120,9 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     return () => { loadSeq.current++; };
   }, [load, month, refreshTrigger, dataVersion]);
 
-  // Refetched whenever the month's data reloads, so edits show up in the history too.
+  // Refetched whenever the month's data reloads, so history charts and quick-budget suggestions stay current on phone and desktop.
   useEffect(() => {
-    if (!wide || !data) return;
+    if (!data) return;
     let cancelled = false;
     apiFetch<BudgetHistoryResponse>(`/api/budget/history?month=${data.month}&count=6`)
       .then((res) => {
@@ -144,7 +134,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     return () => {
       cancelled = true;
     };
-  }, [wide, data]);
+  }, [data]);
 
   useLayoutEffect(() => {
     if (!data || slidMonth.current === data.month) return;
@@ -157,6 +147,10 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const canNext = months.length === 0 || months.includes(shiftMonth(month, 1));
   const isCurrent = month === currentMonthKey();
 
+  // Ignore history still loading for the previous month: it must end at the month on screen.
+  const hist = data && history && history.months[history.months.length - 1] === data.month ? history : null;
+  const references = useMemo(() => buildBudgetReferences(data?.month ?? month, hist), [data?.month, month, hist]);
+
   const expenseGroups = useMemo(() => {
     if (!data) return [];
     return data.groups
@@ -166,22 +160,25 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         visible: g.categories.filter((c) => {
           if (filter === 'overspent') return c.balance < 0;
           if (filter === 'available') return c.balance > 0;
-          return showEmpty || !isEmpty(c) || keepVisible.has(c.id);
+          return true;
         }),
       }))
       // A group with no categories at all still shows under "All" so it can get its first one.
       .filter((g) => g.visible.length > 0 || (filter === 'all' && g.categories.length === 0));
-  }, [data, filter, showEmpty, keepVisible]);
+  }, [data, filter]);
+
+  const expenseCategories = useMemo(
+    () => (data ? data.groups.filter((g) => !g.isIncome).flatMap((g) => g.categories) : []),
+    [data],
+  );
+  const prevMonth = references.prevMonth;
+  const prevTotalBudgeted = useMemo(
+    () => expenseCategories.reduce((sum, c) => sum + Math.max(0, references.byCategory[c.id]?.prevBudgeted ?? 0), 0),
+    [expenseCategories, references.byCategory],
+  );
+  const isFreshMonth = Boolean(data && expenseCategories.length > 0 && data.totalBudgeted === 0);
 
   const groupOptions = useMemo(() => (data ? data.groups.filter((g) => !g.isIncome).map((g) => ({ id: g.id, name: g.name })) : []), [data]);
-
-  const emptyTotal = useMemo(
-    () =>
-      data
-        ? data.groups.filter((g) => !g.isIncome).reduce((s, g) => s + g.categories.filter((c) => isEmpty(c) && !keepVisible.has(c.id)).length, 0)
-        : 0,
-    [data, keepVisible],
-  );
   const incomeGroups = data?.groups.filter((g) => g.isIncome) ?? [];
 
   // Looked up from fresh data so the sheet reflects reloads while open.
@@ -210,11 +207,18 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
       setCreating(null);
       onToast(message, 'success', 'Budget updated');
       if (created.kind === 'category' && created.id) {
-        const id = created.id;
-        setKeepVisible((prev) => new Set(prev).add(id));
         // Open the new bucket so money can go into it straight away (shows once the reload lands).
-        setEditingId(id);
+        setEditingId(created.id);
       }
+      void load(month);
+    },
+    [load, month, onToast],
+  );
+
+  const handlePlanSaved = useCallback(
+    (message: string) => {
+      setPlanningMode(null);
+      onToast(message, 'success', 'Budget updated');
       void load(month);
     },
     [load, month, onToast],
@@ -301,13 +305,69 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
               {money(Math.abs(tb))}
             </span>
           </div>
+          {expenseCategories.length > 0 && !isFreshMonth && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setPlanningMode('current')}
+              className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-2xl px-3.5 text-label"
+            >
+              <SlidersHorizontal className="h-4 w-4 shrink-0" />
+              <span>Plan</span>
+            </Button>
+          )}
         </div>
-        <div className="flex flex-col gap-2">
-          <ProgressBar ratio={overallRatio} color={overallRatio >= 1 ? 'var(--negative)' : 'var(--budget-ok)'} label="Spent of budgeted this month" />
-          <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-            {money(data.totalSpent)} spent of {money(data.totalBudgeted)} budgeted
-          </span>
-        </div>
+        {isFreshMonth ? (
+          <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+            <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {data.totalSpent > 0
+                ? `${money(data.totalSpent)} spent · nothing budgeted for ${shortMonth(month)} yet`
+                : `Nothing budgeted for ${monthLabel(month)} yet`}
+            </span>
+            <div className="flex gap-2">
+              {prevMonth && prevTotalBudgeted > 0 ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="default"
+                    onClick={() => setPlanningMode('copy-prev')}
+                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
+                  >
+                    <Copy className="h-4 w-4 shrink-0" />
+                    <span>Copy {shortMonth(prevMonth)}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => setPlanningMode('current')}
+                    className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                    <span>Plan {shortMonth(month)}</span>
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  variant="default"
+                  onClick={() => setPlanningMode('current')}
+                  className="flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-label"
+                >
+                  <SlidersHorizontal className="h-4 w-4 shrink-0" />
+                  <span>Plan {monthLabel(month)}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            <ProgressBar ratio={overallRatio} color={overallRatio >= 1 ? 'var(--negative)' : 'var(--budget-ok)'} label="Spent of budgeted this month" />
+            <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {money(data.totalSpent)} spent of {money(data.totalBudgeted)} budgeted
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-3 gap-2">
           {[
             { label: 'Budgeted', value: data.totalBudgeted },
@@ -396,8 +456,18 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           </div>
           <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
             {g.visible.map((c, i) => {
+              const empty = isEmpty(c);
               const ratio = spentRatio(c.spent, c.balance);
               const over = c.balance < 0;
+              const ref = references.byCategory[c.id];
+              const emptyCaption = ref?.prevBudgeted && ref.prevBudgeted > 0
+                ? `Not budgeted · ${prevMonth ? shortMonth(prevMonth) : 'Last mo'} ${money(ref.prevBudgeted)}`
+                : ref?.prevSpent && ref.prevSpent > 0
+                  ? `Not budgeted · spent ${money(ref.prevSpent)} in ${prevMonth ? shortMonth(prevMonth) : 'last mo'}`
+                  : 'Not budgeted';
+              const activeCaption = c.budgeted === 0 && c.spent === 0 && c.balance > 0
+                ? `${money(c.balance)} carried over · not budgeted yet`
+                : `${money(c.spent)} spent · ${money(c.budgeted)} budgeted${over ? ' · overspent' : ''}`;
               return (
                 <Button
                   key={c.id}
@@ -407,7 +477,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                   style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}
                 >
                   <Tile colorKey={c.name} label={c.name} size={38} />
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className={`flex min-w-0 flex-1 flex-col ${empty ? 'gap-0.5' : 'gap-1.5'}`}>
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="flex min-w-0 items-center gap-1.5 truncate text-body">
                         <span className="truncate">{c.name}</span>
@@ -421,9 +491,9 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                         {over ? `−${money(-c.balance)}` : money(c.balance)}
                       </span>
                     </div>
-                    <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />
-                    <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {money(c.spent)} spent · {money(c.budgeted)} budgeted{over ? ' · overspent' : ''}
+                    {!empty && <ProgressBar ratio={ratio} color={barColor(c.balance, ratio)} label={`${c.name}: ${Math.round(ratio * 100)}% spent`} />}
+                    <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {empty ? emptyCaption : activeCaption}
                     </span>
                   </div>
                 </Button>
@@ -464,15 +534,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     </>
   );
 
-  const showEmptyToggle = (
-    <>
-      {filter === 'all' && emptyTotal > 0 && (
-        <Button type="button" onClick={() => setShowEmpty((v) => !v)} className="self-center text-label" style={{ color: 'var(--accent-text)' }}>
-          {showEmpty ? 'Hide empty categories' : `Show ${emptyTotal} empty categor${emptyTotal === 1 ? 'y' : 'ies'}`}
-        </Button>
-      )}
-    </>
-  );
+  const incomeRows = incomeGroups.flatMap((g) => g.categories).filter((c) => c.spent !== 0);
 
   const incomeSection = (
     <>
@@ -480,15 +542,13 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         <section className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between px-1">
             <h2 className="text-heading">Income</h2>
-            <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--positive)' }}>
+            <span className="text-body font-semibold tabular-nums" style={{ color: data.totalIncome > 0 ? 'var(--positive)' : 'var(--text-muted)' }}>
               {money(data.totalIncome)} received
             </span>
           </div>
-          <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-            {incomeGroups
-              .flatMap((g) => g.categories)
-              .filter((c) => showEmpty || c.spent !== 0)
-              .map((c, i) => (
+          {incomeRows.length > 0 && (
+            <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
+              {incomeRows.map((c, i) => (
                 <div key={c.id} className="flex items-center gap-3 py-3" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
                   <Tile colorKey={c.name} label={c.name} size={38} />
                   <span className="flex-1 truncate text-body">{c.name}</span>
@@ -497,7 +557,8 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
                   </span>
                 </div>
               ))}
-          </div>
+            </div>
+          )}
         </section>
       )}
     </>
@@ -517,10 +578,29 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     </>
   );
 
+  const planningSheet = (
+    <>
+      {planningMode && (
+        <PlanMonthSheet
+          key={`${data.month}:${planningMode}`}
+          data={data}
+          monthName={monthLabel(month)}
+          baseCurrency={baseCurrency}
+          references={references}
+          initialMode={planningMode}
+          onClose={() => setPlanningMode(null)}
+          onSaved={handlePlanSaved}
+          onPartialSave={() => void load(month)}
+        />
+      )}
+    </>
+  );
+
+  const categoryHistoryFor = (categoryId: string) =>
+    hist ? { months: hist.months, points: hist.months.map((_, i) => hist.categories[categoryId]?.[i] ?? null) } : undefined;
+
   if (wide) {
     const muted = { color: 'var(--text-muted)' };
-    // Ignore history still loading for the previous month: it must end at the month on screen.
-    const hist = history && history.months[history.months.length - 1] === data.month ? history : null;
     // Columns: category, budgeted, spent, balance, [bar when there's room], last 3 months.
     const cols =
       'grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_3.5rem] items-center gap-3 @min-[40rem]:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_5.5rem_6rem_3.5rem]';
@@ -640,7 +720,6 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
             </div>
           )}
           {addGroupButton}
-          {showEmptyToggle}
           {incomeSection}
           </div>
         </div>
@@ -650,7 +729,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
             <BudgetCategorySheet
               budgetId={budgetId}
               inline
-              history={hist ? { months: hist.months, points: hist.months.map((_, i) => hist.categories[editing.category.id]?.[i] ?? null) } : undefined}
+              history={categoryHistoryFor(editing.category.id)}
               key={editing.category.id}
               category={editing.category}
               groupName={editing.groupName}
@@ -663,7 +742,6 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
               onClose={closeEditor}
               onSaved={handleSaved}
               onTransactionChanged={onChanged}
-              
             />
           ) : (
             <div className="flex flex-col items-center gap-2 rounded-3xl border border-dashed px-6 py-12 text-center" style={{ borderColor: 'var(--border-strong)', color: 'var(--text-muted)' }}>
@@ -673,6 +751,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           )}
         </div>
         {creatingSheet}
+        {planningSheet}
       </div>
     );
   }
@@ -686,17 +765,17 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         {emptyMessage}
         {groupCards}
         {addGroupButton}
-        {showEmptyToggle}
         {incomeSection}
 
         <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
-          Tap a category to change its budget, move money or rename it. Changes save to Actual.
+          Tap Plan to budget the whole month at once, or tap any category to adjust it. Changes save to Actual.
         </p>
       </div>
 
       {editing && (
         <BudgetCategorySheet
           budgetId={budgetId}
+          history={categoryHistoryFor(editing.category.id)}
           key={editing.category.id}
           category={editing.category}
           groupName={editing.groupName}
@@ -713,6 +792,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
       )}
 
       {creatingSheet}
+      {planningSheet}
     </div>
   );
 }

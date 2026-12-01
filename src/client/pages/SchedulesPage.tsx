@@ -1,5 +1,6 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertDialog } from '@base-ui/react/alert-dialog';
 import {
   CalendarClock,
   CheckCircle2,
@@ -57,6 +58,8 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [hiddenBills, setHiddenBills] = useState<ReadonlySet<string>>(() => new Set());
+  const [deleteCandidate, setDeleteCandidate] = useState<EnrichedSchedule | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<'upcoming' | 'all' | 'completed'>('upcoming');
 
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -445,7 +448,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
                     </Button>
                     <Button
                       type="button"
-                      onClick={() => void handleDelete(s)}
+                      onClick={() => setDeleteCandidate(s)}
                       className="rounded-lg p-1.5 hover:opacity-80"
                       style={{ color: 'var(--negative)' }}
                       aria-label="Delete bill"
@@ -459,6 +462,38 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
           })}
         </Card>
       )}
+
+      <AlertDialog.Root open={deleteCandidate !== null} onOpenChange={(open) => { if (!open) setDeleteCandidate(null); }}>
+        <AlertDialog.Portal>
+          <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
+          <AlertDialog.Viewport className="sheet-discard-viewport">
+            <AlertDialog.Popup initialFocus={cancelDeleteRef} className="sheet-discard-popup">
+              <AlertDialog.Title className="text-heading">Delete bill?</AlertDialog.Title>
+              <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                Remove “{deleteCandidate?.name || deleteCandidate?.payeeName || 'Untitled bill'}” and its schedule? Past transactions are kept.
+              </AlertDialog.Description>
+              <div className="mt-5 flex gap-3">
+                <AlertDialog.Close render={<Button ref={cancelDeleteRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
+                  Cancel
+                </AlertDialog.Close>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-11 flex-1 rounded-xl px-3 text-label"
+                  style={{ color: 'var(--negative)' }}
+                  onClick={() => {
+                    if (!deleteCandidate) return;
+                    handleDelete(deleteCandidate);
+                    setDeleteCandidate(null);
+                  }}
+                >
+                  Delete bill
+                </Button>
+              </div>
+            </AlertDialog.Popup>
+          </AlertDialog.Viewport>
+        </AlertDialog.Portal>
+      </AlertDialog.Root>
 
       {/* Create / Edit bill Sheet */}
       <Sheet

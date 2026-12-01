@@ -69,18 +69,16 @@ export function CategoryTransactions({
     return [...map.entries()].map(([date, items]) => ({ date, items, total: items.reduce((s, t) => s + t.amount, 0) / 100 }));
   }, [txs]);
 
-  const total = (txs ?? []).reduce((s, t) => s + t.amount, 0) / 100;
-
   return (
     <section className="flex flex-col gap-1" aria-labelledby="category-tx-heading">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-col gap-1">
         <h3 id="category-tx-heading" className="text-label" style={muted}>
           {monthName} transactions
         </h3>
         {txs && txs.length > 0 && (
-          <span className="text-caption tabular-nums" style={muted}>
-            {txs.length} · {formatSignedMoney(total, baseCurrency)}
-          </span>
+          <p className="text-caption tabular-nums" style={muted}>
+            {txs.length} {txs.length === 1 ? 'transaction' : 'transactions'}
+          </p>
         )}
       </div>
 
