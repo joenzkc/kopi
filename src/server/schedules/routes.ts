@@ -4,6 +4,7 @@ import { requireApiKeyOrSession } from '../auth/service';
 import { localISODate } from '../dates';
 import { notifyScheduledPosted } from '../notifications/service';
 import { postedScheduleId, scheduleImportId } from './occurrence';
+import { getPaidScheduleTransactions, matchPaidScheduleTransactions } from './payments';
 import {
   deleteScheduleWatchState,
   recordSchedulePostNotified,
@@ -75,6 +76,7 @@ export async function getEnrichedSchedules(): Promise<EnrichedSchedule[]> {
 
   const accountMap = new Map(accounts.map((a) => [a.id, a.name]));
   const payeeMap = new Map(payees.map((p) => [p.id, p.name]));
+  const paid = await getPaidScheduleTransactions(schedules);
 
   const enriched: EnrichedSchedule[] = schedules.map((s) => {
     const amountCents = extractAmountCents(s.amount);
@@ -82,6 +84,8 @@ export async function getEnrichedSchedules(): Promise<EnrichedSchedule[]> {
     let status: EnrichedSchedule['status'] = 'upcoming';
     if (s.completed) {
       status = 'completed';
+    } else if (paid.has(s.id)) {
+      status = 'paid';
     } else if (daysUntilNext !== null && daysUntilNext < 0) {
       status = 'overdue';
     } else if (daysUntilNext !== null && daysUntilNext <= 7) {
@@ -202,8 +206,10 @@ scheduleRoutes.post('/:id/post-now', requireApiKeyOrSession('schedules:write'), 
   const target = schedules.find((s) => s.id === id);
   if (!target) return c.json({ error: 'Schedule not found' }, 404);
   if (!target.account) return c.json({ error: 'Schedule has no account assigned' }, 400);
+  if (target.completed) return c.json({ error: 'This bill is completed.' }, 409);
 
   const date = target.next_date || localISODate();
+  if (target.status === 'paid') return c.json({ ok: true, alreadyPosted: true, postedDate: date, amountCents: target.amountCents });
   const { syncId } = await actual.resolveBudgetSyncId();
   const importedId = scheduleImportId(id, date);
   const occurrence = syncId + ':' + importedId;
@@ -211,7 +217,8 @@ scheduleRoutes.post('/:id/post-now', requireApiKeyOrSession('schedules:write'), 
   postingOccurrences.add(occurrence);
   try {
     const transactions = await actual.getAccountTransactions(target.account, date, date);
-    const existing = transactions.find((tx) => tx.date === date && postedScheduleId(tx, schedules) === id);
+    const existing = matchPaidScheduleTransactions(schedules, transactions, date).get(id)
+      || transactions.find((tx) => tx.date === date && postedScheduleId(tx, schedules) === id);
     if (existing) return c.json({ ok: true, alreadyPosted: true, postedDate: date, amountCents: existing.amount });
     if ((await actual.resolveBudgetSyncId()).syncId !== syncId) return c.json({ error: 'Actual budget changed while posting the bill.' }, 409);
     await actual.addTransaction(target.account, {

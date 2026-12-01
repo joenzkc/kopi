@@ -64,7 +64,7 @@ overviewRoutes.get('/overview', requireSession, async (c) => {
     accounts = accts.filter((a) => !a.closed);
     accountGroups = groups;
     upcomingSchedules = scheds
-      .filter((s) => !s.completed && s.daysUntilNext !== null && s.daysUntilNext <= 14)
+      .filter((s) => !s.completed && s.status !== 'paid' && s.daysUntilNext !== null && s.daysUntilNext <= 14)
       .slice(0, 6);
     actualConnected = true;
   } catch (err) {

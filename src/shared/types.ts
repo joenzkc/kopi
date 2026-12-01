@@ -109,7 +109,7 @@ export interface EnrichedSchedule extends ActualSchedule {
   amountCents: number;
   recurrenceLabel: string;
   daysUntilNext: number | null;
-  status: 'overdue' | 'due_soon' | 'upcoming' | 'completed';
+  status: 'overdue' | 'due_soon' | 'upcoming' | 'paid' | 'completed';
   monthlyEquivalentCents: number;
 }
 

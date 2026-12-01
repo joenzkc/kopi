@@ -212,8 +212,8 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
       return;
     }
     try {
-      await apiFetch(`/api/schedules/${s.id}/post-now`, { method: 'POST' });
-      onToast(`Posted "${s.name || s.payeeName}" to Actual`);
+      const result = await apiFetch<{ alreadyPosted?: boolean }>(`/api/schedules/${s.id}/post-now`, { method: 'POST' });
+      onToast(result.alreadyPosted ? `"${s.name || s.payeeName}" is already paid` : `Posted "${s.name || s.payeeName}" to Actual`);
       await load();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to post transaction', 'error');
@@ -252,7 +252,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
   const list = (data?.schedules || []).filter((s) => {
     if (hiddenBills.has(s.id)) return false;
     if (tab === 'completed') return Boolean(s.completed);
-    if (tab === 'upcoming') return !s.completed && (s.daysUntilNext === null || s.daysUntilNext <= 31);
+    if (tab === 'upcoming') return !s.completed && s.status !== 'paid' && (s.daysUntilNext === null || s.daysUntilNext <= 31);
     return !s.completed;
   });
 
@@ -365,13 +365,15 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
       ) : (
         <Card className="divider-list overflow-hidden rounded-2xl">
           {list.map((s) => {
-            const due = formatDueBadge(s.daysUntilNext);
+            const due = s.status === 'paid' ? { text: 'Paid', tone: 'paid' } : formatDueBadge(s.daysUntilNext);
             const dueStyle =
-              due.tone === 'rose'
-                ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
-                : due.tone === 'amber'
-                  ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
-                  : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+              due.tone === 'paid'
+                ? { backgroundColor: 'var(--positive-soft)', color: 'var(--positive)' }
+                : due.tone === 'rose'
+                  ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
+                  : due.tone === 'amber'
+                    ? { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }
+                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
 
             return (
               <div key={s.id} className="p-4">
@@ -401,7 +403,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
                         <Repeat className="h-3 w-3" />
                         {s.recurrenceLabel}
                       </span>
-                      {s.next_date && <span>Next: {friendlyDate(s.next_date)}</span>}
+                      {s.next_date && <span>{s.status === 'paid' ? 'Paid occurrence' : 'Next'}: {friendlyDate(s.next_date)}</span>}
                       {s.accountName && <span>· {s.accountName}</span>}
                     </div>
                   </div>
@@ -422,7 +424,7 @@ export function SchedulesPage({ accounts, payees, baseCurrency, onToast, openReq
                     {s.payeeName ? `Payee: ${s.payeeName}` : 'No payee'}
                   </span>
                   <div className="flex items-center gap-1.5">
-                    {!s.completed && (
+                    {!s.completed && s.status !== 'paid' && (
                       <Button
                         type="button"
                         onClick={() => void handlePostNow(s)}
