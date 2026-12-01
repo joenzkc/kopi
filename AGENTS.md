@@ -9,3 +9,7 @@ Pick the part to bump by what changed for the person using Kopi. When unsure, bu
 - **Patch** (1.8.5 → 1.8.6) is the default. Use it for fixes, polish, animation, layout and copy changes, redesigns of an existing screen, and small additions to an existing screen (a new option, sheet, filter or swipe action).
 - **Minor** (1.8.6 → 1.9.0) is only for a new capability Kopi didn't have before: a new tab or page, a new integration, or a new kind of data it tracks (for example email import, bills, or RSU tracking). Expect this to happen rarely, not every few days.
 - **Major** (1.9.0 → 2.0.0) is for changes that need action from the person, such as re-running setup, signing in again on every device, or losing saved data.
+
+## Frontend UI
+
+For any frontend UI change, load and follow the `impeccable` and `frontend-design` skills (especially `impeccable/reference/operate.md` and `impeccable/reference/craft-floor.md`), run `impeccable detect --json --changed`, and visually inspect rendered screenshots at both desktop and mobile viewports before finishing.

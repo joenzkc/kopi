@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { accountDisplayCents, cleanLinkLabel, summarizeOpenAccounts, type ManagedAccount } from './accountsSummary';
+import { accountActualCents, accountInvestCents, cleanLinkLabel, summarizeOpenAccounts, type ManagedAccount } from './accountsSummary';
 
 const base = (overrides: Partial<ManagedAccount>): ManagedAccount => ({
   id: 'a1',
@@ -13,12 +13,14 @@ const base = (overrides: Partial<ManagedAccount>): ManagedAccount => ({
   ...overrides,
 });
 
-test('accountDisplayCents prefers linkedPortfolioValue when present', () => {
-  expect(accountDisplayCents(base({ workingBalance: 485025 }))).toBe(485025);
-  expect(accountDisplayCents(base({ workingBalance: 0, linkedPortfolioValue: 6280.12 }))).toBe(628012);
+test('accountActualCents uses Actual workingBalance while accountInvestCents returns live Invest cents', () => {
+  expect(accountActualCents(base({ workingBalance: 485025 }))).toBe(485025);
+  expect(accountActualCents(base({ workingBalance: 120000, linkedPortfolioValue: 6280.12 }))).toBe(120000);
+  expect(accountInvestCents(base({ workingBalance: 485025 }))).toBeNull();
+  expect(accountInvestCents(base({ workingBalance: 120000, linkedPortfolioValue: 6280.12 }))).toBe(628012);
 });
 
-test('summarizeOpenAccounts computes net worth, assets, debt, and budget/tracking totals', () => {
+test('summarizeOpenAccounts computes Actual totals matching rows plus liveNetWorthCents with Invest', () => {
   const stats = summarizeOpenAccounts([
     base({ id: 'bank', workingBalance: 500000 }),
     base({ id: 'card', workingBalance: -80000 }),
@@ -26,13 +28,14 @@ test('summarizeOpenAccounts computes net worth, assets, debt, and budget/trackin
     base({ id: 'cpf', offbudget: true, workingBalance: 1000000 }),
   ]);
   expect(stats).toEqual({
-    netWorthCents: 2048000,
-    assetsCents: 2128000,
+    actualTotalCents: 1420000,
+    liveNetWorthCents: 2048000,
+    assetsCents: 1500000,
     debtCents: -80000,
-    budgetCents: 420000,
-    budgetCount: 2,
-    trackingCents: 1628000,
-    trackingCount: 2,
+    onBudgetCents: 420000,
+    onBudgetCount: 2,
+    offBudgetCents: 1000000,
+    offBudgetCount: 2,
   });
 });
 

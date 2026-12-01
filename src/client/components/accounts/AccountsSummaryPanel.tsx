@@ -13,25 +13,30 @@ interface AccountsSummaryPanelProps {
 const muted = { color: 'var(--text-muted)' };
 
 /**
- * Accounts overview summary: net worth, assets vs debt, and budget vs tracking totals.
- * Uses flat hairline-divided rows (no nested cards) and respects hidden-values privacy mode
- * without leaking debt via red colour when values are masked.
+ * Accounts overview summary: Actual total balance (matching the rows and group totals),
+ * live Invest note when linked holdings differ, Assets/Debt, and On budget / Off budget split.
  */
 export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact = false }: AccountsSummaryPanelProps) {
   const { formatMoney, valuesHidden } = useFinancialValues();
   const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
   const compactMoney = (cents: number) => formatMoney(cents / 100, baseCurrency, Math.abs(cents) >= 10_000_000);
   const negColor = (cents: number) => (!valuesHidden && cents < 0 ? 'var(--negative)' : undefined);
+  const hasLiveDiff = Math.abs(stats.liveNetWorthCents - stats.actualTotalCents) >= 100;
 
   if (compact) {
     return (
       <Card as="section" variant="flat" aria-label="Accounts summary" className="flex flex-col gap-3 rounded-3xl p-5">
         <div className="flex items-baseline justify-between gap-3">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-label" style={muted}>Net worth</span>
-            <span className="text-title tabular-nums" style={{ color: negColor(stats.netWorthCents) }}>
-              {money(stats.netWorthCents)}
+            <span className="text-label" style={muted}>Actual total</span>
+            <span className="text-title tabular-nums" style={{ color: negColor(stats.actualTotalCents) }}>
+              {money(stats.actualTotalCents)}
             </span>
+            {hasLiveDiff && (
+              <span className="text-caption tabular-nums" style={muted}>
+                With live Invest {money(stats.liveNetWorthCents)}
+              </span>
+            )}
           </div>
           <span className="shrink-0 text-caption tabular-nums" style={muted}>
             {openCount} open
@@ -43,18 +48,18 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
         >
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-caption" style={muted}>
-              Budget · {stats.budgetCount}
+              On budget · {stats.onBudgetCount}
             </span>
-            <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.budgetCents) }}>
-              {compactMoney(stats.budgetCents)}
+            <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.onBudgetCents) }}>
+              {compactMoney(stats.onBudgetCents)}
             </span>
           </div>
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="text-caption" style={muted}>
-              Tracking · {stats.trackingCount}
+              Off budget · {stats.offBudgetCount}
             </span>
-            <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.trackingCents) }}>
-              {compactMoney(stats.trackingCents)}
+            <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.offBudgetCents) }}>
+              {compactMoney(stats.offBudgetCents)}
             </span>
           </div>
         </div>
@@ -65,12 +70,13 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
   return (
     <Card as="section" variant="flat" aria-label="Accounts summary" className="flex flex-col gap-5 rounded-3xl p-6">
       <div className="flex flex-col gap-1">
-        <span className="text-label" style={muted}>Net worth</span>
-        <span className="text-display tabular-nums" style={{ color: negColor(stats.netWorthCents) }}>
-          {money(stats.netWorthCents)}
+        <span className="text-label" style={muted}>Actual total</span>
+        <span className="text-display tabular-nums" style={{ color: negColor(stats.actualTotalCents) }}>
+          {money(stats.actualTotalCents)}
         </span>
         <span className="text-caption tabular-nums" style={muted}>
           {openCount} open account{openCount === 1 ? '' : 's'}
+          {hasLiveDiff ? ` · ${money(stats.liveNetWorthCents)} with live Invest` : ''}
         </span>
       </div>
 
@@ -90,18 +96,18 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
       <dl className="flex flex-col gap-2.5 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-body" style={muted}>
-            Budget <span className="text-caption tabular-nums">· {stats.budgetCount}</span>
+            On budget <span className="text-caption tabular-nums">· {stats.onBudgetCount}</span>
           </dt>
-          <dd className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.budgetCents) }}>
-            {money(stats.budgetCents)}
+          <dd className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.onBudgetCents) }}>
+            {money(stats.onBudgetCents)}
           </dd>
         </div>
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-body" style={muted}>
-            Tracking <span className="text-caption tabular-nums">· {stats.trackingCount}</span>
+            Off budget <span className="text-caption tabular-nums">· {stats.offBudgetCount}</span>
           </dt>
-          <dd className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.trackingCents) }}>
-            {money(stats.trackingCents)}
+          <dd className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.offBudgetCents) }}>
+            {money(stats.offBudgetCents)}
           </dd>
         </div>
       </dl>

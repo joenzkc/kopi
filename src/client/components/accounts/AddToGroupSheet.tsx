@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { apiFetch } from '../../lib/api';
 import { useFinancialValues } from '../../lib/valueVisibility';
-import { accountDisplayCents, type AccountGroup, type ManagedAccount } from '../../lib/accountsSummary';
+import { accountActualCents, type AccountGroup, type ManagedAccount } from '../../lib/accountsSummary';
 import { Sheet } from '../Sheet';
 import { Tile } from '../Tile';
 import { Button } from '@client/components/ui/button';
@@ -103,7 +103,7 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
           candidates.map((a, i) => {
             const checked = selected.has(a.id);
             const currentGroup = a.account_group_id ? groupNames.get(a.account_group_id) : null;
-            const cents = accountDisplayCents(a);
+            const cents = accountActualCents(a);
             return (
               <div
                 key={a.id}
@@ -122,7 +122,7 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
                 <div className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-body">{a.name}</span>
                   <span className="truncate text-caption" style={muted}>
-                    {a.offbudget ? 'Tracking' : 'Budget'}
+                    {a.offbudget ? 'Off budget' : 'On budget'}
                     {currentGroup ? ` · currently in ${currentGroup}` : ' · Ungrouped'}
                   </span>
                 </div>

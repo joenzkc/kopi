@@ -386,7 +386,7 @@ export function HomePage({
           const sub = linked
             ? `Actual ${formatWhole((acc.workingBalance ?? 0) / 100, cur)}`
             : acc.offbudget
-              ? 'Tracking'
+              ? 'Off budget'
               : (acc.unclearedBalance ?? 0) !== 0
                 ? `${formatMoney((acc.unclearedBalance ?? 0) / 100, cur)} uncleared`
                 : 'All cleared';

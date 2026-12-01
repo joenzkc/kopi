@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowUpRight, CreditCard, X } from 'lucide-react';
 import type { AccountLink, ActualCategory } from '@shared/types';
 import { apiFetch } from '../../lib/api';
 import { useFinancialValues } from '../../lib/valueVisibility';
-import { accountDisplayCents, cleanLinkLabel, type AccountGroup, type ManagedAccount } from '../../lib/accountsSummary';
+import { accountActualCents, accountInvestCents, cleanLinkLabel, type AccountGroup, type ManagedAccount } from '../../lib/accountsSummary';
 import { Sheet } from '../Sheet';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -32,22 +32,22 @@ export function AccountKindSegmented({
 }) {
   return (
     <RadioGroup
-      value={value ? 'tracking' : 'budget'}
-      onValueChange={(kind) => onChange(kind === 'tracking')}
+      value={value ? 'off-budget' : 'on-budget'}
+      onValueChange={(kind) => onChange(kind === 'off-budget')}
       aria-label={label}
       className="relative grid grid-cols-2 gap-1 rounded-2xl p-1"
       style={{ backgroundColor: 'var(--bg-subtle)' }}
     >
       <SegmentThumb index={value ? 1 : 0} />
       {[
-        { off: false, text: 'Budget' },
-        { off: true, text: 'Tracking' },
+        { off: false, text: 'On budget' },
+        { off: true, text: 'Off budget' },
       ].map((o) => {
         const on = value === o.off;
         return (
           <RadioGroupItem
             key={o.text}
-            value={o.off ? 'tracking' : 'budget'}
+            value={o.off ? 'off-budget' : 'on-budget'}
             className="relative h-10 rounded-xl text-label transition-colors duration-150"
             style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
           >
@@ -128,9 +128,8 @@ export function AccountManagePanel({
 
   const expenseCategories = useMemo(() => categories.filter((c) => !c.is_income && !c.hidden), [categories]);
 
-  const actualBalance = account.workingBalance ?? 0;
-  const displayBalance = accountDisplayCents(account);
-  const isLinkedLive = account.linkedPortfolioValue !== undefined;
+  const actualBalance = accountActualCents(account);
+  const investBalance = accountInvestCents(account);
 
   const trimmedName = editName.trim();
   const detailsDirty = trimmedName !== account.name || editGroup !== (account.account_group_id || '');
@@ -200,7 +199,7 @@ export function AccountManagePanel({
     if (busy) return;
     void runAction(
       () => apiFetch(`/api/accounts/${account.id}`, { method: 'PATCH', body: JSON.stringify({ offbudget: editOff }) }),
-      `${account.name} is now a ${editOff ? 'tracking' : 'budget'} account`,
+      `${account.name} is now ${editOff ? 'off budget' : 'on budget'}`,
       { after: () => setConfirmKind(false) },
     );
   }
@@ -277,10 +276,8 @@ export function AccountManagePanel({
     );
   }
 
-  const subtitle = isLinkedLive
-    ? Math.abs(displayBalance - actualBalance) < 100
-      ? `Invest ${money(displayBalance)} · synced with Actual`
-      : `Invest ${money(displayBalance)} · Actual ${money(actualBalance)}`
+  const subtitle = investBalance !== null
+    ? `Balance ${money(actualBalance)} · Invest ${money(investBalance)}`
     : `Balance ${money(actualBalance)}`;
 
   const linkCount = account.links.filter((l) => l.kind !== 'alert').length || account.links.length;
@@ -474,7 +471,7 @@ export function AccountManagePanel({
                       Cancel
                     </Button>
                     <Button type="button" disabled={busy} onClick={handleSaveKind} variant="default" className="h-10 flex-1 rounded-xl text-label disabled:opacity-50">
-                      {busy ? 'Switching…' : `Make it ${editOff ? 'tracking' : 'budget'}`}
+                      {busy ? 'Switching…' : `Make it ${editOff ? 'off budget' : 'on budget'}`}
                     </Button>
                   </div>
                 </div>
@@ -516,7 +513,7 @@ export function AccountManagePanel({
                           placeholder="Choose an account…"
                           options={openAccounts
                             .filter((a) => a.id !== account.id)
-                            .map((a) => ({ value: a.id, label: a.name, hint: a.offbudget ? 'Tracking' : 'Budget' }))}
+                            .map((a) => ({ value: a.id, label: a.name, hint: a.offbudget ? 'Off budget' : 'On budget' }))}
                         />
                       </div>
                       {needsCategory && (

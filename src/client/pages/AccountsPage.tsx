@@ -7,7 +7,8 @@ import { peekLaunchCache } from '../lib/launchCache';
 import { parseAmountCents } from '../lib/amount';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import {
-  accountDisplayCents,
+  accountActualCents,
+  accountInvestCents,
   summarizeOpenAccounts,
   type AccountGroup,
   type ManagedAccount,
@@ -158,7 +159,7 @@ export function AccountsPage({
     (a: ManagedAccount) => {
       if (!trimmedQuery) return true;
       if (a.name.toLowerCase().includes(trimmedQuery)) return true;
-      const kind = a.offbudget ? 'tracking' : 'budget';
+      const kind = a.offbudget ? 'off budget' : 'on budget';
       if (kind.includes(trimmedQuery)) return true;
       return a.links.some((l) => l.label.toLowerCase().includes(trimmedQuery));
     },
@@ -273,9 +274,8 @@ export function AccountsPage({
   );
 
   const row = (a: ManagedAccount, i: number) => {
-    const displayCents = accountDisplayCents(a);
-    const actualCents = a.workingBalance ?? 0;
-    const isLinkedLive = a.linkedPortfolioValue !== undefined;
+    const actualCents = accountActualCents(a);
+    const investCents = accountInvestCents(a);
     const onHome = !hiddenHomeAccounts.includes(a.id);
     const isSelected = selectedId === a.id;
     const linkCount = a.links.filter((l) => l.kind !== 'alert').length || a.links.length;
@@ -285,7 +285,7 @@ export function AccountsPage({
       metaParts.push('Closed');
     } else {
       if (editing) metaParts.push(onHome ? 'On Home' : 'Hidden from Home');
-      metaParts.push(a.offbudget ? 'Tracking' : 'Budget');
+      metaParts.push(a.offbudget ? 'Off budget' : 'On budget');
       if (!editing && !onHome) metaParts.push('Hidden from Home');
     }
     if (a.linkedHoldings > 0) {
@@ -295,10 +295,8 @@ export function AccountsPage({
       metaParts.push(`${linkCount} email link${linkCount === 1 ? '' : 's'}`);
     }
 
-    const balanceSub = isLinkedLive
-      ? Math.abs(displayCents - actualCents) < 100
-        ? 'Invest · synced'
-        : `Invest · Actual ${formatMoney(actualCents / 100, baseCurrency, !wide && Math.abs(actualCents) >= 1_000_000)}`
+    const balanceSub = investCents !== null
+      ? `Invest ${formatMoney(investCents / 100, baseCurrency, !wide && Math.abs(investCents) >= 1_000_000)}`
       : null;
 
     const canDrag = wide && !a.closed && !editing && groups.length > 0 && !busy;
@@ -370,8 +368,8 @@ export function AccountsPage({
           {!wide && (
             <>
               <span className="flex shrink-0 flex-col items-end">
-                <span className="text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
-                  {money(displayCents)}
+                <span className="text-body font-semibold tabular-nums" style={{ color: negColor(actualCents) }}>
+                  {money(actualCents)}
                 </span>
                 {balanceSub && (
                   <span className="text-caption tabular-nums" style={muted}>
@@ -419,8 +417,8 @@ export function AccountsPage({
               </div>
             )}
             <span className="flex min-w-[6.5rem] flex-col items-end text-right">
-              <span className="text-body font-semibold tabular-nums" style={{ color: negColor(displayCents) }}>
-                {money(displayCents)}
+              <span className="text-body font-semibold tabular-nums" style={{ color: negColor(actualCents) }}>
+                {money(actualCents)}
               </span>
               {balanceSub && (
                 <span className="text-caption tabular-nums" style={muted}>
@@ -438,7 +436,7 @@ export function AccountsPage({
     const group = opts?.group;
     const showTotal = opts?.showTotal ?? true;
     const dropKey = opts?.dropKey;
-    const totalCents = list.reduce((sum, a) => sum + accountDisplayCents(a), 0);
+    const totalCents = list.reduce((sum, a) => sum + accountActualCents(a), 0);
     const isDropTarget = Boolean(dropKey && dropTarget === dropKey && draggingId);
     const draggingAccount = draggingId ? open.find((a) => a.id === draggingId) : null;
     const draggingGroupKey = draggingAccount

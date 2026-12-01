@@ -136,9 +136,9 @@ accountRoutes.post('/:id/close', requireSession, async (c) => {
     if (!target || target.closed || target.id === id) {
       return c.json({ error: 'Pick a different open account to move the balance to.' }, 400);
     }
-    // Money leaving the budget (budget → tracking) needs a category so the budget stays balanced.
+    // Money leaving the budget (on budget → off budget) needs a category so the budget stays balanced.
     if (!account.offbudget && target.offbudget && !transferCategoryId) {
-      return c.json({ error: 'Moving money from a budget account to a tracking account needs a category.' }, 400);
+      return c.json({ error: 'Moving money from an on-budget account to an off-budget account needs a category.' }, 400);
     }
   }
 

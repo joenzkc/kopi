@@ -120,7 +120,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
             </span>
           </div>
           <Badge className="px-2.5 py-1 text-caption font-bold" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
-            {account.offbudget ? 'Tracking' : 'Budget'}
+            {account.offbudget ? 'Off budget' : 'On budget'}
           </Badge>
         </div>
         {/* Rows rather than tiles: full amounts don't fit three across in a phone-width column. */}
