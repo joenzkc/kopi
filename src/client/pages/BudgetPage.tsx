@@ -5,12 +5,14 @@ import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, Budget
 import { apiFetch } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
-import { buildBudgetReferences, shiftMonth, shortMonth } from '../lib/budgetPlanning';
+import { buildBudgetReferences, shiftMonth, shortMonth, type BudgetReferences } from '../lib/budgetPlanning';
 import { Tile } from '../components/Tile';
 import { BudgetCategorySheet } from '../components/BudgetCategorySheet';
 import { ProgressBar, barColor, spentRatio } from '../components/budget/ProgressBar';
 import { NewBudgetItemSheet, type NewBudgetItem } from '../components/budget/NewBudgetItemSheet';
 import { PlanMonthSheet } from '../components/budget/PlanMonthSheet';
+import { DesktopPlanWorkspace } from '../components/budget/DesktopPlanWorkspace';
+import { useMonthPlan, type MonthPlanState } from '../components/budget/useMonthPlan';
 import { historyBarColor } from '../components/budget/CategoryHistory';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -26,11 +28,41 @@ interface BudgetPageProps {
   accounts: ActualAccount[];
   categories: ActualCategory[];
   payees: ActualPayee[];
+  /** Whether the Budget tab is currently visible (gates workspace-level keyboard shortcuts). */
+  active?: boolean;
   /** A transaction was edited from a category sheet. */
   onChanged: (message: string) => void;
   refreshTrigger: number;
   dataVersion: number;
   onToast: (msg: string, tone?: 'success' | 'error', privateMessage?: string) => void;
+}
+
+/** Owns the active month-planning draft session across responsive desktop/mobile transitions. */
+function BudgetPlanController({
+  data,
+  references,
+  initialMode,
+  onDirtyChange,
+  onClose,
+  onSaved,
+  onPartialSave,
+  children,
+}: {
+  data: BudgetMonthResponse;
+  references: BudgetReferences;
+  initialMode: 'current' | 'copy-prev';
+  onDirtyChange: (dirty: boolean) => void;
+  onClose: () => void;
+  onSaved: (message: string) => void;
+  onPartialSave?: () => void;
+  children: (plan: MonthPlanState) => ReactNode;
+}) {
+  const plan = useMonthPlan({ data, references, initialMode, onClose, onSaved, onPartialSave });
+  useEffect(() => {
+    onDirtyChange(plan.hasChanges);
+    return () => onDirtyChange(false);
+  }, [onDirtyChange, plan.hasChanges]);
+  return <>{children(plan)}</>;
 }
 
 type Filter = 'all' | 'overspent' | 'available';
@@ -60,7 +92,7 @@ function isEmpty(c: BudgetCategory): boolean {
   return c.budgeted === 0 && c.spent === 0 && c.balance === 0;
 }
 
-export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payees, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
+export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payees, active = true, onChanged, refreshTrigger, dataVersion, onToast }: BudgetPageProps) {
   const { formatMoney } = useFinancialValues();
   const [month, setMonth] = useState(currentMonthKey);
   // After a cold start, open on this month as shown last time; load() replaces it moments later.
@@ -79,6 +111,19 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const [editingId, setEditingId] = useState<string | null>(null);
   const [creating, setCreating] = useState<NewBudgetItem | null>(null);
   const [planningMode, setPlanningMode] = useState<'current' | 'copy-prev' | null>(null);
+  const planButtonRef = useRef<HTMLButtonElement | null>(null);
+  const planDirtyRef = useRef(false);
+  const [pendingPlanAction, setPendingPlanAction] = useState<(() => void) | null>(null);
+  const handlePlanDirtyChange = useCallback((dirty: boolean) => {
+    planDirtyRef.current = dirty;
+  }, []);
+  const clearPendingPlanAction = useCallback(() => setPendingPlanAction(null), []);
+  const closePlanning = useCallback(() => {
+    setPlanningMode(null);
+    requestAnimationFrame(() => {
+      planButtonRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
   // Wide screens: categories as a table with the selected one in a side panel, plus recent months' history.
   const wide = useMediaQuery(WIDE_QUERY);
   const [history, setHistory] = useState<BudgetHistoryResponse | null>(null);
@@ -93,10 +138,17 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const slidMonth = useRef(month);
   const goToMonth = (next: string) => {
     if (next === month) return;
-    monthDir.current = next > month ? 1 : -1;
-    setPlanningMode(null);
-    setEditingId(null);
-    setMonth(next);
+    const perform = () => {
+      monthDir.current = next > month ? 1 : -1;
+      setPlanningMode(null);
+      setEditingId(null);
+      setMonth(next);
+    };
+    if (wide && planningMode && planDirtyRef.current) {
+      setPendingPlanAction(() => perform);
+      return;
+    }
+    perform();
   };
   useLayoutEffect(() => {
     if (monthDir.current) slideIn(labelRef.current, monthDir.current);
@@ -357,7 +409,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           <span>Copy {shortMonth(prevMonth)}</span>
         </Button>
       )}
-      <Button type="button" variant={canCopyPrev ? 'secondary' : 'default'} onClick={() => setPlanningMode('current')} className={freshButton}>
+      <Button ref={planButtonRef} type="button" variant={canCopyPrev ? 'secondary' : 'default'} onClick={() => setPlanningMode('current')} className={freshButton}>
         <SlidersHorizontal className="h-4 w-4 shrink-0" />
         <span>Plan {shortMonth(month)}</span>
       </Button>
@@ -380,6 +432,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           </div>
           {expenseCategories.length > 0 && !isFreshMonth && (
             <Button
+              ref={planButtonRef}
               type="button"
               variant="secondary"
               onClick={() => setPlanningMode('current')}
@@ -609,26 +662,94 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
     </>
   );
 
-  const planningSheet = (
-    <>
-      {planningMode && (
-        <PlanMonthSheet
-          key={`${data.month}:${planningMode}`}
+  const categoryHistoryFor = (categoryId: string) =>
+    hist ? { months: hist.months, points: hist.months.map((_, i) => hist.categories[categoryId]?.[i] ?? null) } : undefined;
+
+  const narrowBudgetContent = (
+    <div className="flex flex-col gap-5">
+      {monthNav}
+      <div ref={contentRef} className="flex flex-col gap-5" style={{ opacity: stale ? 0.55 : 1, pointerEvents: stale ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={stale || undefined}>
+        {summaryCard}
+        {overspentBanner}
+        {filterControl}
+        {emptyMessage}
+        {groupCards}
+        {addGroupButton}
+        {incomeSection}
+
+        <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
+          Tap Plan to budget the whole month at once, or tap any category to adjust it. Changes save to Actual.
+        </p>
+      </div>
+
+      {editing && (
+        <BudgetCategorySheet
+          budgetId={budgetId}
+          history={categoryHistoryFor(editing.category.id)}
+          key={editing.category.id}
+          category={editing.category}
+          groupName={editing.groupName}
           data={data}
           monthName={monthLabel(month)}
           baseCurrency={baseCurrency}
-          references={references}
-          initialMode={planningMode}
-          onClose={() => setPlanningMode(null)}
-          onSaved={handlePlanSaved}
-          onPartialSave={reloadAfterEdit}
+          accounts={accounts}
+          categories={categories}
+          payees={payees}
+          onClose={closeEditor}
+          onSaved={handleSaved}
+          onTransactionChanged={onChanged}
         />
       )}
-    </>
+
+      {creatingSheet}
+    </div>
   );
 
-  const categoryHistoryFor = (categoryId: string) =>
-    hist ? { months: hist.months, points: hist.months.map((_, i) => hist.categories[categoryId]?.[i] ?? null) } : undefined;
+  if (planningMode) {
+    return renderPage(
+      <BudgetPlanController
+        key={`${data.month}:${planningMode}`}
+        data={data}
+        references={references}
+        initialMode={planningMode}
+        onDirtyChange={handlePlanDirtyChange}
+        onClose={closePlanning}
+        onSaved={handlePlanSaved}
+        onPartialSave={reloadAfterEdit}
+      >
+        {(plan) =>
+          wide ? (
+            <DesktopPlanWorkspace
+              data={data}
+              monthName={monthLabel(month)}
+              baseCurrency={baseCurrency}
+              references={references}
+              history={hist}
+              plan={plan}
+              active={active}
+              monthNav={monthNav}
+              stale={stale}
+              pendingAction={pendingPlanAction}
+              onClearPendingAction={clearPendingPlanAction}
+              onClose={closePlanning}
+            />
+          ) : (
+            <>
+              {narrowBudgetContent}
+              <PlanMonthSheet
+                data={data}
+                monthName={monthLabel(month)}
+                baseCurrency={baseCurrency}
+                references={references}
+                plan={plan}
+                onClose={closePlanning}
+              />
+            </>
+          )
+        }
+      </BudgetPlanController>
+    );
+  }
 
   if (wide) {
     const muted = { color: 'var(--text-muted)' };
@@ -782,48 +903,8 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           )}
         </div>
         {creatingSheet}
-        {planningSheet}
       </div>
     );
   }
-  return renderPage(
-    <div className="flex flex-col gap-5">
-      {monthNav}
-      <div ref={contentRef} className="flex flex-col gap-5" style={{ opacity: stale ? 0.55 : 1, pointerEvents: stale ? 'none' : undefined, transition: 'opacity 150ms' }} aria-busy={stale || undefined}>
-        {summaryCard}
-        {overspentBanner}
-        {filterControl}
-        {emptyMessage}
-        {groupCards}
-        {addGroupButton}
-        {incomeSection}
-
-        <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
-          Tap Plan to budget the whole month at once, or tap any category to adjust it. Changes save to Actual.
-        </p>
-      </div>
-
-      {editing && (
-        <BudgetCategorySheet
-          budgetId={budgetId}
-          history={categoryHistoryFor(editing.category.id)}
-          key={editing.category.id}
-          category={editing.category}
-          groupName={editing.groupName}
-          data={data}
-          monthName={monthLabel(month)}
-          baseCurrency={baseCurrency}
-          accounts={accounts}
-          categories={categories}
-          payees={payees}
-          onClose={closeEditor}
-          onSaved={handleSaved}
-          onTransactionChanged={onChanged}
-        />
-      )}
-
-      {creatingSheet}
-      {planningSheet}
-    </div>
-  );
+  return renderPage(narrowBudgetContent);
 }

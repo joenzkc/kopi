@@ -8,6 +8,11 @@ import { Alert } from '@client/components/ui/alert';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { useOverlayHistory } from '../lib/overlayHistory';
 
+export interface SheetFooterActions {
+  /** Requests closing the sheet while respecting `dirty` and `dismissible` guards. */
+  requestClose: () => void;
+}
+
 interface SheetProps {
   open: boolean;
   onClose: () => void;
@@ -21,11 +26,63 @@ interface SheetProps {
   inline?: boolean;
   /** A stable top edge and keyboard-aware height for search-heavy forms. */
   layout?: 'content' | 'tall';
+  /** Modal width on md+ viewports; mobile (< 768px) always uses the full-width bottom sheet. */
+  size?: 'default' | 'wide';
   /** Stays above the scrolling body. */
   headerContent?: ReactNode;
-  /** Stays below the scrolling body, above the software keyboard. */
-  footer?: ReactNode;
+  /** Stays below the scrolling body, above the software keyboard. Accepts a render fn for guarded Cancel buttons. */
+  footer?: ReactNode | ((actions: SheetFooterActions) => ReactNode);
   children: ReactNode;
+}
+
+/** Floating confirmation dialog matching Sheet's discard prompt; reusable by inline desktop workflows. */
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  cancelLabel = 'Keep editing',
+  confirmLabel = 'Discard',
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  cancelLabel?: string;
+  confirmLabel?: string;
+  onConfirm: () => void;
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  return (
+    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
+        <AlertDialog.Viewport className="sheet-discard-viewport">
+          <AlertDialog.Popup initialFocus={cancelRef} className="sheet-discard-popup">
+            <AlertDialog.Title className="text-heading">{title}</AlertDialog.Title>
+            <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+              {description}
+            </AlertDialog.Description>
+            <div className="mt-5 flex gap-3">
+              <AlertDialog.Close render={<Button ref={cancelRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
+                {cancelLabel}
+              </AlertDialog.Close>
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-11 flex-1 rounded-xl px-3 text-label"
+                style={{ color: 'var(--negative)' }}
+                onClick={onConfirm}
+              >
+                {confirmLabel}
+              </Button>
+            </div>
+          </AlertDialog.Popup>
+        </AlertDialog.Viewport>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  );
 }
 
 /** Shared inline confirmation; keep the form mounted so keeping edits preserves its state. */
@@ -68,14 +125,27 @@ function HiddenForm({ children }: { children: ReactNode }) {
  * Bottom sheet on phones (swipe down or tap outside to dismiss), centred panel on desktop.
  * Base UI Drawer: modal focus trap, scroll lock, nested-sheet aware; motion lives in index.css (.sheet-*).
  */
-export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = false, dismissible = true, inline, layout = 'content', headerContent, footer, children }: SheetProps) {
+export function Sheet({
+  open,
+  onClose,
+  title,
+  subtitle,
+  financialForm,
+  dirty = false,
+  dismissible = true,
+  inline,
+  layout = 'content',
+  size = 'default',
+  headerContent,
+  footer,
+  children,
+}: SheetProps) {
   const { valuesHidden } = useFinancialValues();
   const popupRef = useRef<HTMLDivElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const KeyboardProvider = layout === 'tall' ? Drawer.VirtualKeyboardProvider : Fragment;
   const floatingDiscard = layout === 'tall' && !inline;
   const replaceForm = confirmDiscard && !floatingDiscard;
-  const keepEditingRef = useRef<HTMLButtonElement>(null);
 
   // Pages often mount a sheet already open (`{x && <Sheet open …/>}`) and unmount it on close.
   // The drawer only animates a closed→open change, so open one frame after mount, and on dismiss
@@ -114,6 +184,15 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
     }
   }
 
+  function requestClose() {
+    if (!dismissible) return;
+    if (dirty) {
+      setConfirmDiscard(true);
+      return;
+    }
+    dismiss();
+  }
+
   function finishDismiss() {
     if (!dismissing.current) return;
     dismissing.current = false;
@@ -141,6 +220,8 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
     setConfirmDiscard(false);
     return true;
   });
+
+  const resolvedFooter = typeof footer === 'function' ? footer({ requestClose }) : footer;
 
   const body = (
     <>
@@ -170,7 +251,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
           <Button
             type="button"
             disabled={!dismissible}
-            onClick={() => dirty ? setConfirmDiscard(true) : dismiss()}
+            onClick={requestClose}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
             style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
             aria-label="Close"
@@ -180,7 +261,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
         </div>
         {headerContent && <div hidden={replaceForm} className="sheet-header-content">{headerContent}</div>}
         <div className="sheet-body">{body}</div>
-        {footer && <div hidden={replaceForm} className="sheet-footer">{footer}</div>}
+        {resolvedFooter && <div hidden={replaceForm} className="sheet-footer">{resolvedFooter}</div>}
       </section>
     );
   }
@@ -213,6 +294,7 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
               initialFocus={(type) => (type === 'keyboard' ? true : popupRef.current)}
               className="sheet-popup"
               data-layout={layout}
+              data-size={size === 'wide' ? 'wide' : undefined}
             >
               <div aria-hidden="true" className="sheet-handle" />
               <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-2 md:pt-4" style={{ borderBottom: headerContent ? undefined : '1px solid var(--border-subtle)' }}>
@@ -244,33 +326,21 @@ export function Sheet({ open, onClose, title, subtitle, financialForm, dirty = f
               <Drawer.Content className="sheet-body">
                 {body}
               </Drawer.Content>
-              {footer && <div hidden={replaceForm} className="sheet-footer">{footer}</div>}
+              {resolvedFooter && <div hidden={replaceForm} className="sheet-footer">{resolvedFooter}</div>}
             </Drawer.Popup>
           </Drawer.Viewport>
         </Drawer.Portal>
       </KeyboardProvider>
       {floatingDiscard && (
-        <AlertDialog.Root open={confirmDiscard} onOpenChange={setConfirmDiscard}>
-          <AlertDialog.Portal>
-            <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
-            <AlertDialog.Viewport className="sheet-discard-viewport">
-              <AlertDialog.Popup initialFocus={keepEditingRef} className="sheet-discard-popup">
-                <AlertDialog.Title className="text-heading">Discard changes?</AlertDialog.Title>
-                <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                  Your changes haven’t been saved.
-                </AlertDialog.Description>
-                <div className="mt-5 flex gap-3">
-                  <AlertDialog.Close render={<Button ref={keepEditingRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
-                    Keep editing
-                  </AlertDialog.Close>
-                  <Button type="button" variant="secondary" className="min-h-11 flex-1 rounded-xl px-3 text-label" style={{ color: 'var(--negative)' }} onClick={dismiss}>
-                    Discard
-                  </Button>
-                </div>
-              </AlertDialog.Popup>
-            </AlertDialog.Viewport>
-          </AlertDialog.Portal>
-        </AlertDialog.Root>
+        <ConfirmDialog
+          open={confirmDiscard}
+          onOpenChange={setConfirmDiscard}
+          title="Discard changes?"
+          description="Your changes haven’t been saved."
+          cancelLabel="Keep editing"
+          confirmLabel="Discard"
+          onConfirm={dismiss}
+        />
       )}
     </Drawer.Root>
   );

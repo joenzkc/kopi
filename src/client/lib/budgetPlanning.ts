@@ -33,6 +33,47 @@ export function categoryCarryIn(category: Pick<BudgetCategory, 'budgeted' | 'spe
   return category.balance + category.spent - category.budgeted;
 }
 
+/** Live projected end-of-month balance given a draft budget amount in cents. */
+export function projectedCategoryBalance(
+  category: Pick<BudgetCategory, 'budgeted' | 'balance'>,
+  draftCents: number | null | undefined,
+): number {
+  const effective = draftCents === null || draftCents === undefined ? category.budgeted : draftCents;
+  return category.balance + (effective - category.budgeted);
+}
+
+export interface CategorySuggestion {
+  kind: 'cover' | 'prev-budgeted' | 'prev-spent' | 'avg-spent';
+  label: string;
+  cents: number;
+}
+
+/** Deduplicated quick-fill suggestions for one category (overspend cover, last month, 3-month avg). */
+export function buildCategorySuggestions(
+  category: Pick<BudgetCategory, 'budgeted' | 'balance'>,
+  ref: CategoryReference | undefined,
+  prevShort: string | null,
+  projectedBalance?: number,
+): CategorySuggestion[] {
+  const items: CategorySuggestion[] = [];
+  const seen = new Set<number>();
+  const add = (kind: CategorySuggestion['kind'], label: string, cents: number | null | undefined) => {
+    if (cents === null || cents === undefined || cents <= 0 || seen.has(cents)) return;
+    seen.add(cents);
+    items.push({ kind, label, cents });
+  };
+  const liveBalance = projectedBalance ?? category.balance;
+  if (liveBalance < 0) {
+    add('cover', 'Cover', category.budgeted - category.balance);
+  }
+  if (ref) {
+    add('prev-budgeted', prevShort ?? 'Last mo', ref.prevBudgeted);
+    add('prev-spent', `Spent ${prevShort ?? 'last'}`, ref.prevSpent);
+    add('avg-spent', '3-mo avg', ref.avgSpent);
+  }
+  return items;
+}
+
 export interface CategoryReference {
   prevMonth: string | null;
   prevBudgeted: number | null;
@@ -94,12 +135,16 @@ export function buildBudgetReferences(month: string, history: BudgetHistoryRespo
 
 export interface PlanSummary {
   parsedById: Record<string, number | null>;
+  projectedBalanceById: Record<string, number>;
   invalidIds: ReadonlySet<string>;
   changes: Array<{ categoryId: string; budgeted: number }>;
   totalBudgeted: number;
+  totalProjectedBalance: number;
   toBudget: number;
   unbudgetedCount: number;
+  overspentCount: number;
   groupTotals: Record<string, number>;
+  groupProjectedBalances: Record<string, number>;
 }
 
 /** Builds initial draft map from current month values, or prefilled from a fill mode. */
@@ -123,24 +168,35 @@ export function buildInitialDrafts(
   return drafts;
 }
 
-/** Live totals and diff for the mobile/desktop month planner. */
+/** Live totals, projected balances, and diff for the mobile/desktop month planner. */
 export function computePlanSummary(data: BudgetMonthResponse, drafts: Record<string, string>): PlanSummary {
   const parsedById: Record<string, number | null> = {};
+  const projectedBalanceById: Record<string, number> = {};
   const invalidIds = new Set<string>();
   const changes: Array<{ categoryId: string; budgeted: number }> = [];
   const groupTotals: Record<string, number> = {};
+  const groupProjectedBalances: Record<string, number> = {};
 
   let totalBudgeted = 0;
+  let totalProjectedBalance = 0;
   let delta = 0;
   let unbudgetedCount = 0;
+  let overspentCount = 0;
 
   for (const g of data.groups) {
     if (g.isIncome) continue;
     let groupTotal = 0;
+    let groupProjected = 0;
     for (const c of g.categories) {
       const raw = drafts[c.id] ?? centsToDraftInput(c.budgeted);
       const parsed = parseDraftCents(raw);
       parsedById[c.id] = parsed;
+      const projected = projectedCategoryBalance(c, parsed);
+      projectedBalanceById[c.id] = projected;
+      groupProjected += projected;
+      totalProjectedBalance += projected;
+      if (projected < 0) overspentCount += 1;
+
       if (parsed === null) {
         invalidIds.add(c.id);
         totalBudgeted += c.budgeted;
@@ -157,15 +213,20 @@ export function computePlanSummary(data: BudgetMonthResponse, drafts: Record<str
       }
     }
     groupTotals[g.id] = groupTotal;
+    groupProjectedBalances[g.id] = groupProjected;
   }
 
   return {
     parsedById,
+    projectedBalanceById,
     invalidIds,
     changes,
     totalBudgeted,
+    totalProjectedBalance,
     toBudget: data.toBudget - delta,
     unbudgetedCount,
+    overspentCount,
     groupTotals,
+    groupProjectedBalances,
   };
 }

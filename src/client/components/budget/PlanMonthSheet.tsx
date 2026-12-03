@@ -1,18 +1,16 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useId, useMemo, useRef, useState } from 'react';
 import { Copy, Ellipsis, Filter, Repeat, RotateCcw, Sparkles } from 'lucide-react';
 import type { BudgetCategory, BudgetMonthResponse } from '@shared/types';
-import { apiFetch } from '../../lib/api';
 import { useFinancialValues } from '../../lib/valueVisibility';
 import {
-  buildInitialDrafts,
+  buildCategorySuggestions,
   categoryCarryIn,
   centsToDraftInput,
-  computePlanSummary,
-  shortMonth,
   type BudgetReferences,
 } from '../../lib/budgetPlanning';
-import { Sheet } from '../Sheet';
+import { ConfirmDialog, Sheet, type SheetFooterActions } from '../Sheet';
 import { Tile } from '../Tile';
+import type { MonthPlanState } from './useMonthPlan';
 import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
 import { Alert } from '@client/components/ui/alert';
@@ -23,71 +21,61 @@ interface PlanMonthSheetProps {
   monthName: string;
   baseCurrency: string;
   references: BudgetReferences;
-  initialMode: 'current' | 'copy-prev';
+  plan: MonthPlanState;
   onClose: () => void;
-  onSaved: (message: string) => void;
-  onPartialSave?: () => void;
 }
 
 const muted = { color: 'var(--text-muted)' };
 
 /**
- * Rapid month-level budget planner built for phones (and keyboard-friendly on desktop).
- * Flat hairline-divided rows inside the sheet, live "To budget" pinned above, keyboard-pinned
- * quick-fill suggestions for the focused category, and one batch save to Actual.
+ * Rapid month-level budget planner for phones (< 768px) and medium screens (768–1279px).
+ * Desktop xl (1280px+) uses the inline DesktopPlanWorkspace directly on BudgetPage, sharing
+ * the same lifted MonthPlanState so resizing/zooming across 1280px preserves every draft.
  */
 export function PlanMonthSheet({
   data,
   monthName,
   baseCurrency,
   references,
-  initialMode,
+  plan,
   onClose,
-  onSaved,
-  onPartialSave,
 }: PlanMonthSheetProps) {
   const { formatMoney } = useFinancialValues();
   const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
   const compactMoney = (cents: number) => formatMoney(cents / 100, baseCurrency, Math.abs(cents) >= 1_000_000);
 
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => buildInitialDrafts(data, references, initialMode));
-  const [fillNotice, setFillNotice] = useState<string | null>(() =>
-    initialMode === 'copy-prev' && references.prevMonth ? `Prefilled from ${shortMonth(references.prevMonth)}` : null,
-  );
+  const {
+    drafts,
+    undoSnapshot,
+    busy,
+    error,
+    confirmZeroAll,
+    setConfirmZeroAll,
+    expenseGroups,
+    allExpenseCategories,
+    summary,
+    prevShort,
+    prevTotalBudgeted,
+    avgTotalSpent,
+    emptyWithPrevCount,
+    emptyWithPrevTotal,
+    firstInvalidId,
+    invalidMessage,
+    hasChanges,
+    setCategoryDraft,
+    revertCategory,
+    applyFill,
+    requestZeroAll,
+    undoLastFill,
+    save,
+  } = plan;
+
   // Snapshot category ids when toggling "Unbudgeted" on so rows don't vanish mid-typing.
   const [unbudgetedFilter, setUnbudgetedFilter] = useState<ReadonlySet<string> | null>(null);
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Track the last focused category without clearing on blur so keyboard Tab can reach the footer chips.
+  const [activeId, setActiveId] = useState<string | null>(null);
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
-
-  const expenseGroups = useMemo(
-    () => data.groups.filter((g) => !g.isIncome && g.categories.length > 0),
-    [data.groups],
-  );
-  const allExpenseCategories = useMemo(
-    () => expenseGroups.flatMap((g) => g.categories),
-    [expenseGroups],
-  );
-  const summary = useMemo(() => computePlanSummary(data, drafts), [data, drafts]);
-
-  const prevMonth = references.prevMonth;
-  const prevShort = prevMonth ? shortMonth(prevMonth) : null;
-
-  const { prevTotalBudgeted, avgTotalSpent, emptyWithPrevCount } = useMemo(() => {
-    let prevTotal = 0;
-    let avgTotal = 0;
-    let emptyPrev = 0;
-    for (const c of allExpenseCategories) {
-      const ref = references.byCategory[c.id];
-      const pb = ref?.prevBudgeted ?? 0;
-      const avg = ref?.avgSpent && ref.avgSpent > 0 ? ref.avgSpent : 0;
-      if (pb > 0) prevTotal += pb;
-      if (avg > 0) avgTotal += avg;
-      if ((summary.parsedById[c.id] ?? 0) === 0 && pb > 0) emptyPrev += 1;
-    }
-    return { prevTotalBudgeted: prevTotal, avgTotalSpent: avgTotal, emptyWithPrevCount: emptyPrev };
-  }, [allExpenseCategories, references.byCategory, summary.parsedById]);
+  const errorSummaryId = useId();
 
   const visibleGroups = useMemo(() => {
     if (!unbudgetedFilter) return expenseGroups;
@@ -101,81 +89,20 @@ export function PlanMonthSheet({
     [visibleGroups],
   );
 
-  const focusedCategory = useMemo(
-    () => (focusedId ? allExpenseCategories.find((c) => c.id === focusedId) ?? null : null),
-    [allExpenseCategories, focusedId],
+  const activeCategory = useMemo(
+    () => (activeId ? allExpenseCategories.find((c) => c.id === activeId) ?? null : null),
+    [allExpenseCategories, activeId],
   );
 
-  const focusedSuggestions = useMemo(() => {
-    if (!focusedCategory) return [];
-    const items: Array<{ label: string; cents: number }> = [];
-    const seen = new Set<number>();
-    const add = (label: string, cents: number | null | undefined) => {
-      if (cents === null || cents === undefined || cents <= 0 || seen.has(cents)) return;
-      seen.add(cents);
-      items.push({ label, cents });
-    };
-    if (focusedCategory.balance < 0) {
-      add('Cover', focusedCategory.budgeted - focusedCategory.balance);
-    }
-    const ref = references.byCategory[focusedCategory.id];
-    if (ref) {
-      add(prevShort ?? 'Last mo', ref.prevBudgeted);
-      add(`Spent ${prevShort ?? 'last'}`, ref.prevSpent);
-      add('3-mo avg', ref.avgSpent);
-    }
-    return items;
-  }, [focusedCategory, references.byCategory, prevShort]);
-
-  function setCategoryDraft(categoryId: string, value: string) {
-    setDrafts((prev) => ({ ...prev, [categoryId]: value }));
-    setError(null);
-  }
-
-  function applyFill(kind: 'copy-prev' | 'fill-empty-prev' | 'avg-spent' | 'reset' | 'zero-all') {
-    setError(null);
-    if (kind === 'reset') {
-      setDrafts(buildInitialDrafts(data, references, 'current'));
-      setFillNotice(null);
-      return;
-    }
-    if (kind === 'zero-all') {
-      const next: Record<string, string> = {};
-      for (const c of allExpenseCategories) next[c.id] = '';
-      setDrafts(next);
-      setFillNotice('Cleared all amounts to 0');
-      return;
-    }
-    if (kind === 'copy-prev') {
-      setDrafts(buildInitialDrafts(data, references, 'copy-prev'));
-      setFillNotice(prevShort ? `Filled from ${prevShort}` : 'Filled from last month');
-      return;
-    }
-    if (kind === 'fill-empty-prev') {
-      const next: Record<string, string> = { ...drafts };
-      let filled = 0;
-      for (const c of allExpenseCategories) {
-        const current = summary.parsedById[c.id] ?? c.budgeted;
-        const prev = references.byCategory[c.id]?.prevBudgeted;
-        if (current === 0 && prev && prev > 0) {
-          next[c.id] = centsToDraftInput(prev);
-          filled += 1;
-        }
-      }
-      setDrafts(next);
-      if (filled > 0) setFillNotice(`Filled ${filled} unbudgeted from ${prevShort ?? 'last month'}`);
-      return;
-    }
-    if (kind === 'avg-spent') {
-      const next: Record<string, string> = {};
-      for (const c of allExpenseCategories) {
-        const avg = references.byCategory[c.id]?.avgSpent;
-        next[c.id] = centsToDraftInput(avg && avg > 0 ? avg : 0);
-      }
-      setDrafts(next);
-      setFillNotice('Filled from 3-month average spent');
-    }
-  }
+  const activeSuggestions = useMemo(() => {
+    if (!activeCategory) return [];
+    return buildCategorySuggestions(
+      activeCategory,
+      references.byCategory[activeCategory.id],
+      prevShort,
+      summary.projectedBalanceById[activeCategory.id],
+    );
+  }, [activeCategory, prevShort, references.byCategory, summary.projectedBalanceById]);
 
   function toggleUnbudgetedFilter() {
     if (unbudgetedFilter) {
@@ -189,77 +116,83 @@ export function PlanMonthSheet({
     if (ids.size > 0) setUnbudgetedFilter(ids);
   }
 
-  function focusNext(currentId: string) {
+  function stepFocus(currentId: string, delta: 1 | -1) {
     const idx = visibleOrder.indexOf(currentId);
-    if (idx >= 0 && idx + 1 < visibleOrder.length) {
-      const nextInput = inputRefs.current[visibleOrder[idx + 1]];
+    const nextIdx = idx + delta;
+    if (idx >= 0 && nextIdx >= 0 && nextIdx < visibleOrder.length) {
+      const nextInput = inputRefs.current[visibleOrder[nextIdx]];
       if (nextInput) {
         nextInput.focus();
         nextInput.select();
         return;
       }
     }
-    inputRefs.current[currentId]?.blur();
+    if (delta === 1) inputRefs.current[currentId]?.blur();
   }
 
-  async function handleSave(event: React.FormEvent) {
-    event.preventDefault();
+  function revealAndFocusInvalid(id: string) {
+    if (!visibleOrder.includes(id)) {
+      setUnbudgetedFilter(null);
+      requestAnimationFrame(() => {
+        const el = inputRefs.current[id];
+        el?.focus();
+        el?.select();
+      });
+    } else {
+      const el = inputRefs.current[id];
+      el?.focus();
+      el?.select();
+    }
+  }
+
+  function triggerSave() {
     if (busy) return;
     if (summary.invalidIds.size > 0) {
-      setError('Fix the highlighted amounts before saving.');
-      const firstInvalid = visibleOrder.find((id) => summary.invalidIds.has(id));
-      if (firstInvalid) inputRefs.current[firstInvalid]?.focus();
+      void save(revealAndFocusInvalid);
       return;
     }
-    if (summary.changes.length === 0) {
-      onClose();
-      return;
-    }
+    if (!hasChanges) return;
+    void save(revealAndFocusInvalid);
+  }
 
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await apiFetch<{ ok: boolean; updatedCount?: number }>(
-        `/api/budget/${encodeURIComponent(data.month)}/batch`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ updates: summary.changes }),
-        },
-      );
-      const count = res.updatedCount ?? summary.changes.length;
-      onSaved(`Updated ${count} categor${count === 1 ? 'y' : 'ies'} for ${shortMonth(data.month)}`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not save budget changes.';
-      setError(msg);
-      if (msg.startsWith('Saved ')) onPartialSave?.();
-    } finally {
-      setBusy(false);
-    }
+  function handleSave(event: React.FormEvent) {
+    event.preventDefault();
+    triggerSave();
   }
 
   function referenceLine(c: BudgetCategory): { text: string; negative?: boolean } | null {
     const carryIn = categoryCarryIn(c);
     const ref = references.byCategory[c.id];
+    const projected = summary.projectedBalanceById[c.id] ?? c.balance;
+    const parsed = summary.parsedById[c.id];
+    const changed = parsed !== null && parsed !== c.budgeted;
     const parts: string[] = [];
 
-    if (c.balance < 0) {
-      parts.push(`${compactMoney(-c.balance)} over`);
+    if (projected < 0) {
+      parts.push(`${compactMoney(-projected)} over`);
+    } else if (changed && c.balance < 0) {
+      parts.push(`${compactMoney(projected)} left`);
     } else if (carryIn > 0) {
       parts.push(`+${compactMoney(carryIn)} carried`);
     } else if (carryIn < 0) {
       parts.push(`−${compactMoney(-carryIn)} carried`);
     }
 
+    // Keep current-month spending visible alongside prior-month reference when nothing else leads.
+    if (c.spent > 0 && projected >= 0 && parts.length === 0) {
+      parts.push(`${compactMoney(c.spent)} spent`);
+    }
+
     if (ref?.prevBudgeted && ref.prevBudgeted > 0) {
       parts.push(`${prevShort ?? 'Last'} ${compactMoney(ref.prevBudgeted)}`);
     } else if (ref?.avgSpent && ref.avgSpent > 0) {
       parts.push(`Avg ${compactMoney(ref.avgSpent)}`);
-    } else if (c.spent > 0) {
+    } else if (c.spent > 0 && parts.length === 0) {
       parts.push(`${compactMoney(c.spent)} spent`);
     }
 
     if (parts.length === 0) return null;
-    return { text: parts.join(' · '), negative: c.balance < 0 };
+    return { text: parts.join(' · '), negative: projected < 0 };
   }
 
   const quickFillMenuItems: MenuEntry[] = [];
@@ -273,9 +206,9 @@ export function PlanMonthSheet({
   }
   if (prevShort && emptyWithPrevCount > 0 && summary.totalBudgeted > 0) {
     quickFillMenuItems.push({
-      label: `Fill unbudgeted from ${prevShort}`,
+      label: `Fill ${emptyWithPrevCount} from ${prevShort}`,
       icon: <Sparkles />,
-      hint: `${emptyWithPrevCount}`,
+      hint: compactMoney(emptyWithPrevTotal),
       onSelect: () => applyFill('fill-empty-prev'),
     });
   }
@@ -301,7 +234,7 @@ export function PlanMonthSheet({
       label: 'Clear all to 0',
       destructive: true,
       disabled: summary.totalBudgeted === 0,
-      onSelect: () => applyFill('zero-all'),
+      onSelect: requestZeroAll,
     },
   );
 
@@ -313,13 +246,12 @@ export function PlanMonthSheet({
 
   const tb = summary.toBudget;
   const fullyBudgeted = tb === 0 && summary.totalBudgeted > 0;
-  const hasChanges = summary.changes.length > 0;
   const formId = `plan-month-${data.month}`;
 
   const headerContent = (
     <div className="flex min-w-0 flex-col gap-3 pt-1">
       <div className="flex items-end justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
+        <div className="flex min-w-0 flex-col" aria-live="polite" aria-atomic="true">
           <span
             className="text-caption"
             style={{ color: tb < 0 ? 'var(--negative)' : fullyBudgeted ? 'var(--positive)' : 'var(--text-muted)' }}
@@ -350,7 +282,7 @@ export function PlanMonthSheet({
         </div>
       </div>
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         {showPrimaryCopy && (
           <Button
             type="button"
@@ -372,7 +304,7 @@ export function PlanMonthSheet({
             className="flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label"
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span>Fill {emptyWithPrevCount} empty</span>
+            <span>Fill {emptyWithPrevCount} from {prevShort}</span>
           </Button>
         )}
         <Menu
@@ -396,7 +328,7 @@ export function PlanMonthSheet({
             disabled={busy}
             aria-pressed={Boolean(unbudgetedFilter)}
             onClick={toggleUnbudgetedFilter}
-            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label transition-colors"
+            className="ml-auto flex min-h-10 items-center gap-1.5 rounded-xl px-3 text-label tabular-nums transition-colors"
             style={
               unbudgetedFilter
                 ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
@@ -404,50 +336,104 @@ export function PlanMonthSheet({
             }
           >
             <Filter className="h-3.5 w-3.5 shrink-0" />
-            <span>{unbudgetedFilter ? 'Unbudgeted' : `Unbudgeted · ${summary.unbudgetedCount}`}</span>
+            <span>
+              {summary.unbudgetedCount > 0 ? `Unbudgeted · ${summary.unbudgetedCount}` : 'Unbudgeted'}
+            </span>
           </Button>
         )}
       </div>
+
+      {/* Pinned undo banner — stays visible even while scrolled down */}
+      {undoSnapshot && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex min-w-0 items-center justify-between gap-3 rounded-2xl py-1 pl-3.5 pr-1.5"
+          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+        >
+          <span className="min-w-0 truncate text-caption font-semibold">{undoSnapshot.notice}</span>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={undoLastFill}
+            className="min-h-8 shrink-0 rounded-xl px-2.5 text-caption font-semibold"
+            style={{ color: 'var(--accent-text)' }}
+          >
+            Undo
+          </Button>
+        </div>
+      )}
     </div>
   );
 
-  const focusedParsed = focusedCategory ? summary.parsedById[focusedCategory.id] : null;
-  const showFocusedAccessory = Boolean(
-    focusedCategory && (focusedSuggestions.length > 0 || (focusedParsed !== null && focusedParsed !== 0)),
+  const activeParsed = activeCategory ? summary.parsedById[activeCategory.id] : null;
+  const activeProjected = activeCategory
+    ? (summary.projectedBalanceById[activeCategory.id] ?? activeCategory.balance)
+    : 0;
+  const activeChanged = Boolean(activeCategory && activeParsed !== null && activeParsed !== activeCategory.budgeted);
+  const activeInvalid = Boolean(activeCategory && summary.invalidIds.has(activeCategory.id));
+  const showActiveAccessory = Boolean(
+    activeCategory && (activeSuggestions.length > 0 || activeChanged || activeInvalid || (activeParsed !== null && activeParsed !== 0)),
   );
 
-  const footer = (
+  const renderFooter = ({ requestClose }: SheetFooterActions) => (
     <div className="flex min-w-0 flex-col gap-2.5">
-      {showFocusedAccessory && focusedCategory && (
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      {/* Touch/phone quick-fill strip — stays mounted across blur so Tab can reach it, with trailing scroll fade */}
+      {showActiveAccessory && activeCategory && (
+        <div
+          aria-label={`Quick fill for ${activeCategory.name}`}
+          className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 pr-5 md:hidden"
+          style={{
+            WebkitMaskImage: 'linear-gradient(to right, black 88%, transparent)',
+            maskImage: 'linear-gradient(to right, black 88%, transparent)',
+          }}
+        >
           <span className="shrink-0 text-caption font-semibold" style={muted}>
-            {focusedCategory.name}:
+            {activeCategory.name}:
           </span>
-          {focusedSuggestions.map((s) => {
-            const active = focusedParsed === s.cents;
+          {activeSuggestions.map((s) => {
+            const isMatch = activeParsed === s.cents;
+            const isCover = s.kind === 'cover' && activeProjected < 0;
+            const chipStyle = isMatch && activeChanged
+              ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
+              : isCover
+                ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
+                : isMatch
+                  ? { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)', boxShadow: 'inset 0 0 0 1px var(--border-strong)' }
+                  : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' };
             return (
               <Button
-                key={s.label}
+                key={s.kind}
                 type="button"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setCategoryDraft(focusedCategory.id, centsToDraftInput(s.cents))}
+                disabled={busy}
+                onClick={() => setCategoryDraft(activeCategory.id, centsToDraftInput(s.cents))}
                 className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-caption font-semibold tabular-nums transition-colors"
-                style={
-                  active
-                    ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
-                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }
-                }
+                style={chipStyle}
               >
                 <span>{s.label}</span>
-                <span style={{ color: active ? 'var(--accent-text)' : 'var(--text-muted)' }}>{compactMoney(s.cents)}</span>
+                <span style={{ color: isMatch && activeChanged ? 'var(--accent-text)' : isCover ? 'var(--negative)' : 'var(--text-muted)' }}>
+                  {compactMoney(s.cents)}
+                </span>
               </Button>
             );
           })}
-          {focusedParsed !== null && focusedParsed !== 0 && (
+          {(activeChanged || activeInvalid) && (
             <Button
               type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => setCategoryDraft(focusedCategory.id, '')}
+              disabled={busy}
+              onClick={() => revertCategory(activeCategory.id)}
+              className="flex min-h-9 shrink-0 items-center gap-1 rounded-xl px-2.5 text-caption font-semibold"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Revert</span>
+            </Button>
+          )}
+          {activeParsed !== null && activeParsed !== 0 && (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => setCategoryDraft(activeCategory.id, '')}
               className="flex min-h-9 shrink-0 items-center rounded-xl px-2.5 text-caption font-semibold"
               style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
             >
@@ -456,19 +442,39 @@ export function PlanMonthSheet({
           )}
         </div>
       )}
-      {error && <Alert as="p" variant="destructive">{error}</Alert>}
-      {!error && summary.invalidIds.size > 0 && (
-        <p className="text-caption" style={{ color: 'var(--negative)' }}>
-          Check {summary.invalidIds.size === 1 ? 'the highlighted amount' : `${summary.invalidIds.size} highlighted amounts`}.
-        </p>
+      {error && (
+        <Alert id={errorSummaryId} as="p" variant="destructive">
+          {error}
+        </Alert>
       )}
-      {!error && summary.invalidIds.size === 0 && tb < 0 && (
+      {!error && invalidMessage && (
+        <div id={errorSummaryId} role="alert" className="flex items-center justify-between gap-2 text-caption" style={{ color: 'var(--negative)' }}>
+          <span className="min-w-0">{invalidMessage}</span>
+          {firstInvalidId && !visibleOrder.includes(firstInvalidId) && (
+            <Button
+              type="button"
+              onClick={() => revealAndFocusInvalid(firstInvalidId)}
+              className="min-h-0 min-w-0 shrink-0 rounded-md px-1.5 py-0.5 text-caption font-semibold underline"
+              style={{ color: 'var(--negative)' }}
+            >
+              Show
+            </Button>
+          )}
+        </div>
+      )}
+      {!error && !invalidMessage && tb < 0 && (
         <p className="text-caption tabular-nums" style={{ color: 'var(--warning)' }}>
           Overbudgeted by {money(-tb)}. You can still save and adjust later.
         </p>
       )}
       <div className="flex gap-3">
-        <Button type="button" variant="secondary" disabled={busy} onClick={onClose} className="min-h-12 rounded-2xl px-5 text-body">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={busy}
+          onClick={requestClose}
+          className="min-h-12 rounded-2xl px-5 text-body"
+        >
           Cancel
         </Button>
         <Button
@@ -489,124 +495,183 @@ export function PlanMonthSheet({
   );
 
   return (
-    <Sheet
-      open
-      financialForm
-      layout="tall"
-      dirty={hasChanges}
-      dismissible={!busy}
-      onClose={onClose}
-      title={`Plan ${monthName}`}
-      headerContent={headerContent}
-      footer={footer}
-    >
-      <form id={formId} onSubmit={handleSave} className="min-w-0">
-        <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
-          {fillNotice && (
-            <div
-              className="flex min-w-0 items-center justify-between gap-3 rounded-2xl py-1 pl-3.5 pr-1.5"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-            >
-              <span className="min-w-0 truncate text-caption font-semibold">{fillNotice}</span>
-              <Button
-                type="button"
-                onClick={() => applyFill('reset')}
-                className="shrink-0 rounded-xl px-2.5 text-caption font-semibold"
-                style={{ color: 'var(--accent-text)' }}
-              >
-                Undo
-              </Button>
-            </div>
-          )}
+    <>
+      <Sheet
+        open
+        financialForm
+        layout="tall"
+        size="wide"
+        dirty={hasChanges}
+        dismissible={!busy}
+        onClose={onClose}
+        title={`Plan ${monthName}`}
+        headerContent={headerContent}
+        footer={renderFooter}
+      >
+        <form id={formId} onSubmit={handleSave} className="min-w-0">
+          <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
+            {visibleGroups.map((g) => (
+              <section key={g.id} className="flex min-w-0 flex-col gap-1">
+                <div className="flex items-baseline justify-between gap-2 pb-1">
+                  <h3 className="min-w-0 truncate text-label" style={muted}>{g.name}</h3>
+                  <span className="shrink-0 text-caption tabular-nums" style={muted}>
+                    {compactMoney(summary.groupTotals[g.id] ?? 0)}
+                  </span>
+                </div>
 
-          {visibleGroups.map((g) => (
-            <section key={g.id} className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-baseline justify-between gap-2 pb-1">
-                <h3 className="min-w-0 truncate text-label" style={muted}>{g.name}</h3>
-                <span className="shrink-0 text-caption tabular-nums" style={muted}>
-                  {compactMoney(summary.groupTotals[g.id] ?? 0)}
-                </span>
-              </div>
+                <div className="flex min-w-0 flex-col">
+                  {g.categories.map((c, idx) => {
+                    const raw = drafts[c.id] ?? centsToDraftInput(c.budgeted);
+                    const parsed = summary.parsedById[c.id];
+                    const projected = summary.projectedBalanceById[c.id] ?? c.balance;
+                    const invalid = summary.invalidIds.has(c.id);
+                    const changed = parsed !== null && parsed !== c.budgeted;
+                    const meta = referenceLine(c);
+                    const isLast = visibleOrder[visibleOrder.length - 1] === c.id;
+                    const rowSuggestions = buildCategorySuggestions(
+                      c,
+                      references.byCategory[c.id],
+                      prevShort,
+                      projected,
+                    )
+                      .filter((s) => s.kind !== 'prev-spent')
+                      .slice(0, projected < 0 ? 2 : 1);
 
-              <div className="flex min-w-0 flex-col">
-                {g.categories.map((c, idx) => {
-                  const raw = drafts[c.id] ?? centsToDraftInput(c.budgeted);
-                  const parsed = summary.parsedById[c.id];
-                  const invalid = summary.invalidIds.has(c.id);
-                  const changed = parsed !== null && parsed !== c.budgeted;
-                  const meta = referenceLine(c);
-                  const isLast = visibleOrder[visibleOrder.length - 1] === c.id;
-
-                  return (
-                    <div
-                      key={c.id}
-                      className="flex min-w-0 items-center gap-3 py-2.5"
-                      style={{ borderTop: idx === 0 ? 'none' : '1px solid var(--border-subtle)' }}
-                    >
-                      <Tile colorKey={c.name} label={c.name} size={34} />
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-body">{c.name}</span>
-                          {c.carryover && <Repeat className="h-3.5 w-3.5 shrink-0" aria-label="Rolls over" style={muted} />}
-                          {changed && (
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex min-w-0 items-center gap-3 py-2.5"
+                        style={{ borderTop: idx === 0 ? 'none' : '1px solid var(--border-subtle)' }}
+                      >
+                        <Tile colorKey={c.name} label={c.name} size={34} />
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-body">{c.name}</span>
+                            {c.carryover && (
+                              <span title="Carries balance over to next month" className="inline-flex shrink-0">
+                                <Repeat role="img" className="h-3.5 w-3.5" aria-label="Rolls over" style={muted} />
+                              </span>
+                            )}
+                            {changed && (
+                              <span
+                                role="img"
+                                aria-label="Modified"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: 'var(--accent)' }}
+                              />
+                            )}
+                          </div>
+                          {meta && (
                             <span
-                              className="h-1.5 w-1.5 shrink-0 rounded-full"
-                              aria-label="Modified"
-                              style={{ backgroundColor: 'var(--accent)' }}
-                            />
+                              className="truncate text-caption tabular-nums"
+                              style={{ color: meta.negative ? 'var(--negative)' : 'var(--text-muted)' }}
+                            >
+                              {meta.text}
+                            </span>
                           )}
                         </div>
-                        {meta && (
-                          <span
-                            className="truncate text-caption tabular-nums"
-                            style={{ color: meta.negative ? 'var(--negative)' : 'var(--text-muted)' }}
-                          >
-                            {meta.text}
-                          </span>
-                        )}
-                      </div>
 
-                      <div className="w-[6.75rem] shrink-0">
-                        <Input
-                          ref={(el) => {
-                            inputRefs.current[c.id] = el;
-                          }}
-                          aria-label={`${c.name} budget (${baseCurrency})`}
-                          inputMode="decimal"
-                          enterKeyHint={isLast ? 'done' : 'next'}
-                          autoComplete="off"
-                          placeholder="0.00"
-                          value={raw}
-                          onChange={(e) => setCategoryDraft(c.id, e.target.value)}
-                          onFocus={(e) => {
-                            setFocusedId(c.id);
-                            e.target.select();
-                          }}
-                          onBlur={() => setFocusedId((cur) => (cur === c.id ? null : cur))}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              focusNext(c.id);
-                            }
-                          }}
-                          className="h-11 px-3 text-right tabular-nums"
-                          style={{
-                            borderColor: invalid
-                              ? 'var(--negative)'
-                              : changed
-                                ? 'var(--accent-border)'
-                                : 'var(--border-subtle)',
-                          }}
-                        />
+                        {/* Medium viewports (768–1279px): inline keyboard-accessible quick-fill pills */}
+                        {rowSuggestions.length > 0 && (
+                          <div className="hidden shrink-0 items-center gap-1.5 md:flex">
+                            {rowSuggestions.map((s) => {
+                              const isMatch = parsed === s.cents;
+                              const isCover = s.kind === 'cover' && projected < 0;
+                              const pillStyle = isMatch && changed
+                                ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
+                                : isCover
+                                  ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
+                                  : isMatch
+                                    ? { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)', boxShadow: 'inset 0 0 0 1px var(--border-strong)' }
+                                    : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' };
+                              return (
+                                <Button
+                                  key={s.kind}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setCategoryDraft(c.id, centsToDraftInput(s.cents))}
+                                  aria-label={`Set ${c.name} to ${s.label} (${compactMoney(s.cents)})`}
+                                  className="inline-flex h-8 min-h-0 min-w-0 items-center gap-1 rounded-lg px-2 text-caption font-medium tabular-nums transition-colors"
+                                  style={pillStyle}
+                                >
+                                  <span>{s.label}</span>
+                                  <span style={{ color: isMatch && changed ? 'var(--accent-text)' : isCover ? 'var(--negative)' : 'var(--text-muted)' }}>
+                                    {compactMoney(s.cents)}
+                                  </span>
+                                </Button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="w-[6.75rem] shrink-0 md:w-[7.5rem]">
+                          <Input
+                            ref={(el) => {
+                              inputRefs.current[c.id] = el;
+                            }}
+                            aria-label={`${c.name} budget (${baseCurrency})`}
+                            aria-invalid={invalid || undefined}
+                            aria-describedby={invalid ? errorSummaryId : undefined}
+                            inputMode="decimal"
+                            enterKeyHint={isLast ? 'done' : 'next'}
+                            autoComplete="off"
+                            placeholder="0.00"
+                            value={raw}
+                            onChange={(e) => setCategoryDraft(c.id, e.target.value)}
+                            onFocus={(e) => {
+                              setActiveId(c.id);
+                              e.target.select();
+                            }}
+                            onKeyDown={(e) => {
+                              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                                e.preventDefault();
+                                triggerSave();
+                                return;
+                              }
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                stepFocus(c.id, e.shiftKey ? -1 : 1);
+                                return;
+                              }
+                              if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                stepFocus(c.id, 1);
+                                return;
+                              }
+                              if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                stepFocus(c.id, -1);
+                              }
+                            }}
+                            className="h-11 px-3 text-right tabular-nums"
+                            style={{
+                              borderColor: invalid
+                                ? 'var(--negative)'
+                                : changed
+                                  ? 'var(--accent-border)'
+                                  : 'var(--border-subtle)',
+                            }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
-        </fieldset>
-      </form>
-    </Sheet>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </fieldset>
+        </form>
+      </Sheet>
+
+      <ConfirmDialog
+        open={confirmZeroAll}
+        onOpenChange={setConfirmZeroAll}
+        title="Clear all budgets to 0?"
+        description="Every expense category will be set to 0. You can undo before saving."
+        cancelLabel="Keep amounts"
+        confirmLabel="Clear all"
+        onConfirm={() => applyFill('zero-all')}
+      />
+    </>
   );
 }

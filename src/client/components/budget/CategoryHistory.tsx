@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { BudgetHistoryPoint } from '@shared/types';
 import { useFinancialValues } from '../../lib/valueVisibility';
 
@@ -25,6 +26,7 @@ function shortMonth(month: string): string {
 /** Bars of spending per month, with a tick at what was budgeted. Red only where the month ended overspent (negative
  *  balance, as Actual counts it): spending past the month's budget that earlier savings covered isn't overspending. */
 export function CategoryHistory({ months, points, baseCurrency }: { months: string[]; points: BudgetHistoryPoint[]; baseCurrency: string }) {
+  const headingId = useId();
   const { formatMoney } = useFinancialValues();
   const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
   const scale = Math.max(1, ...points.map((p) => Math.max(p?.spent ?? 0, p?.budgeted ?? 0)));
@@ -34,8 +36,8 @@ export function CategoryHistory({ months, points, baseCurrency }: { months: stri
   const avg = (key: 'spent' | 'budgeted') => Math.round(done.reduce((s, p) => s + p[key], 0) / done.length);
 
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="category-history-heading">
-      <h3 id="category-history-heading" className="text-label" style={muted}>
+    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
+      <h3 id={headingId} className="text-label" style={muted}>
         Last {months.length} months
       </h3>
       <div

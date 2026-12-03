@@ -643,7 +643,7 @@ export function App() {
             />
           </TabPanel>
           <TabPanel id="budget" active={tab} visited={visited}>
-            <BudgetPage key={meta.activeBudgetSyncId || 'pending'} budgetId={meta.activeBudgetSyncId || ''} baseCurrency={baseCurrency} accounts={meta.accounts} categories={meta.categories} payees={meta.payees} onChanged={handleChanged} refreshTrigger={refreshTrigger} dataVersion={dataVersion} onToast={showToast} />
+            <BudgetPage key={meta.activeBudgetSyncId || 'pending'} budgetId={meta.activeBudgetSyncId || ''} baseCurrency={baseCurrency} accounts={meta.accounts} categories={meta.categories} payees={meta.payees} active={tab === 'budget'} onChanged={handleChanged} refreshTrigger={refreshTrigger} dataVersion={dataVersion} onToast={showToast} />
           </TabPanel>
           <TabPanel id="accounts" active={tab} visited={visited}>
             <AccountsPage

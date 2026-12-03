@@ -2,11 +2,13 @@ import { expect, test } from 'bun:test';
 import type { BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import {
   buildBudgetReferences,
+  buildCategorySuggestions,
   buildInitialDrafts,
   categoryCarryIn,
   centsToDraftInput,
   computePlanSummary,
   parseDraftCents,
+  projectedCategoryBalance,
 } from './budgetPlanning';
 
 const sampleMonth: BudgetMonthResponse = {
@@ -155,4 +157,59 @@ test('computePlanSummary flags invalid entries without corrupting live totals', 
   expect(summary.toBudget).toBe(70000);
   expect(summary.unbudgetedCount).toBe(2);
   expect(summary.changes).toEqual([{ categoryId: 'c-food', budgeted: 30000 }]);
+});
+
+test('projectedCategoryBalance and computePlanSummary update overspend live as drafts change', () => {
+  const overspentMonth: BudgetMonthResponse = {
+    ...sampleMonth,
+    overspentCount: 1,
+    groups: [
+      {
+        ...sampleMonth.groups[0],
+        spent: 1030,
+        balance: -1030,
+        categories: [
+          { id: 'c-food', name: 'Food', budgeted: 0, spent: 1030, balance: -1030, carryover: false },
+          { id: 'c-transport', name: 'Transport', budgeted: 20000, spent: 5000, balance: 15000, carryover: true },
+        ],
+      },
+    ],
+  };
+
+  expect(projectedCategoryBalance({ budgeted: 0, balance: -1030 }, 50000)).toBe(48970);
+  expect(projectedCategoryBalance({ budgeted: 0, balance: -1030 }, null)).toBe(-1030);
+
+  const before = computePlanSummary(overspentMonth, { 'c-food': '', 'c-transport': '200' });
+  expect(before.overspentCount).toBe(1);
+  expect(before.projectedBalanceById['c-food']).toBe(-1030);
+
+  const after = computePlanSummary(overspentMonth, { 'c-food': '500', 'c-transport': '200' });
+  expect(after.overspentCount).toBe(0);
+  expect(after.projectedBalanceById['c-food']).toBe(48970);
+  expect(after.groupProjectedBalances['g-essentials']).toBe(63970);
+  expect(after.totalProjectedBalance).toBe(63970);
+});
+
+test('buildCategorySuggestions includes Cover for overspent categories and deduplicates values', () => {
+  const refs = buildBudgetReferences('2026-12', sampleHistory);
+  const suggestions = buildCategorySuggestions(
+    { budgeted: 0, balance: -1030 },
+    refs.byCategory['c-food'],
+    'Nov',
+    -1030,
+  );
+  expect(suggestions).toEqual([
+    { kind: 'cover', label: 'Cover', cents: 1030 },
+    { kind: 'prev-budgeted', label: 'Nov', cents: 40000 },
+    { kind: 'prev-spent', label: 'Spent Nov', cents: 38000 },
+    { kind: 'avg-spent', label: '3-mo avg', cents: 33333 },
+  ]);
+
+  const coveredSuggestions = buildCategorySuggestions(
+    { budgeted: 0, balance: -1030 },
+    refs.byCategory['c-food'],
+    'Nov',
+    48970,
+  );
+  expect(coveredSuggestions.some((s) => s.kind === 'cover')).toBe(false);
 });

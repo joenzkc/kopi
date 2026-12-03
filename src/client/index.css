@@ -602,6 +602,14 @@ html {
   .sheet-popup[data-layout='tall'] {
     height: min(44rem, 100%);
   }
+
+  .sheet-popup[data-size='wide'] {
+    max-width: 44rem;
+  }
+
+  .sheet-popup[data-layout='tall'][data-size='wide'] {
+    height: min(88dvh, 860px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
