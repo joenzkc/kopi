@@ -224,8 +224,9 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
             editTrigger.current?.focus({ preventScroll: true });
           }}
           onDeleted={() => {
+            const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted';
             setEditTx(null);
-            onChanged('Transaction deleted');
+            onChanged(label);
           }}
           onSaved={() => {
             setEditTx(null);

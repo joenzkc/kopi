@@ -26,6 +26,7 @@ db.query('INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
 
 const baseTx: ActualTransaction = { id: 'tx/id', account: 'account', date: '2026-11-29', amount: -100, payee: 'payee' };
 let transactions: ActualTransaction[];
+let counterpartTransactions: ActualTransaction[];
 let transferPayee: boolean;
 let deleteFails: boolean;
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
@@ -33,6 +34,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(asy
   if (init?.method === 'DELETE') {
     return deleteFails ? Response.json({ error: 'Unavailable' }, { status: 503 }) : Response.json({ message: 'Transaction deleted' });
   }
+  if (url.pathname.endsWith('/accounts/other-account/transactions')) return Response.json({ data: counterpartTransactions });
   if (url.pathname.endsWith('/transactions')) return Response.json({ data: transactions });
   if (url.pathname.endsWith('/payees')) return Response.json({ data: [{ id: 'payee', name: 'Shop', transfer_acct: transferPayee ? 'other-account' : null }] });
   if (url.pathname.endsWith('/accounts')) return Response.json({ data: [] });
@@ -56,6 +58,7 @@ beforeEach(() => {
   actual.invalidateActualCache();
   fetchSpy.mockClear();
   transactions = [{ ...baseTx }];
+  counterpartTransactions = [];
   transferPayee = false;
   deleteFails = false;
 });
@@ -106,13 +109,40 @@ test('delete refuses reconciled transactions and every split shape', async () =>
   expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
 });
 
-test('delete refuses transfers identified by either linkage or payee', async () => {
-  transactions = [{ ...baseTx, transfer_id: 'counterpart' }];
-  expect(await (await remove()).json()).toEqual({ error: 'Delete transfers in Actual.' });
-  transactions = [{ ...baseTx }];
+test('delete allows transfers and cleans up email links on both legs', async () => {
   transferPayee = true;
-  actual.invalidateActualCache();
-  expect(await (await remove()).json()).toEqual({ error: 'Delete transfers in Actual.' });
+  transactions = [{ ...baseTx, transfer_id: 'counterpart-id', imported_id: 'email:primary' }];
+  counterpartTransactions = [{ ...baseTx, id: 'counterpart-id', account: 'other-account', amount: 100, transfer_id: baseTx.id, imported_id: 'email:other' }];
+  email('primary-ev', 'imported', {}, null, 'email:primary');
+  email('other-ev', 'imported', {}, null, 'counterpart-id');
+
+  const response = await remove();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
+  const rows = db.query<{ id: string; status: string; actual_tx_id: string | null }, []>(
+    'SELECT id, status, actual_tx_id FROM email_events ORDER BY id',
+  ).all();
+  expect(rows).toEqual([
+    { id: 'other-ev', status: 'dismissed', actual_tx_id: null },
+    { id: 'primary-ev', status: 'dismissed', actual_tx_id: null },
+  ]);
+});
+
+test('delete refuses transfers whose counterpart is reconciled or split', async () => {
+  transferPayee = true;
+  transactions = [{ ...baseTx, transfer_id: 'counterpart-id' }];
+
+  counterpartTransactions = [{ ...baseTx, id: 'counterpart-id', account: 'other-account', reconciled: true }];
+  const reconciledRes = await remove();
+  expect(reconciledRes.status).toBe(400);
+  expect(await reconciledRes.json()).toEqual({ error: 'Delete transfers with a reconciled counterpart in Actual.' });
+
+  counterpartTransactions = [{ ...baseTx, id: 'counterpart-id', account: 'other-account', is_child: true }];
+  const splitRes = await remove();
+  expect(splitRes.status).toBe(400);
+  expect(await splitRes.json()).toEqual({ error: 'Delete split transfers in Actual.' });
+
   expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
 });
 

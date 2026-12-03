@@ -176,8 +176,13 @@ const transactions = [
   },
   {
     id: 'sample-card-pay', account: 'sample-bank', accountName: 'DBS Multiplier',
-    date: shiftSampleDay(-3), amount: -50000, payee: null, payeeName: 'Transfer to UOB One Card',
-    category: null, categoryName: null, cleared: true, isTransfer: true, transferAccountId: 'sample-uob-one', notes: '',
+    date: shiftSampleDay(-3), amount: -50000, payee: null, payeeName: 'Transfer · UOB One Card',
+    category: null, categoryName: null, cleared: true, isTransfer: true, transferAccountId: 'sample-uob-one', transfer_id: 'sample-card-pay-in', notes: '',
+  },
+  {
+    id: 'sample-card-pay-in', account: 'sample-uob-one', accountName: 'UOB One Card',
+    date: shiftSampleDay(-3), amount: 50000, payee: null, payeeName: 'Transfer · DBS Multiplier',
+    category: null, categoryName: null, cleared: true, isTransfer: true, transferAccountId: 'sample-bank', transfer_id: 'sample-card-pay', notes: '',
   },
 ];
 
@@ -411,6 +416,16 @@ function shellResponse(url: URL, init: RequestInit): Response {
     if (typeof body.name === 'string' && body.name.trim()) acc.name = body.name.trim();
     if (typeof body.offbudget === 'boolean') acc.offbudget = body.offbudget;
     if (body.accountGroupId !== undefined) acc.account_group_id = body.accountGroupId;
+    return Response.json({ ok: true });
+  }
+  if (/^\/api\/transactions\/[^/]+$/.test(route) && method === 'DELETE') {
+    const id = decodeURIComponent(route.split('/')[3]);
+    const target = transactions.find((t) => t.id === id);
+    if (!target) return Response.json({ error: 'Transaction not found' }, { status: 404 });
+    const removeIds = new Set([id, ...('transfer_id' in target && target.transfer_id ? [target.transfer_id] : [])]);
+    for (let i = transactions.length - 1; i >= 0; i--) {
+      if (removeIds.has(transactions[i].id)) transactions.splice(i, 1);
+    }
     return Response.json({ ok: true });
   }
   // No unhandled API request can fall through to a real backend.

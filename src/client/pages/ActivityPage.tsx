@@ -77,7 +77,7 @@ export function ActivityPage({
   const pendingCleared = useRef(new Map<string, boolean>());
   // Deleted by swipe/action: hidden while the Undo toast is up, and for good once the delete has gone through.
   const [hiddenTx, setHiddenTx] = useState<ReadonlySet<string>>(() => new Set());
-  const [restoredTx, setRestoredTx] = useState<string | null>(null);
+  const [restoredTx, setRestoredTx] = useState<Set<string>>(() => new Set());
   const [loading, setLoading] = useState(() => !launchInbox || !launchRecent);
   const [txError, setTxError] = useState<string | null>(null);
   const [filters, setFilters] = useState<ActivityFilters>(NO_FILTERS);
@@ -287,25 +287,32 @@ export function ActivityPage({
     }
   }
 
-  function setTxHidden(id: string, hidden: boolean) {
+  function setTxsHidden(ids: string[], hidden: boolean) {
     setHiddenTx((cur) => {
       const next = new Set(cur);
-      if (hidden) next.add(id);
-      else next.delete(id);
+      for (const id of ids) {
+        if (hidden) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
+  }
+
+  function hiddenIdsFor(t: RecentTransaction): string[] {
+    return t.transfer_id ? [t.id, t.transfer_id] : [t.id];
   }
 
   // A deleted row waits out the toast's Undo window: it hides now, and Actual is only told once the toast
   // goes away without Undo pressed. So Undo just shows the row again, with nothing in Actual to put back.
   function deleteWithUndo(t: RecentTransaction) {
-    setTxHidden(t.id, true);
-    if (editTxId === t.id) setEditTxId(null);
-    onToast('Transaction deleted', 'success', undefined, {
+    const ids = hiddenIdsFor(t);
+    setTxsHidden(ids, true);
+    if (editTxId && ids.includes(editTxId)) setEditTxId(null);
+    onToast(t.isTransfer ? 'Transfer deleted' : 'Transaction deleted', 'success', undefined, {
       label: 'Undo',
       onClick: () => {
-        setTxHidden(t.id, false);
-        setRestoredTx(t.id);
+        setTxsHidden(ids, false);
+        setRestoredTx(new Set(ids));
       },
       onLapse: () => void commitDelete(t),
     });
@@ -317,15 +324,15 @@ export function ActivityPage({
       await deleteTransaction(t, { keepalive: true });
       onChanged('');
     } catch (err) {
-      setTxHidden(t.id, false);
+      setTxsHidden(hiddenIdsFor(t), false);
       onToast(err instanceof Error ? `Couldn't delete: ${err.message}` : 'Could not delete transaction', 'error');
     }
   }
 
   // A row brought back by Undo grows back in; the class only needs to be there when it mounts.
   useEffect(() => {
-    if (!restoredTx) return;
-    const id = setTimeout(() => setRestoredTx(null), 400);
+    if (restoredTx.size === 0) return;
+    const id = setTimeout(() => setRestoredTx(new Set()), 400);
     return () => clearTimeout(id);
   }, [restoredTx]);
 
@@ -874,7 +881,7 @@ export function ActivityPage({
                   return (
                     <div
                       key={t.id}
-                      className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors${t.id === restoredTx ? ' swipe-row-enter' : ''}`}
+                      className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
                       style={{
                         backgroundColor: selected ? 'var(--accent-soft)' : undefined,
                       }}
@@ -929,7 +936,7 @@ export function ActivityPage({
                             type="button"
                             onClick={() => deleteWithUndo(t)}
                             aria-label={`Delete ${t.payeeName}`}
-                            title="Delete transaction"
+                            title={t.isTransfer ? 'Delete transfer' : 'Delete transaction'}
                             className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--negative-soft)]"
                             style={{ color: 'var(--text-muted)' }}
                           >
@@ -953,7 +960,7 @@ export function ActivityPage({
               g.items.map((t) => (
                 <SwipeRow
                   key={t.id}
-                  className={`-mx-5 md:-mx-10${t.id === restoredTx ? ' swipe-row-enter' : ''}`}
+                  className={`-mx-5 md:-mx-10${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
                   right={
                     !t.reconciled
                       ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) }
@@ -1015,8 +1022,9 @@ export function ActivityPage({
               baseCurrency={baseCurrency}
               onClose={closeTransactionSheet}
               onDeleted={() => {
+                const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted';
                 closeTransactionSheet();
-                onChanged('Transaction deleted');
+                onChanged(label);
               }}
               onSaved={() => {
                 closeTransactionSheet();
@@ -1200,8 +1208,9 @@ export function ActivityPage({
           baseCurrency={baseCurrency}
           onClose={closeTransactionSheet}
           onDeleted={() => {
+            const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted';
             closeTransactionSheet();
-            onChanged('Transaction deleted');
+            onChanged(label);
           }}
           onSaved={() => {
             closeTransactionSheet();

@@ -351,6 +351,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
 
     {editTx && <EditTransactionSheet key={editTx.id} transaction={editTx} accounts={accounts} categories={categories} payees={payees} baseCurrency={baseCurrency}
       onClose={() => { setEditTx(null); txTrigger.current?.focus({ preventScroll: true }); }}
+      onDeleted={() => { const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted'; setEditTx(null); onTransactionChanged(label); }}
       onSaved={() => { setEditTx(null); onTransactionChanged('Transaction updated'); }} />}
   </Sheet>;
 }

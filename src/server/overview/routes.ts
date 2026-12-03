@@ -447,13 +447,33 @@ overviewRoutes.delete('/transactions/:id', requireSession, async (c) => {
     return c.json({ error: 'Delete split transactions in Actual.' }, 400);
   }
   const payee = current.payee ? (await actual.getPayees()).find((p) => p.id === current.payee) : undefined;
-  // Actual 26.11's delete API can resolve before transfer cleanup; the remote API version is not pinned here.
-  if (current.transfer_id || payee?.transfer_acct) return c.json({ error: 'Delete transfers in Actual.' }, 400);
+  let counterpart: ActualTransaction | undefined;
+  if (current.transfer_id && payee?.transfer_acct) {
+    const counterpartTxs = await actual.getAccountTransactions(payee.transfer_acct, date, date);
+    counterpart = counterpartTxs.flatMap((tx) => [tx, ...(tx.subtransactions || [])])
+      .find((tx) => tx.id === current.transfer_id);
+    if (counterpart?.reconciled) {
+      return c.json({ error: 'Delete transfers with a reconciled counterpart in Actual.' }, 400);
+    }
+    if (counterpart && (counterpart.is_parent || counterpart.is_child || counterpart.subtransactions?.length ||
+        counterpartTxs.some((tx) => tx.subtransactions?.some((sub) => sub.id === counterpart?.id)))) {
+      return c.json({ error: 'Delete split transfers in Actual.' }, 400);
+    }
+  }
+
+  const txRefs: Array<{ id: string; importedId?: string | null }> = [{ id, importedId: current.imported_id }];
+  if (current.transfer_id) {
+    txRefs.push({ id: current.transfer_id, importedId: counterpart?.imported_id });
+  }
+  const emailMatchIds = [...new Set(txRefs.flatMap((ref) =>
+    ref.importedId?.startsWith('email:') ? [ref.id, ref.importedId] : [ref.id],
+  ))];
 
   const { syncId } = await actual.resolveBudgetSyncId();
-  const linked = db.query<{ id: string }, [string, string]>(
-    'SELECT id FROM email_events WHERE actual_tx_id IN (?, ?)',
-  ).all(id, current.imported_id?.startsWith('email:') ? current.imported_id : id);
+  const placeholders = emailMatchIds.map(() => '?').join(', ');
+  const linked = db.query<{ id: string }, string[]>(
+    `SELECT id FROM email_events WHERE actual_tx_id IN (${placeholders})`,
+  ).all(...emailMatchIds);
   const releases: Array<() => void> = [];
   try {
     for (const event of linked) {

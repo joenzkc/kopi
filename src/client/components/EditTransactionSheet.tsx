@@ -267,25 +267,32 @@ function EditTransactionForm({
           </Button>
         )}
         {onDeleted && canDeleteTransaction(transaction) && (
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              onClick={() => void remove()}
-              disabled={busy}
-              className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} flex-1 px-3 text-label font-semibold`}
-              style={{ color: 'var(--negative)', background: 'var(--negative-soft)' }}
-            >
-              {confirmDelete ? 'Confirm delete' : 'Delete transaction'}
-            </Button>
-            {confirmDelete && (
+          <div className="space-y-1.5">
+            <div className="flex gap-2">
               <Button
                 type="button"
-                variant="secondary"
-                onClick={() => setConfirmDelete(false)}
-                className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} px-3 text-label`}
+                onClick={() => void remove()}
+                disabled={busy}
+                className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} flex-1 px-3 text-label font-semibold`}
+                style={{ color: 'var(--negative)', background: 'var(--negative-soft)' }}
               >
-                Cancel
+                {confirmDelete ? 'Confirm delete' : transaction.isTransfer ? 'Delete transfer' : 'Delete transaction'}
               </Button>
+              {confirmDelete && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setConfirmDelete(false)}
+                  className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} px-3 text-label`}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
+            {confirmDelete && transaction.isTransfer && (
+              <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                Removes both sides of this transfer.
+              </p>
             )}
           </div>
         )}
