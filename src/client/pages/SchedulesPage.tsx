@@ -1,6 +1,5 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertDialog } from '@base-ui/react/alert-dialog';
 import {
   CalendarClock,
   ChevronRight,
@@ -15,7 +14,7 @@ import { apiFetch, formatDueBadge } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { friendlyDate, localISODate } from '../lib/recent';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
-import { Sheet } from '../components/Sheet';
+import { ConfirmDialog, Sheet } from '../components/Sheet';
 import { SwipeRow } from '../components/SwipeRow';
 import { Tile } from '../components/Tile';
 import { BillsSummaryPanel, type BillsSummaryData } from '../components/bills/BillsSummaryPanel';
@@ -65,10 +64,8 @@ export function SchedulesPage({
   const [error, setError] = useState<string | null>(null);
   const [hiddenBills, setHiddenBills] = useState<ReadonlySet<string>>(() => new Set());
   const [deleteCandidate, setDeleteCandidate] = useState<EnrichedSchedule | null>(null);
-  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const [postCandidate, setPostCandidate] = useState<EnrichedSchedule | null>(null);
   const [posting, setPosting] = useState(false);
-  const cancelPostRef = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<BillTab>('upcoming');
 
   const [editorOpen, setEditorOpen] = useState(false);
@@ -625,74 +622,41 @@ export function SchedulesPage({
         </aside>
       )}
 
-      {/* Post-now confirmation AlertDialog (replaces window.confirm) */}
-      <AlertDialog.Root open={postCandidate !== null} onOpenChange={(open) => { if (!open && !posting) setPostCandidate(null); }}>
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
-          <AlertDialog.Viewport className="sheet-discard-viewport">
-            <AlertDialog.Popup initialFocus={cancelPostRef} className="sheet-discard-popup">
-              <AlertDialog.Title className="text-heading">Post bill now?</AlertDialog.Title>
-              <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                Record “{postCandidate?.name || postCandidate?.payeeName || 'Untitled bill'}” (
-                {postCandidate ? formatSignedMoney(postCandidate.amountCents / 100, baseCurrency) : ''}) in Actual now?
-              </AlertDialog.Description>
-              <div className="mt-5 flex gap-3">
-                <AlertDialog.Close
-                  render={
-                    <Button ref={cancelPostRef} type="button" variant="secondary" disabled={posting} className="min-h-11 flex-1 rounded-xl px-3 text-label" />
-                  }
-                >
-                  Cancel
-                </AlertDialog.Close>
-                <Button
-                  type="button"
-                  variant="default"
-                  disabled={posting}
-                  className="min-h-11 flex-1 rounded-xl px-3 text-label"
-                  onClick={() => {
-                    if (postCandidate) void confirmPostNow(postCandidate);
-                  }}
-                >
-                  {posting ? 'Posting…' : 'Post now'}
-                </Button>
-              </div>
-            </AlertDialog.Popup>
-          </AlertDialog.Viewport>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+      {/* Post-now confirmation dialog */}
+      <ConfirmDialog
+        open={postCandidate !== null}
+        onOpenChange={(open) => { if (!open && !posting) setPostCandidate(null); }}
+        title="Post bill now?"
+        description={
+          <span className="tabular-nums">
+            Record “{postCandidate?.name || postCandidate?.payeeName || 'Untitled bill'}” (
+            {postCandidate ? formatSignedMoney(postCandidate.amountCents / 100, baseCurrency) : ''}) in Actual now?
+          </span>
+        }
+        cancelLabel="Cancel"
+        confirmLabel={posting ? 'Posting…' : 'Post now'}
+        confirmTone="default"
+        busy={posting}
+        onConfirm={() => {
+          if (postCandidate) void confirmPostNow(postCandidate);
+        }}
+      />
 
-      {/* Delete confirmation AlertDialog */}
-      <AlertDialog.Root open={deleteCandidate !== null} onOpenChange={(open) => { if (!open) setDeleteCandidate(null); }}>
-        <AlertDialog.Portal>
-          <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
-          <AlertDialog.Viewport className="sheet-discard-viewport">
-            <AlertDialog.Popup initialFocus={cancelDeleteRef} className="sheet-discard-popup">
-              <AlertDialog.Title className="text-heading">Delete bill?</AlertDialog.Title>
-              <AlertDialog.Description className="mt-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                Remove “{deleteCandidate?.name || deleteCandidate?.payeeName || 'Untitled bill'}” and its schedule? Past transactions are kept.
-              </AlertDialog.Description>
-              <div className="mt-5 flex gap-3">
-                <AlertDialog.Close render={<Button ref={cancelDeleteRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
-                  Cancel
-                </AlertDialog.Close>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="min-h-11 flex-1 rounded-xl px-3 text-label"
-                  style={{ color: 'var(--negative)' }}
-                  onClick={() => {
-                    if (!deleteCandidate) return;
-                    handleDelete(deleteCandidate);
-                    setDeleteCandidate(null);
-                  }}
-                >
-                  Delete bill
-                </Button>
-              </div>
-            </AlertDialog.Popup>
-          </AlertDialog.Viewport>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
+      {/* Delete confirmation dialog */}
+      <ConfirmDialog
+        open={deleteCandidate !== null}
+        onOpenChange={(open) => { if (!open) setDeleteCandidate(null); }}
+        title="Delete bill?"
+        description={`Remove “${deleteCandidate?.name || deleteCandidate?.payeeName || 'Untitled bill'}” and its schedule? Past transactions are kept.`}
+        cancelLabel="Cancel"
+        confirmLabel="Delete bill"
+        confirmTone="destructive"
+        onConfirm={() => {
+          if (!deleteCandidate) return;
+          handleDelete(deleteCandidate);
+          setDeleteCandidate(null);
+        }}
+      />
 
       {/* Mobile / tablet Create / Edit bill Sheet (< xl) */}
       {!wide && (
@@ -700,6 +664,7 @@ export function SchedulesPage({
           financialForm
           open={editorOpen}
           dirty={formState !== initialForm}
+          dismissible={!saving}
           onClose={closeEditor}
           title={editing ? 'Edit bill' : 'New bill'}
           subtitle="Saved directly to Actual Budget"

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { db, getSetting, setSetting } from '../db';
+import { db, getAccountOrder, getAccountTxOrder, getSetting, saveAccountTxOrder, setSetting } from '../db';
 import { requireSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
@@ -62,7 +62,17 @@ overviewRoutes.get('/overview', requireSession, async (c) => {
       getEnrichedSchedules(),
       actual.getAccountGroups().catch(() => []),
     ]);
-    accounts = accts.filter((a) => !a.closed);
+    const accountOrder = getAccountOrder();
+    accounts = accts
+      .filter((a) => !a.closed)
+      .map((a, idx) => ({ a, idx, pos: accountOrder.get(a.id) }))
+      .sort((x, y) => {
+        if (x.pos !== undefined && y.pos !== undefined) return x.pos - y.pos;
+        if (x.pos !== undefined) return -1;
+        if (y.pos !== undefined) return 1;
+        return x.idx - y.idx;
+      })
+      .map(({ a }) => a);
     accountGroups = groups;
     upcomingSchedules = scheds
       .filter((s) => !s.completed && s.status !== 'paid' && s.daysUntilNext !== null && s.daysUntilNext <= 14)
@@ -271,14 +281,40 @@ overviewRoutes.get('/accounts/:accountId/transactions', requireSession, async (c
     const catMap = new Map(categories.map((cat) => [cat.id, cat.name]));
 
     const raw = await actual.getAccountTransactions(accountId, since, until);
+    const txOrder = getAccountTxOrder(accountId);
     const transactions = raw
       .filter((t) => !t.is_child)
-      .map((t) => enrichTransaction(t, accountMap, payeeMap, catMap))
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .map((t, idx) => ({ tx: enrichTransaction(t, accountMap, payeeMap, catMap), idx }))
+      .sort((a, b) => {
+        const byDate = b.tx.date.localeCompare(a.tx.date);
+        if (byDate !== 0) return byDate;
+        const pa = txOrder.get(a.tx.id);
+        const pb = txOrder.get(b.tx.id);
+        if (pa !== undefined && pb !== undefined) return pa - pb;
+        if (pa !== undefined) return -1;
+        if (pb !== undefined) return 1;
+        return a.idx - b.idx;
+      })
+      .map(({ tx }) => tx);
     return c.json({ accountId, since, transactions });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Could not load transactions from Actual' }, 502);
   }
+});
+
+overviewRoutes.put('/accounts/:accountId/transactions/order', requireSession, async (c) => {
+  const accountId = c.req.param('accountId');
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      transactionIds: z.array(z.string().trim().min(1)).min(1).max(500),
+    })
+    .safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Provide a valid date and transaction order' }, 400);
+  const uniqueIds = Array.from(new Set(parsed.data.transactionIds));
+  saveAccountTxOrder(accountId, parsed.data.date, uniqueIds);
+  return c.json({ ok: true });
 });
 
 overviewRoutes.get('/transactions/recent', requireSession, async (c) => {
@@ -481,14 +517,16 @@ overviewRoutes.delete('/transactions/:id', requireSession, async (c) => {
       if (!release) return c.json({ error: 'This email is being processed. Try again in a moment.' }, 409);
       releases.push(release);
     }
-    const undoMark = markTransactionDeleted(syncId, id);
+    const undoMarks = txRefs.map((ref) => markTransactionDeleted(syncId, ref.id));
     try {
       await actual.deleteTransaction(id);
     } catch (err) {
-      undoMark();
+      for (const undo of undoMarks) undo();
       throw err;
     }
-    clearDeletedTransactionLinks(syncId, id, current.imported_id);
+    for (const ref of txRefs) {
+      clearDeletedTransactionLinks(syncId, ref.id, ref.importedId);
+    }
     return c.json({ ok: true });
   } finally {
     for (const release of releases) release();

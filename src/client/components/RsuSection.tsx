@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, Link2, Pencil, Plus } from 'lucide-react';
 import type { EnrichedRsuGrant, EnrichedRsuTranche, RsuEffectiveStatus, RsuSummary } from '@shared/types';
 import { HIDDEN_VALUE, useFinancialValues } from '../lib/valueVisibility';
 import { Button } from '@client/components/ui/button';
 import { Card } from '@client/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
+import { Progress } from '@client/components/ui/progress';
 import { SectionHeader, SymbolTile } from './portfolio/parts';
 import { TYPE_META, dateParts, formatShortDate, formatVestCountdown, tileVars, visibleUnits } from './portfolio/format';
 
@@ -13,7 +14,6 @@ interface RsuSectionProps {
   summary: RsuSummary;
   baseCurrency: string;
   accountMap: Map<string, string>;
-  /** Shown in the header's right slot when there are no grants yet (e.g. while filtered to RSUs). */
   onAddGrant: () => void;
   onEditGrant: (grant: EnrichedRsuGrant) => void;
   onAddTranche: (grant: EnrichedRsuGrant) => void;
@@ -51,7 +51,7 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
   const { valuesHidden, formatMoney } = useFinancialValues();
   const units = valuesHidden ? () => HIDDEN_VALUE : visibleUnits;
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
-  const [showAllUpcoming, setShowAllUpcoming] = useState(false);
+  const [upcomingMode, setUpcomingMode] = useState<'preview' | 'year' | 'all'>('preview');
 
   if (grants.length === 0) {
     return (
@@ -60,7 +60,7 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
         <div className="flex flex-col items-center gap-3 rounded-3xl p-6 text-center" style={{ backgroundColor: 'var(--bg-surface)' }}>
           <p className="text-body">No RSU grants yet</p>
           <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-            Add a grant and its vesting schedule to see vested shares, upcoming vests and their value in {cur}.
+            Add a grant and its vesting schedule to track vested shares, upcoming vests, and yearly totals in {cur}.
           </p>
           <Button type="button" variant="default" onClick={onAddGrant} className="h-11 rounded-full px-5 text-label">
             Add RSU grant
@@ -70,9 +70,15 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
     );
   }
 
-  const in12m = summary.upcomingTranches.filter((t) => t.daysUntilVest <= 365).length;
+  const next12mItems = summary.upcomingTranches.filter((t) => t.daysUntilVest <= 365);
+  const in12m = next12mItems.length;
   const next = summary.nextVest;
   const nextCd = next ? formatVestCountdown(next.daysUntilVest) : null;
+  const headerRight =
+    summary.heldValueBase === 0 && summary.unvestedNetValueBase > 0
+      ? `${formatMoney(summary.unvestedNetValueBase, cur, true)} unvested`
+      : formatMoney(summary.heldValueBase, cur);
+
   const stats: Array<{ label: string; value: ReactNode; sub: ReactNode; accent?: boolean }> = [
     {
       label: 'Vested & held',
@@ -107,8 +113,15 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
       : { label: 'Next vest', value: 'None', sub: 'Fully vested' },
   ];
 
-  const upcoming = showAllUpcoming ? summary.upcomingTranches : summary.upcomingTranches.slice(0, UPCOMING_PREVIEW);
-  const maxYear = Math.max(1, ...summary.byYear.map((y) => y.netValueBase));
+  const upcoming =
+    upcomingMode === 'all'
+      ? summary.upcomingTranches
+      : upcomingMode === 'year'
+        ? next12mItems
+        : summary.upcomingTranches.slice(0, UPCOMING_PREVIEW);
+  const showYearDividers = upcomingMode !== 'preview' && upcoming.length > 12;
+  const hasMidStep = summary.upcomingTranches.length > 12 && in12m > UPCOMING_PREVIEW && in12m < summary.upcomingTranches.length;
+  const maxYear = Math.max(1, ...summary.byYear.map((y) => (valuesHidden ? y.units : y.netValueBase)));
 
   return (
     <section className="flex flex-col gap-4">
@@ -117,7 +130,7 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
           title="RSUs"
           right={
             <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              {formatMoney(summary.heldValueBase, cur)}
+              {headerRight}
             </span>
           }
         />
@@ -175,65 +188,124 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
             {upcoming.map((item, i) => {
               const cd = formatVestCountdown(item.daysUntilVest);
               const { month, day } = dateParts(item.vestDate);
+              const year = item.vestDate.slice(0, 4);
+              const prevYear = i > 0 ? upcoming[i - 1].vestDate.slice(0, 4) : null;
+              const needDivider = showYearDividers && year !== prevYear;
               const grant = grants.find((g) => g.id === item.grantId);
               const tranche = grant?.tranches.find((t) => t.id === item.trancheId);
               return (
-                <Button
-                  key={item.trancheId}
-                  type="button"
-                  disabled={!grant || !tranche}
-                  onClick={() => grant && tranche && onEditTranche(grant, tranche)}
-                  className="press flex w-full items-center gap-3 py-3 text-left"
-                  style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-[14px] tabular-nums"
-                    style={{ backgroundColor: 'var(--bg-subtle)' }}
+                <Fragment key={item.trancheId}>
+                  {needDivider && (
+                    <div
+                      className="pt-3 pb-1 text-caption font-semibold tabular-nums"
+                      style={{
+                        borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {year}
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={!grant || !tranche}
+                    onClick={() => grant && tranche && onEditTranche(grant, tranche)}
+                    className="press flex w-full items-center gap-3 py-3 text-left"
+                    style={{ borderTop: i === 0 || needDivider ? 'none' : '1px solid var(--border-subtle)' }}
                   >
-                    <span className="text-caption" style={{ color: 'var(--text-muted)', lineHeight: 1 }}>
-                      {month}
+                    <span
+                      aria-hidden="true"
+                      className="flex h-[42px] w-[42px] shrink-0 flex-col items-center justify-center rounded-[14px] tabular-nums"
+                      style={{ backgroundColor: 'var(--bg-subtle)' }}
+                    >
+                      <span className="text-caption" style={{ color: 'var(--text-muted)', lineHeight: 1 }}>
+                        {month}
+                      </span>
+                      <span className="text-body font-bold" style={{ lineHeight: 1.1 }}>
+                        {day}
+                      </span>
                     </span>
-                    <span className="text-body font-bold" style={{ lineHeight: 1.1 }}>
-                      {day}
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate text-body">
+                        {item.symbol} · {item.grantName || item.name}
+                      </span>
+                      <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {units(item.units)} sh
+                        {item.netUnits < item.units - 0.001 && ` · ${units(item.netUnits)} after tax`}
+                      </span>
                     </span>
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-body">
-                      {item.symbol} · {item.grantName || item.name}
+                    <span className="flex shrink-0 flex-col items-end">
+                      <span className="text-body font-semibold tabular-nums">
+                        {item.netValueBase !== null ? formatMoney(item.netValueBase, cur) : '—'}
+                      </span>
+                      <span className="text-caption" style={{ color: cd.soon ? 'var(--accent-text)' : 'var(--text-muted)' }}>
+                        {cd.label}
+                      </span>
                     </span>
-                    <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {units(item.units)} sh
-                      {item.netUnits < item.units - 0.001 && ` · ${units(item.netUnits)} after tax`}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 flex-col items-end">
-                    <span className="text-body font-semibold tabular-nums">
-                      {item.netValueBase !== null ? formatMoney(item.netValueBase, cur) : '—'}
-                    </span>
-                    <span className="text-caption" style={{ color: cd.soon ? 'var(--accent-text)' : 'var(--text-muted)' }}>
-                      {cd.label}
-                    </span>
-                  </span>
-                </Button>
+                  </Button>
+                </Fragment>
               );
             })}
             {summary.upcomingTranches.length > UPCOMING_PREVIEW && (
-              <Button
-                type="button"
-                onClick={() => setShowAllUpcoming((v) => !v)}
-                className="min-h-11 w-full text-label"
-                style={{ borderTop: '1px solid var(--border-subtle)', color: 'var(--accent-text)' }}
-              >
-                {showAllUpcoming ? 'Show fewer' : `Show all ${summary.upcomingTranches.length}`}
-              </Button>
+              <div className="flex items-center justify-center gap-4" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                {upcomingMode === 'preview' && hasMidStep && (
+                  <Button
+                    type="button"
+                    onClick={() => setUpcomingMode('year')}
+                    className="min-h-11 flex-1 text-label"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    Show next 12 months ({in12m})
+                  </Button>
+                )}
+                {upcomingMode === 'preview' && !hasMidStep && (
+                  <Button
+                    type="button"
+                    onClick={() => setUpcomingMode('all')}
+                    className="min-h-11 flex-1 text-label"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    Show all {summary.upcomingTranches.length}
+                  </Button>
+                )}
+                {upcomingMode === 'year' && (
+                  <>
+                    <Button
+                      type="button"
+                      onClick={() => setUpcomingMode('all')}
+                      className="min-h-11 flex-1 text-label"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      Show all {summary.upcomingTranches.length}
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={() => setUpcomingMode('preview')}
+                      className="min-h-11 flex-1 text-label"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Show fewer
+                    </Button>
+                  </>
+                )}
+                {upcomingMode === 'all' && (
+                  <Button
+                    type="button"
+                    onClick={() => setUpcomingMode('preview')}
+                    className="min-h-11 flex-1 text-label"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    Show fewer
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         </div>
       )}
 
-      {/* Vesting by year */}
-      {!valuesHidden && summary.byYear.length > 0 && (
+      {/* Vesting by calendar year */}
+      {summary.byYear.length > 0 && (
         <div className="flex flex-col gap-2">
           <SubLabel
             right={
@@ -252,25 +324,36 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
             Vesting by year
           </SubLabel>
           <div className="flex flex-col gap-3 rounded-3xl p-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-            {summary.byYear.map((yr) => (
-              <div key={yr.year} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
-                <span className="text-label tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                  {yr.year}
-                </span>
-                <div
-                  className="flex h-2 overflow-hidden rounded-full"
-                  role="img"
-                  aria-label={`${yr.year}: ${formatMoney(yr.vestedValueBase, cur)} vested, ${formatMoney(yr.unvestedValueBase, cur)} upcoming`}
-                  style={{ backgroundColor: 'var(--bg-subtle)' }}
-                >
-                  <div style={{ width: `${(yr.vestedValueBase / maxYear) * 100}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor }} />
-                  <div style={{ width: `${(yr.unvestedValueBase / maxYear) * 100}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor, opacity: 0.4 }} />
+            {summary.byYear.map((yr) => {
+              const total = valuesHidden ? yr.units : yr.netValueBase;
+              const vestedWidth = valuesHidden ? 0 : (yr.vestedValueBase / maxYear) * 100;
+              const unvestedWidth = valuesHidden ? (total / maxYear) * 100 : (yr.unvestedValueBase / maxYear) * 100;
+              return (
+                <div key={yr.year} className="grid grid-cols-[2.75rem_1fr_auto] items-center gap-3">
+                  <span className="text-label tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {yr.year}
+                  </span>
+                  <div
+                    className="flex h-2 overflow-hidden rounded-full"
+                    role="img"
+                    aria-label={`${yr.year}: ${visibleUnits(yr.units)} shares, ${formatMoney(yr.vestedValueBase, cur)} vested, ${formatMoney(yr.unvestedValueBase, cur)} upcoming`}
+                    style={{ backgroundColor: 'var(--bg-subtle)' }}
+                  >
+                    {vestedWidth > 0 && (
+                      <div style={{ width: `${vestedWidth}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor }} />
+                    )}
+                    {unvestedWidth > 0 && (
+                      <div style={{ width: `${unvestedWidth}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor, opacity: 0.4 }} />
+                    )}
+                  </div>
+                  <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {valuesHidden
+                      ? `${visibleUnits(yr.units)} sh`
+                      : `${visibleUnits(yr.units)} sh · ${formatMoney(yr.netValueBase, cur, true)}`}
+                  </span>
                 </div>
-                <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                  {formatMoney(yr.netValueBase, cur, true)}
-                </span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -304,6 +387,61 @@ function GrantRow({
   const linkedName = g.actual_account_id ? accountMap.get(g.actual_account_id) || 'Linked' : null;
   const vestedPct = Math.min(100, Math.max(0, g.vestedPct));
 
+  const nextTranche = useMemo(
+    () => g.tranches.find((t) => t.effectiveStatus === 'unvested') ?? null,
+    [g.tranches],
+  );
+
+  const tranchesByYear = useMemo(() => {
+    const map = new Map<string, EnrichedRsuTranche[]>();
+    for (const t of g.tranches) {
+      const yr = t.vest_date.slice(0, 4);
+      const list = map.get(yr) ?? [];
+      list.push(t);
+      map.set(yr, list);
+    }
+    return [...map.entries()];
+  }, [g.tranches]);
+
+  const defaultOpenYear = nextTranche
+    ? nextTranche.vest_date.slice(0, 4)
+    : tranchesByYear[tranchesByYear.length - 1]?.[0];
+  const [openYears, setOpenYears] = useState<Record<string, boolean>>({});
+  const isYearOpen = (yr: string) => (yr in openYears ? openYears[yr] : yr === defaultOpenYear);
+
+  const collapsedSubtitle =
+    vestedPct === 0 && g.unvestedUnits > 0
+      ? `${units(g.unvestedUnits)} sh unvested${nextTranche ? ` · Next ${formatShortDate(nextTranche.vest_date, false)} (${units(nextTranche.units)} sh)` : ''}`
+      : `${valuesHidden ? HIDDEN_VALUE : `${vestedPct.toFixed(0)}%`} vested · ${units(g.vestedUnits)} / ${units(g.totalUnits)} sh${!g.include_in_total ? ' · not in total' : ''}`;
+
+  const renderTrancheButton = (t: EnrichedRsuTranche) => {
+    const st = statusLabel(t.effectiveStatus);
+    const cd = formatVestCountdown(t.daysUntilVest);
+    return (
+      <Button
+        key={t.id}
+        type="button"
+        onClick={() => onEditTranche(g, t)}
+        className="press flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
+      >
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-body tabular-nums">{formatShortDate(t.vest_date)}</span>
+          <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            {units(t.units)} sh
+            {t.netUnits < t.units - 0.001 && ` · ${units(t.netUnits)} net`}
+            {t.vested_price !== null && ` · Vest price ${formatPrice(t.vested_price, g.currency)}`}
+          </span>
+        </span>
+        <span className="flex shrink-0 flex-col items-end">
+          <span className="text-body font-semibold tabular-nums">{t.netValueBase !== null ? formatMoney(t.netValueBase, cur) : '—'}</span>
+          <span className="text-caption" style={{ color: st.color }}>
+            {t.effectiveStatus === 'unvested' ? cd.label : st.label}
+          </span>
+        </span>
+      </Button>
+    );
+  };
+
   return (
     <Collapsible open={open} onOpenChange={onOpenChange} style={{ borderTop: first ? 'none' : '1px solid var(--border-subtle)' }}>
       <CollapsibleTrigger asChild>
@@ -312,15 +450,14 @@ function GrantRow({
           <SymbolTile symbol={g.symbol} tile={RSU_TILE} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-body">{g.grant_name || g.name}</span>
-            <span className="flex min-w-0 items-center gap-1 text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              <span className="truncate">
-                {valuesHidden ? HIDDEN_VALUE : `${vestedPct.toFixed(0)}%`} vested
-                {!g.include_in_total && ' · not in total'}
-              </span>
+            <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {collapsedSubtitle}
             </span>
           </span>
           <span className="flex shrink-0 flex-col items-end">
-            <span className="text-body font-semibold tabular-nums">{g.heldValueBase !== null ? formatMoney(g.heldValueBase, cur) : 'No quote'}</span>
+            <span className="text-body font-semibold tabular-nums">
+              {g.heldValueBase !== null ? formatMoney(g.heldValueBase, cur) : 'No quote'}
+            </span>
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {g.unvestedUnits > 0 && g.unvestedNetValueBase !== null ? `+${formatMoney(g.unvestedNetValueBase, cur, true)} unvested` : 'Fully vested'}
             </span>
@@ -335,9 +472,12 @@ function GrantRow({
       <CollapsibleContent className="flex flex-col gap-3 pb-4">
         {!valuesHidden && (
           <div className="flex flex-col gap-1.5">
-            <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-              <div className="h-full rounded-full" style={{ width: `${vestedPct}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor }} />
-            </div>
+            <Progress
+              value={vestedPct}
+              aria-label={`${vestedPct}% vested`}
+              className="bg-[var(--bg-subtle)]"
+              indicatorStyle={{ backgroundColor: tileVars(RSU_TILE).backgroundColor }}
+            />
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {units(g.heldUnits)} held
               {g.soldUnits > 0 && ` · ${units(g.soldUnits)} sold`}
@@ -352,35 +492,8 @@ function GrantRow({
             </span>
           </div>
         )}
-        <div className="divider-list overflow-hidden rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-          {g.tranches.map((t) => {
-            const st = statusLabel(t.effectiveStatus);
-            const cd = formatVestCountdown(t.daysUntilVest);
-            return (
-              <Button
-                key={t.id}
-                type="button"
-                onClick={() => onEditTranche(g, t)}
-                className="press flex w-full items-center gap-3 px-3.5 py-2.5 text-left"
-              >
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-body tabular-nums">{formatShortDate(t.vest_date)}</span>
-                  <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    {units(t.units)} sh
-                    {t.netUnits < t.units - 0.001 && ` · ${units(t.netUnits)} net`}
-                    {t.vested_price !== null && ` · FMV ${formatPrice(t.vested_price, g.currency)}`}
-                  </span>
-                </span>
-                <span className="flex shrink-0 flex-col items-end">
-                  <span className="text-body font-semibold tabular-nums">{t.netValueBase !== null ? formatMoney(t.netValueBase, cur) : '—'}</span>
-                  <span className="text-caption" style={{ color: st.color }}>
-                    {t.effectiveStatus === 'unvested' ? cd.label : st.label}
-                  </span>
-                </span>
-              </Button>
-            );
-          })}
-        </div>
+
+        {/* Grant actions at the top so users never scroll past 47 rows to edit */}
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" onClick={() => onEditGrant(g)} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl text-label">
             <Pencil className="h-4 w-4" />
@@ -391,6 +504,51 @@ function GrantRow({
             Add vest
           </Button>
         </div>
+
+        {/* Tranches: flat when <= 8, grouped by calendar year when larger */}
+        {g.tranches.length <= 8 ? (
+          <div className="divider-list overflow-hidden rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+            {g.tranches.map(renderTrancheButton)}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {tranchesByYear.map(([yr, rows]) => {
+              const yrUnits = rows.reduce((s, t) => s + t.units, 0);
+              const yrValue = rows.every((t) => t.netValueBase !== null)
+                ? rows.reduce((s, t) => s + (t.netValueBase ?? 0), 0)
+                : null;
+              return (
+                <Collapsible
+                  key={yr}
+                  open={isYearOpen(yr)}
+                  onOpenChange={(o) => setOpenYears((prev) => ({ ...prev, [yr]: o }))}
+                  className="overflow-hidden rounded-2xl"
+                  style={{ backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <CollapsibleTrigger asChild>
+                    <Button type="button" className="group flex min-h-11 w-full items-center gap-2 px-3.5 text-left">
+                      <span className="text-label font-semibold tabular-nums">{yr}</span>
+                      <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {rows.length} vest{rows.length === 1 ? '' : 's'} · {units(yrUnits)} sh
+                      </span>
+                      <span className="ml-auto text-label font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        {yrValue !== null ? formatMoney(yrValue, cur, true) : '—'}
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="divider-list border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {rows.map(renderTrancheButton)}
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            })}
+          </div>
+        )}
       </CollapsibleContent>
     </Collapsible>
   );

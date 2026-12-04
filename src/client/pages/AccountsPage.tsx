@@ -77,9 +77,10 @@ export function AccountsPage({
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // Drag-and-drop between groups on desktop
+  // Drag-and-drop: reorder rows within a group and move between groups on desktop
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null); // group id or '__ungrouped__'
+  const [dropSlot, setDropSlot] = useState<{ accountId: string; position: 'before' | 'after' } | null>(null);
 
   // Add account sheet
   const [addOpen, setAddOpen] = useState(false);
@@ -264,6 +265,58 @@ export function AccountsPage({
     );
   }
 
+  function reorderAccount(sourceId: string, targetId: string, position: 'before' | 'after') {
+    if (sourceId === targetId) return;
+    const source = accounts.find((a) => a.id === sourceId);
+    const target = accounts.find((a) => a.id === targetId);
+    if (!source || !target || source.closed || target.closed) return;
+
+    const sourceGroupId = source.account_group_id && groupIds.has(source.account_group_id) ? source.account_group_id : null;
+    const targetGroupId = target.account_group_id && groupIds.has(target.account_group_id) ? target.account_group_id : null;
+
+    const prevAccounts = accounts;
+    const withoutSource = accounts.filter((a) => a.id !== sourceId);
+    const targetIdx = withoutSource.findIndex((a) => a.id === targetId);
+    if (targetIdx < 0) return;
+    const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+    const updatedSource: ManagedAccount =
+      sourceGroupId !== targetGroupId ? { ...source, account_group_id: targetGroupId } : source;
+    const nextAccounts = [...withoutSource.slice(0, insertAt), updatedSource, ...withoutSource.slice(insertAt)];
+
+    const orderUnchanged = nextAccounts.every((a, i) => a.id === accounts[i].id);
+    if (orderUnchanged && sourceGroupId === targetGroupId) return;
+
+    setAccounts(nextAccounts);
+    const nextIds = nextAccounts.map((a) => a.id);
+
+    if (sourceGroupId !== targetGroupId) {
+      const targetGroup = targetGroupId ? groups.find((g) => g.id === targetGroupId) : null;
+      void run(
+        async () => {
+          await apiFetch(`/api/accounts/${sourceId}`, { method: 'PATCH', body: JSON.stringify({ accountGroupId: targetGroupId }) });
+          await apiFetch('/api/accounts/order', { method: 'PUT', body: JSON.stringify({ accountIds: nextIds }) });
+        },
+        targetGroup ? `Moved ${source.name} to ${targetGroup.name}` : `${source.name} is now ungrouped`,
+      );
+      return;
+    }
+
+    void apiFetch('/api/accounts/order', {
+      method: 'PUT',
+      body: JSON.stringify({ accountIds: nextIds }),
+    }).catch((err) => {
+      setAccounts(prevAccounts);
+      onToast(err instanceof Error ? err.message : 'Could not save account order', 'error');
+    });
+  }
+
+  function nudgeAccountInList(accountId: string, siblings: ManagedAccount[], delta: -1 | 1) {
+    const idx = siblings.findIndex((a) => a.id === accountId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= siblings.length) return;
+    reorderAccount(accountId, siblings[nextIdx].id, delta < 0 ? 'before' : 'after');
+  }
+
   const handlePanelSaved = useCallback(
     async (message: string, closePanel?: boolean) => {
       if (closePanel) setSelectedId(null);
@@ -273,7 +326,7 @@ export function AccountsPage({
     [onChanged, load],
   );
 
-  const row = (a: ManagedAccount, i: number) => {
+  const row = (a: ManagedAccount, i: number, list: ManagedAccount[]) => {
     const actualCents = accountActualCents(a);
     const investCents = accountInvestCents(a);
     const onHome = !hiddenHomeAccounts.includes(a.id);
@@ -299,7 +352,9 @@ export function AccountsPage({
       ? `Invest ${formatMoney(investCents / 100, baseCurrency, !wide && Math.abs(investCents) >= 1_000_000)}`
       : null;
 
-    const canDrag = wide && !a.closed && !editing && groups.length > 0 && !busy;
+    const canDrag = wide && !a.closed && !editing && !busy && !trimmedQuery && (list.length > 1 || groups.length > 0);
+    const showBefore = dropSlot?.accountId === a.id && dropSlot.position === 'before' && draggingId !== a.id;
+    const showAfter = dropSlot?.accountId === a.id && dropSlot.position === 'after' && draggingId !== a.id;
 
     return (
       <div
@@ -311,26 +366,82 @@ export function AccountsPage({
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', a.id);
         }}
+        onDragOver={
+          canDrag
+            ? (e) => {
+                if (!draggingId || draggingId === a.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                if (dropSlot?.accountId !== a.id || dropSlot.position !== pos) {
+                  setDropSlot({ accountId: a.id, position: pos });
+                }
+              }
+            : undefined
+        }
+        onDragLeave={
+          canDrag
+            ? (e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropSlot?.accountId === a.id) {
+                  setDropSlot(null);
+                }
+              }
+            : undefined
+        }
+        onDrop={
+          canDrag
+            ? (e) => {
+                if (!draggingId || draggingId === a.id) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const id = e.dataTransfer.getData('text/plain') || draggingId;
+                const pos = dropSlot?.accountId === a.id ? dropSlot.position : 'before';
+                setDropSlot(null);
+                setDropTarget(null);
+                setDraggingId(null);
+                if (id) reorderAccount(id, a.id, pos);
+              }
+            : undefined
+        }
         onDragEnd={() => {
           setDraggingId(null);
           setDropTarget(null);
+          setDropSlot(null);
         }}
-        className={`group flex items-center px-4 transition-colors duration-150 ${isSelected ? '' : 'hover:bg-[var(--bg-hover)]'}`}
+        className={`group relative flex items-center px-4 transition-colors duration-150 ${isSelected ? '' : 'hover:bg-[var(--bg-hover)]'}`}
         style={{
           borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)',
           opacity: draggingId === a.id ? 0.45 : a.closed ? 0.72 : 1,
           backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
         }}
       >
-        {canDrag && (
+        {showBefore && (
           <span
             aria-hidden="true"
-            title="Drag to another group"
-            className="-ml-1.5 mr-1.5 flex shrink-0 cursor-grab items-center opacity-35 transition-opacity duration-150 group-hover:opacity-80 active:cursor-grabbing"
+            className="pointer-events-none absolute inset-x-3 top-0 h-0.5 rounded-full"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+        )}
+        {canDrag && (
+          <Button
+            type="button"
+            aria-label={`Reorder ${a.name} (use Up or Down arrows)`}
+            title="Drag to reorder or move between groups"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                nudgeAccountInList(a.id, list, -1);
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                nudgeAccountInList(a.id, list, 1);
+              }
+            }}
+            className="-ml-1.5 mr-1.5 flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-35 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-80 active:cursor-grabbing"
             style={muted}
           >
             <GripVertical className="h-4 w-4" />
-          </span>
+          </Button>
         )}
         {!a.closed && (
           <div
@@ -428,6 +539,13 @@ export function AccountsPage({
             </span>
           </div>
         )}
+        {showAfter && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-3 bottom-0 h-0.5 rounded-full"
+            style={{ backgroundColor: 'var(--accent)' }}
+          />
+        )}
       </div>
     );
   };
@@ -518,7 +636,7 @@ export function AccountsPage({
           }}
         >
           {list.length ? (
-            list.map(row)
+            list.map((item, idx) => row(item, idx, list))
           ) : (
             <div className="flex items-center justify-between gap-3 px-4 py-4">
               <p className="text-body" style={muted}>
@@ -551,7 +669,8 @@ export function AccountsPage({
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden="true" style={muted} />
           <Input
             ref={searchRef}
-            type="search"
+            type="text"
+            role="searchbox"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={wide ? 'Filter accounts… (/)' : 'Filter accounts…'}
@@ -617,7 +736,7 @@ export function AccountsPage({
 
       {error && (
         <Alert
-          variant="destructive"
+          variant="destructive-banner"
           className="flex items-center justify-between gap-3 rounded-2xl p-4"
         >
           <span className="min-w-0 text-body font-semibold">{error}</span>
@@ -686,11 +805,9 @@ export function AccountsPage({
                   ? 'Hide closed accounts'
                   : `Show ${filteredClosed.length} closed account${filteredClosed.length === 1 ? '' : 's'}`}
               </CollapsibleTrigger>
-              {showClosed && (
-                <CollapsibleContent asChild>
-                  {section('Closed', filteredClosed, { showTotal: false })}
-                </CollapsibleContent>
-              )}
+              <CollapsibleContent asChild>
+                {section('Closed', filteredClosed, { showTotal: false })}
+              </CollapsibleContent>
             </>
           )}
         </>

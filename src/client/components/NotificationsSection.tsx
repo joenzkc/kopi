@@ -426,7 +426,6 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                   <RadioGroupItem
                     key={mode}
                     value={mode}
-                    onClick={on ? () => void updatePrefs({ emailMode: mode }) : undefined}
                     className="relative h-8 rounded-lg text-label transition-colors duration-150"
                     style={{
                       color: on ? 'var(--accent-fg)' : 'var(--text-muted)',
@@ -481,10 +480,7 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
                     <div className="flex items-center gap-1.5 text-body" style={{ color: 'var(--text-primary)' }}>
                       <span className="truncate">{sub.device_label}</span>
                       {isCurrent && (
-                        <Badge
-                          className="shrink-0 px-1.5 py-0.5 text-caption font-bold"
-                          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-                        >
+                        <Badge variant="accent" className="shrink-0 px-2 py-0.5 text-caption font-bold">
                           This device
                         </Badge>
                       )}

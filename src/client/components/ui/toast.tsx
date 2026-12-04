@@ -54,8 +54,11 @@ function Toaster({ notification, onDismiss }: { notification: ToastMessage | nul
       >
         <span aria-hidden="true">{shownMessage}</span>
         {shownNote?.action && (
-          <Button type="button" className="-my-2 min-h-11 min-w-11 rounded-full px-2 underline underline-offset-4 focus-visible:outline-2"
-            onClick={() => { const action = notification?.action; if (!action) return; onDismiss(); action.onClick(); }}>
+          <Button
+            type="button"
+            className="-my-2 min-h-11 min-w-11 rounded-full px-2 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bg-canvas)]"
+            onClick={() => { const action = notification?.action; if (!action) return; onDismiss(); action.onClick(); }}
+          >
             {shownNote.action.label}
           </Button>
         )}
@@ -66,7 +69,7 @@ function Toaster({ notification, onDismiss }: { notification: ToastMessage | nul
           hotkey={[]}
           label="Notifications"
           // Clear the mobile nav pill: its offset (incl. the home-indicator inset, see App.tsx) + its 68px height + a 12px gap.
-          className="pointer-events-none fixed inset-x-0 bottom-[calc(max(16px,_env(safe-area-inset-bottom)_+_8px)_+_80px)] z-[60] flex justify-center px-4 md:bottom-8"
+          className="pointer-events-none fixed inset-x-0 bottom-[calc(max(16px,_env(safe-area-inset-bottom)_+_8px)_+_80px)] z-[70] flex justify-center px-4 md:bottom-8"
         />
       </div>
       <div role="status" aria-live="polite" className="sr-only">{message}</div>

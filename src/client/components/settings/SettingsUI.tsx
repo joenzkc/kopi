@@ -73,11 +73,9 @@ export function Disclosure({ title, description, children }: { title: string; de
         </span>
         <ChevronDown className="h-4 w-4 shrink-0 transition-transform" style={{ transform: open ? 'rotate(180deg)' : 'none', color: 'var(--text-muted)' }} />
       </CollapsibleTrigger>
-      {open && (
-        <CollapsibleContent className="flex flex-col gap-4 border-t px-4 pb-4 pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
-          {children}
-        </CollapsibleContent>
-      )}
+      <CollapsibleContent className="flex flex-col gap-4 border-t px-4 pb-4 pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        {children}
+      </CollapsibleContent>
     </Collapsible>
   );
 }

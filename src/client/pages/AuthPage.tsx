@@ -3,6 +3,7 @@ import { Fingerprint, Lock, ShieldCheck } from 'lucide-react';
 import { startAuthentication } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 import { apiFetch } from '../lib/api';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -21,11 +22,29 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
   const [confirmPassword, setConfirmPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<'username' | 'password' | 'confirm' | null>(null);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setInvalidField(null);
+    if (!username.trim()) {
+      setInvalidField('username');
+      setError('Enter your username');
+      return;
+    }
+    if (!password) {
+      setInvalidField('password');
+      setError('Enter your password');
+      return;
+    }
+    if (needsSetup && password.length < 8) {
+      setInvalidField('password');
+      setError('Password must be at least 8 characters');
+      return;
+    }
     if (needsSetup && password !== confirmPassword) {
+      setInvalidField('confirm');
       setError('Passwords do not match');
       return;
     }
@@ -94,7 +113,8 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
                 type="button"
                 disabled={loading}
                 onClick={handlePasskeyLogin}
-                variant="default" className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-body font-bold disabled:opacity-50"
+                variant="default"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-body disabled:opacity-50"
               >
                 <Fingerprint className="h-4 w-4" />
                 Sign in with passkey
@@ -109,75 +129,82 @@ export function AuthPage({ needsSetup, hasPasskeys, onAuthenticated }: AuthPageP
             </>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <Label htmlFor="auth-username" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                Username
-              </Label>
-              <Input
-                id="auth-username"
-                type="text"
-                autoComplete="username"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-            </div>
-
-            <div>
-              <Label htmlFor="auth-password" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                Password
-              </Label>
-              <Input
-                id="auth-password"
-                type="password"
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                required
-                minLength={needsSetup ? 8 : 1}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={needsSetup ? 'At least 8 characters' : undefined}
-              />
-            </div>
-
-            {needsSetup && (
+          <form noValidate onSubmit={handleSubmit}>
+            <fieldset disabled={loading} className="space-y-4">
               <div>
-                <Label htmlFor="auth-confirm-password" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
-                  Confirm password
+                <Label htmlFor="auth-username" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                  Username
                 </Label>
                 <Input
-                  id="auth-confirm-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat password"
+                  id="auth-username"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(e) => {
+                    setUsername(e.target.value);
+                    if (invalidField === 'username') setInvalidField(null);
+                  }}
+                  aria-invalid={invalidField === 'username' || undefined}
                 />
               </div>
-            )}
 
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl px-3.5 py-2.5 text-caption"
-                style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
-              >
-                {error}
+              <div>
+                <Label htmlFor="auth-password" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                  Password
+                </Label>
+                <Input
+                  id="auth-password"
+                  type="password"
+                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (invalidField === 'password') setInvalidField(null);
+                  }}
+                  placeholder={needsSetup ? 'At least 8 characters' : undefined}
+                  aria-invalid={invalidField === 'password' || undefined}
+                />
               </div>
-            )}
 
-            <Button
-              type="submit"
-              disabled={loading}
-              variant="default" className="flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-body font-bold disabled:opacity-50"
-            >
-              {needsSetup ? <ShieldCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
-              {loading ? 'Please wait…' : needsSetup ? 'Create owner account' : 'Sign in'}
-            </Button>
+              {needsSetup && (
+                <div>
+                  <Label htmlFor="auth-confirm-password" className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                    Confirm password
+                  </Label>
+                  <Input
+                    id="auth-confirm-password"
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      if (invalidField === 'confirm') setInvalidField(null);
+                    }}
+                    placeholder="Repeat password"
+                    aria-invalid={invalidField === 'confirm' || undefined}
+                  />
+                </div>
+              )}
+
+              {error && (
+                <Alert variant="destructive-banner" className="text-caption">
+                  {error}
+                </Alert>
+              )}
+
+              <Button
+                type="submit"
+                disabled={loading}
+                variant="default"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl px-4 text-body disabled:opacity-50"
+              >
+                {needsSetup ? <ShieldCheck className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+                {loading ? 'Please wait…' : needsSetup ? 'Create owner account' : 'Sign in'}
+              </Button>
+            </fieldset>
           </form>
         </Card>
 

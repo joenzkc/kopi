@@ -4,10 +4,10 @@ import { combinePurchase, sameInstrument } from '@shared/portfolio';
 import { ApiError, apiFetch } from '../../lib/api';
 import { useFinancialValues } from '../../lib/valueVisibility';
 import { Sheet } from '../Sheet';
-import { Alert } from '../ui/alert';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Select } from '../ui/select';
+import { Alert } from '@client/components/ui/alert';
+import { Button } from '@client/components/ui/button';
+import { Input } from '@client/components/ui/input';
+import { Select } from '@client/components/ui/select';
 import { Field, SubmitButton, SymbolTile } from './parts';
 import { SymbolSearch, type SearchHit } from './SymbolSearch';
 import { TYPE_META, accountOptions, currencyOptions, visibleUnits } from './format';
@@ -135,7 +135,7 @@ export function PurchaseSheet({ open, onClose, holdings, initialHolding, initial
 
   return <Sheet open={open} onClose={onClose} title={type === 'crypto' ? 'Add crypto' : 'Add stock'} financialForm layout="tall"
     dirty={Boolean(quantity || price || fees || openingCost || (asset && !initialHolding))} dismissible={!saving}
-    footer={<div className="flex flex-col gap-3">{error && <Alert as="p" id={`${id}-error`} variant="destructive" role="alert">{error}</Alert>}<SubmitButton form={id} disabled={saving}>{saving ? 'Recording…' : 'Record purchase'}</SubmitButton></div>}>
+    footer={<div className="flex flex-col gap-3">{error && <Alert as="p" id={`${id}-error`} variant="destructive">{error}</Alert>}<SubmitButton form={id} disabled={saving}>{saving ? 'Recording…' : 'Record purchase'}</SubmitButton></div>}>
     <form ref={form} id={id} noValidate aria-busy={saving} onSubmit={save}>
       <fieldset disabled={saving} className="flex min-w-0 flex-col gap-5 disabled:opacity-70">
         {asset ? <div className="flex items-center gap-3"><SymbolTile symbol={asset.symbol} tile={TYPE_META[asset.asset_type].tile} /><div className="min-w-0 flex-1"><p className="break-words text-body font-semibold">{asset.name}</p><p className="text-caption" style={{ color: 'var(--text-muted)' }}>{asset.symbol}</p></div>
@@ -153,17 +153,17 @@ export function PurchaseSheet({ open, onClose, holdings, initialHolding, initial
                 }}>Use asset</Button><Button type="button" className="min-h-11 text-label" style={{ color: 'var(--text-secondary)' }} onClick={() => setManual(false)}>Search instead</Button></div>
               </div>}
           </>}
-        <Field label="Account" htmlFor={`${id}-account`}><Select id={`${id}-account`} aria-label="Account" placeholder="Choose account…" disabled={saving} value={account} onValueChange={(value) => { setAccount(value); setTargetId(''); setOpeningCost(''); setError(null); }} options={accountOptions(accounts)} /></Field>
+        <Field label="Account" htmlFor={`${id}-account`}><Select id={`${id}-account`} aria-label="Account" aria-invalid={invalid === 'account' || undefined} aria-describedby={fieldError('account')} placeholder="Choose account…" disabled={saving} value={account} onValueChange={(value) => { setAccount(value); setTargetId(''); setOpeningCost(''); setError(null); if (invalid === 'account') setInvalid(''); }} options={accountOptions(accounts)} /></Field>
         {candidates.length > 1 && <Field label="Add to holding" htmlFor={`${id}-target`}><Select id={`${id}-target`} aria-label="Add to holding" value={targetId} disabled={saving} onValueChange={(value) => { setTargetId(value); setOpeningCost(''); }} options={candidates.map((h) => ({ value: h.id, label: `${visibleUnits(h.quantity)} units · ${h.currency} · ${formatPrice(h.avg_cost, h.currency)}` }))} /></Field>}
         {target && <p className="text-body" style={{ color: 'var(--text-secondary)' }}>You hold {visibleUnits(target.quantity)} {type === 'crypto' ? 'units' : 'shares'}{target.avg_cost > 0 ? ` at ${formatPrice(target.avg_cost, target.currency)} each` : ', with no average cost recorded'}.</p>}
-        <Field label={type === 'crypto' ? 'Units purchased' : 'Shares purchased'} htmlFor={`${id}-quantity`}><Input id={`${id}-quantity`} name="quantity" type="number" inputMode="decimal" step="any" min="0" value={quantity} onChange={(e) => update(setQuantity, e.target.value)} placeholder="0" className="tabular-nums" aria-invalid={invalid === 'quantity'} aria-describedby={fieldError('quantity')} /></Field>
+        <Field label={type === 'crypto' ? 'Units purchased' : 'Shares purchased'} htmlFor={`${id}-quantity`}><Input id={`${id}-quantity`} name="quantity" type="number" inputMode="decimal" step="any" min="0" value={quantity} onChange={(e) => update(setQuantity, e.target.value)} placeholder="0" className="tabular-nums" aria-invalid={invalid === 'quantity' || undefined} aria-describedby={fieldError('quantity')} /></Field>
         <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] items-end gap-3">
-          <Field label={type === 'crypto' ? 'Price per unit' : 'Price per share'} htmlFor={`${id}-price`}><Input id={`${id}-price`} name="price" type="number" inputMode="decimal" step="any" min="0" value={price} onChange={(e) => update(setPrice, e.target.value)} placeholder="0.00" className="tabular-nums" aria-invalid={invalid === 'price'} aria-describedby={fieldError('price')} /></Field>
+          <Field label={type === 'crypto' ? 'Price per unit' : 'Price per share'} htmlFor={`${id}-price`}><Input id={`${id}-price`} name="price" type="number" inputMode="decimal" step="any" min="0" value={price} onChange={(e) => update(setPrice, e.target.value)} placeholder="0.00" className="tabular-nums" aria-invalid={invalid === 'price' || undefined} aria-describedby={fieldError('price')} /></Field>
           <Field label="Currency" htmlFor={`${id}-currency`}>{target ? <Input id={`${id}-currency`} aria-label="Purchase currency" value={costCurrency} readOnly autoComplete="off" /> : <Select id={`${id}-currency`} aria-label="Purchase currency" disabled={saving} value={costCurrency} onValueChange={setCurrency} options={currencyOptions()} />}</Field>
         </div>
         {target && <p className="-mt-3 text-caption" style={{ color: 'var(--text-muted)' }}>Enter costs in {costCurrency}, the currency used by this holding.</p>}
-        <Field label={`Fees (${costCurrency}, optional)`} htmlFor={`${id}-fees`}><Input id={`${id}-fees`} name="fees" type="number" inputMode="decimal" step="any" min="0" value={fees} onChange={(e) => update(setFees, e.target.value)} placeholder="0.00" className="tabular-nums" aria-invalid={invalid === 'fees'} aria-describedby={fieldError('fees')} /></Field>
-        {needsOpeningCost && <Field label={`Current average cost (${costCurrency})`} htmlFor={`${id}-opening`}><Input id={`${id}-opening`} name="opening_average_cost" type="number" inputMode="decimal" step="any" min="0" value={openingCost} onChange={(e) => update(setOpeningCost, e.target.value)} placeholder="0.00" aria-invalid={invalid === 'opening_average_cost'} aria-describedby={fieldError('opening_average_cost')} /><p className="text-caption" style={{ color: 'var(--text-muted)' }}>The previous cost is missing. Add it to calculate an accurate new average.</p></Field>}
+        <Field label={`Fees (${costCurrency}, optional)`} htmlFor={`${id}-fees`}><Input id={`${id}-fees`} name="fees" type="number" inputMode="decimal" step="any" min="0" value={fees} onChange={(e) => update(setFees, e.target.value)} placeholder="0.00" className="tabular-nums" aria-invalid={invalid === 'fees' || undefined} aria-describedby={fieldError('fees')} /></Field>
+        {needsOpeningCost && <Field label={`Current average cost (${costCurrency})`} htmlFor={`${id}-opening`}><Input id={`${id}-opening`} name="opening_average_cost" type="number" inputMode="decimal" step="any" min="0" value={openingCost} onChange={(e) => update(setOpeningCost, e.target.value)} placeholder="0.00" aria-invalid={invalid === 'opening_average_cost' || undefined} aria-describedby={fieldError('opening_average_cost')} /><p className="text-caption" style={{ color: 'var(--text-muted)' }}>The previous cost is missing. Add it to calculate an accurate new average.</p></Field>}
         {combined && <section aria-label="After this purchase" className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
           <h3 className="text-label font-semibold">After this purchase</h3><dl className="flex flex-col gap-2 text-body tabular-nums">
             <div className="flex justify-between gap-3"><dt style={{ color: 'var(--text-muted)' }}>Total {type === 'crypto' ? 'units' : 'shares'}</dt><dd className="break-words text-right font-semibold">{visibleUnits(combined.quantity)}</dd></div>

@@ -13,7 +13,10 @@ function Checkbox({ className, ...props }: CheckboxProps) {
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
-      className={cn('group/checkbox flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl', className)}
+      className={cn(
+        'group/checkbox flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
+        className,
+      )}
       {...props}
     >
       <span className="flex h-[22px] w-[22px] items-center justify-center rounded-[7px] border-2 border-[var(--border-strong)] transition-colors duration-150 group-data-[checked]/checkbox:border-[var(--accent-fill)] group-data-[checked]/checkbox:bg-[var(--accent-fill)]">

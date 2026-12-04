@@ -4,9 +4,10 @@ import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction, Tra
 import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { Card } from '@client/components/ui/card';
+import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Textarea } from '@client/components/ui/textarea';
@@ -105,14 +106,18 @@ function EditTransactionForm({
     }
   }
 
+  const [amountInvalid, setAmountInvalid] = useState(false);
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !hasChanges) return;
     if (!Number.isSafeInteger(amountCents) || magnitude < 0) {
+      setAmountInvalid(true);
       setError('Enter a valid amount.');
       return;
     }
 
+    setAmountInvalid(false);
     setBusy(true);
     setError(null);
     try {
@@ -131,7 +136,7 @@ function EditTransactionForm({
   const fieldGap = compact ? 'space-y-3.5' : 'space-y-4';
 
   return (
-    <form onSubmit={save} className="min-w-0">
+    <form noValidate onSubmit={save} className="min-w-0">
       <fieldset disabled={busy} className={`min-w-0 ${fieldGap}`}>
         <div>
           <Label htmlFor="edit-tx-payee" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
@@ -168,42 +173,34 @@ function EditTransactionForm({
               required
               readOnly={split}
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                if (amountInvalid) setAmountInvalid(false);
+              }}
+              aria-invalid={amountInvalid || undefined}
             />
           </div>
           <div className="min-w-0">
             <span id="edit-tx-direction" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
               Direction
             </span>
-            <RadioGroup
-              aria-labelledby="edit-tx-direction"
+            <Segmented
+              ariaLabel="Direction"
               value={direction}
-              onValueChange={setDirection}
-              disabled={split}
-              className="grid h-11 grid-cols-2 gap-1 rounded-[0.875rem] p-1 data-[disabled]:opacity-50"
-              style={{ backgroundColor: 'var(--bg-subtle)' }}
-            >
-              {[
+              onChange={(next) => { if (!split) setDirection(next); }}
+              options={[
                 { value: 'out', label: 'Out' },
                 { value: 'in', label: 'In' },
-              ].map((o) => (
-                <RadioGroupItem
-                  key={o.value}
-                  value={o.value}
-                  className="min-w-12 rounded-[0.625rem] px-3 text-label transition-colors duration-150"
-                  style={direction === o.value ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' } : { color: 'var(--text-muted)' }}
-                >
-                  {o.label}
-                </RadioGroupItem>
-              ))}
-            </RadioGroup>
+              ]}
+              className={split ? 'pointer-events-none opacity-50' : undefined}
+            />
           </div>
         </div>
         <div>
           <Label htmlFor="edit-tx-date" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
             Date
           </Label>
-          <Input id="edit-tx-date" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+          <DatePicker id="edit-tx-date" value={date} onValueChange={setDate} align="start" />
         </div>
         {canEditCategory && (
           <div>
@@ -309,6 +306,7 @@ export function EditTransactionSheet(props: EditTransactionSheetProps) {
       open
       financialForm
       dirty={formState.dirty}
+      dismissible={!formState.busy}
       onClose={() => {
         if (!formState.busy) props.onClose();
       }}

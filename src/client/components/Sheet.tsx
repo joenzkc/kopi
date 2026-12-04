@@ -35,7 +35,7 @@ interface SheetProps {
   children: ReactNode;
 }
 
-/** Floating confirmation dialog matching Sheet's discard prompt; reusable by inline desktop workflows. */
+/** Floating confirmation dialog matching Sheet's discard prompt; reusable across modal and inline workflows. */
 export function ConfirmDialog({
   open,
   onOpenChange,
@@ -43,19 +43,23 @@ export function ConfirmDialog({
   description,
   cancelLabel = 'Keep editing',
   confirmLabel = 'Discard',
+  confirmTone = 'destructive',
+  busy = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description: string;
+  description: ReactNode;
   cancelLabel?: string;
   confirmLabel?: string;
+  confirmTone?: 'default' | 'destructive';
+  busy?: boolean;
   onConfirm: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
-    <AlertDialog.Root open={open} onOpenChange={onOpenChange}>
+    <AlertDialog.Root open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next); }}>
       <AlertDialog.Portal>
         <AlertDialog.Backdrop forceRender className="sheet-discard-backdrop" />
         <AlertDialog.Viewport className="sheet-discard-viewport">
@@ -65,14 +69,25 @@ export function ConfirmDialog({
               {description}
             </AlertDialog.Description>
             <div className="mt-5 flex gap-3">
-              <AlertDialog.Close render={<Button ref={cancelRef} type="button" variant="default" className="min-h-11 flex-1 rounded-xl px-3 text-label" />}>
+              <AlertDialog.Close
+                render={
+                  <Button
+                    ref={cancelRef}
+                    type="button"
+                    variant={confirmTone === 'destructive' ? 'default' : 'secondary'}
+                    disabled={busy}
+                    className="min-h-11 flex-1 rounded-xl px-3 text-label"
+                  />
+                }
+              >
                 {cancelLabel}
               </AlertDialog.Close>
               <Button
                 type="button"
-                variant="secondary"
+                variant={confirmTone === 'destructive' ? 'secondary' : 'default'}
+                disabled={busy}
                 className="min-h-11 flex-1 rounded-xl px-3 text-label"
-                style={{ color: 'var(--negative)' }}
+                style={confirmTone === 'destructive' ? { color: 'var(--negative)' } : undefined}
                 onClick={onConfirm}
               >
                 {confirmLabel}

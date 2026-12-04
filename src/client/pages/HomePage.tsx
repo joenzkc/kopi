@@ -8,7 +8,9 @@ import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Tile } from '../components/Tile';
 import { EditTransactionSheet } from '../components/EditTransactionSheet';
-import { ProgressBar, currentMonthKey } from './BudgetPage';
+import { ProgressBar } from '../components/budget/ProgressBar';
+import { currentMonthKey } from './BudgetPage';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Badge } from '@client/components/ui/badge';
@@ -329,13 +331,13 @@ export function HomePage({
   );
 
   const offlineAlert = !data.actualConnected && (
-    <div className="flex items-start gap-3 rounded-3xl p-4 text-body" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+    <Alert variant="warning" className="flex items-start gap-3 rounded-3xl p-4 text-body">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
       <div>
         <div className="font-bold">Actual HTTP API unreachable</div>
         <p className="mt-0.5 opacity-90">{data.actualError || 'Check ACTUAL_API_URL and ACTUAL_API_KEY in container settings.'}</p>
       </div>
-    </div>
+    </Alert>
   );
 
   const accountsSection = data.accounts.length > 0 && (
@@ -360,7 +362,6 @@ export function HomePage({
                 <RadioGroupItem
                   key={c.id}
                   value={c.id}
-                  onClick={on ? () => chooseGroup(c.id) : undefined}
                   className="h-9 shrink-0 rounded-full px-3.5 text-label transition"
                   style={{ backgroundColor: on ? 'var(--accent)' : 'var(--bg-surface)', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
                 >

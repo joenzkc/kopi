@@ -170,7 +170,8 @@
   label,
   summary,
   input,
-  select {
+  select,
+  textarea {
     touch-action: manipulation;
   }
 
@@ -219,16 +220,18 @@ html {
   padding-top: max(0.75rem, env(safe-area-inset-top));
 }
 
-/* Keep wrappers visible when their unstyled input receives keyboard focus. */
+/* Keep wrappers visible when their unstyled input receives focus, using Kopi's soft ring instead of a harsh 0px outline. */
 .focus-ring-within:has(:focus-visible) {
-  outline: 2px solid var(--accent-text);
-  outline-offset: 2px;
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  outline: none;
 }
 
 @supports not selector(:has(:focus-visible)) {
   .focus-ring-within:focus-within {
-    outline: 2px solid var(--accent-text);
-    outline-offset: 2px;
+    border-color: var(--accent-text);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+    outline: none;
   }
 }
 
@@ -288,6 +291,7 @@ html {
     width: 100%;
     min-width: 0;
     max-width: 100%;
+    min-height: 2.75rem;
     box-sizing: border-box;
     border-radius: 0.875rem;
     border: 1px solid var(--border-subtle);
@@ -301,17 +305,23 @@ html {
     transition: border-color 150ms ease, box-shadow 150ms ease;
   }
 
-  input[type='date'].input-field {
-    -webkit-appearance: none;
-    appearance: none;
-    display: block;
-    text-align: left;
-    min-height: 2.75rem;
-  }
-
   .input-field:focus {
     border-color: var(--accent-text);
     box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .input-field[aria-invalid='true'] {
+    border-color: var(--negative);
+  }
+
+  .input-field[aria-invalid='true']:focus {
+    border-color: var(--negative);
+    box-shadow: 0 0 0 3px var(--negative-soft);
+  }
+
+  .input-field:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
   }
 
   .input-field::placeholder {
@@ -322,7 +332,7 @@ html {
     border-top: 1px solid var(--border-subtle);
   }
 
-  /* Select trigger styled like .input-field (forms) */
+  /* Select & DatePicker trigger styled like .input-field (forms) */
   .select-field {
     min-height: 2.75rem;
     border-radius: 0.875rem;
@@ -333,6 +343,7 @@ html {
     line-height: 1.35;
     font-weight: 500;
     color: var(--text-primary);
+    transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
   }
 
   .select-field[data-popup-open],
@@ -340,6 +351,16 @@ html {
     border-color: var(--accent-text);
     box-shadow: 0 0 0 3px var(--accent-soft);
     outline: none;
+  }
+
+  .select-field[aria-invalid='true'] {
+    border-color: var(--negative);
+  }
+
+  .select-field[aria-invalid='true'][data-popup-open],
+  .select-field[aria-invalid='true']:focus-visible {
+    border-color: var(--negative);
+    box-shadow: 0 0 0 3px var(--negative-soft);
   }
 
   .select-inline {

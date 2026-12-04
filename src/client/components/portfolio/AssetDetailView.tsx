@@ -67,13 +67,13 @@ export function AssetDetailView({ holding, positions, accounts, baseCurrency, on
     <section aria-label="Price chart" className="flex min-w-0 flex-col gap-3">
       <div className="flex min-h-24 flex-col gap-1">
         <p className="text-display tabular-nums">{selected ? formatPrice(selected.price, quoteCurrency) : holding.price !== null ? formatPrice(holding.price, holding.priceCurrency) : 'Price unavailable'}</p>
-        {active !== null && selected ? <p className="text-label" style={{ color: 'var(--text-muted)' }}>{new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(selected.time)}</p>
+        {active !== null && selected ? <p className="text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>{new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(selected.time)}</p>
           : change !== null && first ? <p className="text-label tabular-nums" style={{ color: ink }}>{change >= 0 ? '+' : '−'}{formatPrice(Math.abs(change), quoteCurrency)} ({formatPct(change / first.price * 100)}) over this {labels[range]}</p> : null}
-        {history && last && active === null && <p className="text-caption" style={{ color: 'var(--text-muted)' }}>As of {new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(last.time)}</p>}
+        {history && last && active === null && <p className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>As of {new Intl.DateTimeFormat('en-SG', { dateStyle: 'medium', timeStyle: 'short' }).format(last.time)}</p>}
       </div>
       {loading ? <Skeleton className="h-60 rounded-2xl xl:h-96" /> : error ? <div className="flex min-h-60 flex-col items-center justify-center gap-3 rounded-2xl p-5 text-center xl:min-h-96" style={{ backgroundColor: 'var(--bg-surface)' }}><p role="status" className="text-body" style={{ color: 'var(--text-muted)' }}>{error}</p><Button type="button" variant="secondary" onClick={() => setRetry((value) => value + 1)} className="min-h-11 rounded-xl px-4 text-label">Retry chart</Button></div>
         : points.length >= 2 ? <div>
-          <svg viewBox="0 0 640 240" preserveAspectRatio="none" className="focus-ring h-60 w-full rounded-xl outline-none xl:h-96" style={{ touchAction: 'pan-y' }}
+          <svg viewBox="0 0 640 240" preserveAspectRatio="none" className="h-60 w-full rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-text)] xl:h-96" style={{ touchAction: 'pan-y' }}
             role="slider" tabIndex={0} aria-label="Price history. Use the left and right arrow keys to explore prices."
             aria-valuemin={0} aria-valuemax={points.length - 1} aria-valuenow={active ?? points.length - 1}
             aria-valuetext={selected ? `${formatPrice(selected.price, quoteCurrency)}, ${new Date(selected.time).toLocaleString('en-SG')}` : undefined}
@@ -95,7 +95,7 @@ export function AssetDetailView({ holding, positions, accounts, baseCurrency, on
             <path d={path} fill="none" stroke={ink} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             {active !== null && points[active] && <><line x1={x(active)} x2={x(active)} y1="8" y2="232" stroke="var(--text-muted)" strokeDasharray="3 5" vectorEffect="non-scaling-stroke" /><circle cx={x(active)} cy={y(active)} r="5" fill={ink} /></>}
           </svg>
-          <div aria-hidden="true" className="flex justify-between gap-3 text-caption" style={{ color: 'var(--text-muted)' }}><span>{chartDate(first.time, range)}</span><span>{chartDate(last.time, range)}</span></div>
+          <div aria-hidden="true" className="flex justify-between gap-3 text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}><span>{chartDate(first.time, range)}</span><span>{chartDate(last.time, range)}</span></div>
         </div> : <p className="py-10 text-body" style={{ color: 'var(--text-muted)' }}>Not enough price history to draw a chart.</p>}
       <div role="group" aria-label="Chart period" className="flex gap-2">{periods.map((period) => <Button key={period} type="button" aria-pressed={range === period} onClick={() => setRange(period)} className="min-h-11 min-w-11 rounded-lg px-3 text-label" style={{ color: range === period ? 'var(--accent-text)' : 'var(--text-muted)', backgroundColor: range === period ? 'var(--bg-subtle)' : undefined }}>{period}</Button>)}</div>
       {history && <p className="text-caption" style={{ color: 'var(--text-muted)' }}>Prices in {history.currency} · {history.source}{history.stale ? ' · Cached history' : ''}</p>}

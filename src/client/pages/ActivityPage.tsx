@@ -23,12 +23,14 @@ import {
   type ActivityFilters,
   type ActivityKind,
 } from '../components/activity/ActivityFilterSheet';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { Menu } from '@client/components/ui/menu';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
+import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Separator } from '@client/components/ui/separator';
 import { Textarea } from '@client/components/ui/textarea';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
@@ -611,7 +613,7 @@ export function ActivityPage({
                 <X className="h-4 w-4" />
               </Button>
             )}
-            <span aria-hidden="true" className="h-6 w-px shrink-0" style={{ backgroundColor: 'var(--border-subtle)' }} />
+            <Separator orientation="vertical" className="h-6 shrink-0" />
             <Button
               type="button"
               onClick={() => setFilterSheetOpen(true)}
@@ -621,12 +623,12 @@ export function ActivityPage({
             >
               <ListFilter className="h-[18px] w-[18px]" />
               {filterCount > 0 && (
-                <span
-                  className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-caption font-bold tabular-nums"
-                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontSize: '0.625rem', lineHeight: 1 }}
+                <Badge
+                  variant="accent"
+                  className="absolute right-1 top-1 flex h-4 min-w-4 items-center justify-center px-1 text-caption font-bold leading-none tabular-nums"
                 >
                   {filterCount}
-                </span>
+                </Badge>
               )}
             </Button>
           </div>
@@ -678,30 +680,14 @@ export function ActivityPage({
                 </Button>
               )}
             </div>
-            <div
-              role="radiogroup"
-              aria-label="Transaction type"
-              className="relative grid h-11 w-[19.5rem] shrink-0 grid-cols-4 gap-1 rounded-2xl p-1"
-              style={{ backgroundColor: 'var(--bg-surface)' }}
-            >
-              <SegmentThumb index={KINDS.indexOf(filters.kind)} />
-              {KINDS.map((k) => {
-                const on = filters.kind === k;
-                return (
-                  <Button
-                    key={k}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    onClick={() => setFilters((f) => ({ ...f, kind: k }))}
-                    className="relative h-full min-w-0 truncate rounded-xl px-1 text-label transition-colors duration-150"
-                    style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-                  >
-                    {KIND_SHORT[k]}
-                  </Button>
-                );
-              })}
-            </div>
+            <Segmented
+              ariaLabel="Transaction type"
+              surface="surface"
+              value={filters.kind}
+              onChange={(kind) => setFilters((f) => ({ ...f, kind }))}
+              options={KINDS.map((k) => ({ value: k, label: KIND_SHORT[k] }))}
+              className="w-[21.5rem] shrink-0"
+            />
           </div>
 
           <div className="flex items-center gap-2.5">
@@ -847,9 +833,9 @@ export function ActivityPage({
 
         {/* Transactions */}
         {txError && (
-          <p className="rounded-2xl p-4 text-body font-semibold" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+          <Alert variant="destructive-banner" className="rounded-2xl p-4 text-body font-semibold">
             Couldn't load transactions from Actual: {txError}
-          </p>
+          </Alert>
         )}
         {loading && txs.length === 0 && !txError && (
           <div className="space-y-2" aria-busy="true">
@@ -900,12 +886,12 @@ export function ActivityPage({
                           <span className="flex items-center gap-2">
                             <span className="truncate text-body font-medium">{t.payeeName}</span>
                             {t.cleared === false && (
-                              <span
-                                className="shrink-0 rounded-full px-2 py-0.5 text-caption"
+                              <Badge
+                                className="shrink-0 px-2 py-0.5 text-caption"
                                 style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
                               >
                                 Uncleared
-                              </span>
+                              </Badge>
                             )}
                           </span>
                           <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
@@ -1129,11 +1115,11 @@ export function ActivityPage({
                 )}
 
                 {toReview.length > 0 && (
-                  <div className="mt-3.5 flex flex-col divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="mt-3.5 flex flex-col">
                     {toReview.map((ev, idx) => (
                       <div
                         key={ev.id}
-                        className={idx === 0 ? 'pt-3.5' : 'pt-3.5 mt-3.5'}
+                        className={idx === 0 ? 'pt-3.5' : 'mt-3.5 pt-3.5'}
                         style={{ borderTop: '1px solid var(--border-subtle)' }}
                       >
                         {renderReviewBody(ev, true)}

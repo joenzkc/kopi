@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { Button } from '@client/components/ui/button';
 import { Input } from '@client/components/ui/input';
+import { Spinner } from '@client/components/ui/spinner';
 import { Field } from './parts';
 
 export interface SearchHit {
@@ -147,8 +148,13 @@ export function SymbolSearch({
           <Button type="button" disabled={disabled} className="min-h-11 shrink-0 px-2 text-label" style={{ color: 'var(--accent-text)' }} onClick={() => setRetry((n) => n + 1)}>Retry</Button>
         </div>
       )}
-      <p role="status" aria-live="polite" className={searching || (searched && !results.length) ? 'text-caption' : 'sr-only'} style={{ color: 'var(--text-muted)' }}>
-        {searching ? 'Searching…' : searched && !results.length ? `No matching ${type === 'crypto' ? 'coins' : 'assets'} found. Try another name or enter the details manually.` : searched ? `${results.length} ${results.length === 1 ? 'result' : 'results'} found. Use the arrow keys to choose.` : ''}
+      <p role="status" aria-live="polite" className={searching || (searched && !results.length) ? 'flex items-center gap-1.5 text-caption' : 'sr-only'} style={{ color: 'var(--text-muted)' }}>
+        {searching ? (
+          <>
+            <Spinner className="h-3.5 w-3.5" />
+            <span>Searching…</span>
+          </>
+        ) : searched && !results.length ? `No matching ${type === 'crypto' ? 'coins' : 'assets'} found. Try another name or enter the details manually.` : searched ? `${results.length} ${results.length === 1 ? 'result' : 'results'} found. Use the arrow keys to choose.` : ''}
       </p>
       {showList && (
         <div ref={listRef} id={listId} role="listbox" aria-label={label} className="divider-list relative max-h-56 overflow-y-auto rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>

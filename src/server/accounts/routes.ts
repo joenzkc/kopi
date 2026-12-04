@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { db } from '../db';
+import { db, getAccountOrder, saveAccountOrder } from '../db';
 import { requireSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { fingerprintFor, refLabel } from '../ingest/extract';
@@ -39,8 +39,18 @@ accountRoutes.get('/', requireSession, async (c) => {
     }
     const links = listLinks();
     const autoImport = getAutoImportAccounts();
+    const order = getAccountOrder();
+    const orderedAccounts = accounts
+      .map((a, idx) => ({ a, idx, pos: order.get(a.id) }))
+      .sort((x, y) => {
+        if (x.pos !== undefined && y.pos !== undefined) return x.pos - y.pos;
+        if (x.pos !== undefined) return -1;
+        if (y.pos !== undefined) return 1;
+        return x.idx - y.idx;
+      })
+      .map(({ a }) => a);
     return c.json({
-      accounts: accounts.map((a) => ({
+      accounts: orderedAccounts.map((a) => ({
         ...a,
         linkedHoldings: linked.get(a.id) || 0,
         ...(linkedValues.has(a.id) ? { linkedPortfolioValue: linkedValues.get(a.id) } : {}),
@@ -84,6 +94,19 @@ accountRoutes.post('/', requireSession, async (c) => {
     });
   }
   return c.json({ ok: true, id }, 201);
+});
+
+accountRoutes.put('/order', requireSession, async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const parsed = z
+    .object({
+      accountIds: z.array(z.string().trim().min(1)).min(1).max(500),
+    })
+    .safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Provide a valid account order' }, 400);
+  const uniqueIds = Array.from(new Set(parsed.data.accountIds));
+  saveAccountOrder(uniqueIds);
+  return c.json({ ok: true });
 });
 
 accountRoutes.patch('/:id', requireSession, async (c) => {

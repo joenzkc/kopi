@@ -1,6 +1,6 @@
 {
   "name": "kopi",
-  "version": "1.9.20",
+  "version": "1.9.22",
   "private": true,
   "type": "module",
   "scripts": {

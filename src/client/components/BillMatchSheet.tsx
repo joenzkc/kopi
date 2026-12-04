@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { CalendarCheck, Check, Mail } from 'lucide-react';
 import type { EmailEventRecord } from '@shared/types';
 import { Button } from '@client/components/ui/button';
-import { Input } from '@client/components/ui/input';
+import { Checkbox } from '@client/components/ui/checkbox';
 import { Label } from '@client/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { friendlyDate } from '../lib/recent';
@@ -29,7 +29,26 @@ export function BillMatchSheet({ event, accountName, currency, busy, onClose, on
   if (!parsed || !match) return null;
 
   return (
-    <Sheet open onClose={onClose} title="Link to paid bill" subtitle={accountName || parsed.accountRef?.label}>
+    <Sheet
+      open
+      financialForm
+      dismissible={!busy}
+      onClose={onClose}
+      title="Link to paid bill"
+      subtitle={accountName || parsed.accountRef?.label}
+      footer={
+        <div className="grid grid-cols-2 gap-2">
+          <Button type="button" variant="secondary" disabled={busy} className="h-12 rounded-2xl px-2 text-body"
+            onClick={() => onDecision('reject', match.transactionId, false)}>
+            Not a match
+          </Button>
+          <Button type="button" variant="default" disabled={busy} className="h-12 rounded-2xl px-2 text-body"
+            onClick={() => onDecision('link', match.transactionId, remember)}>
+            Link to paid bill
+          </Button>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-4">
         <div className="rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
           <div className="flex items-center gap-2.5">
@@ -66,26 +85,19 @@ export function BillMatchSheet({ event, accountName, currency, busy, onClose, on
         </div>
 
         {review?.canRemember && (
-          <Label className="flex min-h-11 items-center gap-3">
-            <Input variant="unstyled" type="checkbox" className="h-5 w-5 shrink-0 accent-[var(--accent)]" checked={remember}
-              disabled={busy} onChange={(event) => setRemember(event.target.checked)} />
+          <Label className="flex min-h-11 cursor-pointer items-center gap-2">
+            <Checkbox
+              className="-ml-2.5"
+              checked={remember}
+              disabled={busy}
+              onCheckedChange={(checked) => setRemember(Boolean(checked))}
+            />
             <span>
               <span className="block text-body">Remember for future charges</span>
               <span className="block text-caption text-[var(--text-muted)]">Auto-link when one posted bill matches this merchant and card.</span>
             </span>
           </Label>
         )}
-
-        <div className="grid grid-cols-2 gap-2">
-          <Button type="button" variant="secondary" disabled={busy} className="h-12 rounded-2xl px-2 text-body"
-            onClick={() => onDecision('reject', match.transactionId, false)}>
-            Not a match
-          </Button>
-          <Button type="button" variant="default" disabled={busy} className="h-12 rounded-2xl px-2 text-body"
-            onClick={() => onDecision('link', match.transactionId, remember)}>
-            Link to paid bill
-          </Button>
-        </div>
       </div>
     </Sheet>
   );

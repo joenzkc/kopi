@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { GripVertical } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { friendlyDate, localISODate } from '../lib/recent';
@@ -40,7 +41,7 @@ interface AccountPageProps {
   onChanged: (message: string) => void;
 }
 
-/** One account's balance and transaction history, newest first. Rows open the transaction editor. */
+/** One account's balance and transaction history, newest first. Rows open the transaction editor and can be rearranged within each day. */
 export function AccountPage({ account, accounts, categories, payees, baseCurrency, dataVersion, onChanged }: AccountPageProps) {
   const { formatMoney, formatSignedMoney } = useFinancialValues();
   const [months, setMonths] = useState(CHUNK_MONTHS);
@@ -53,6 +54,10 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
   const editTrigger = useRef<HTMLElement | null>(null);
   const countBeforeEarlier = useRef<number | null>(null);
   const [retry, setRetry] = useState(0);
+
+  // Drag-and-drop reordering within a date group
+  const [draggingTx, setDraggingTx] = useState<{ id: string; date: string } | null>(null);
+  const [dropSlot, setDropSlot] = useState<{ id: string; position: 'before' | 'after' } | null>(null);
 
   const since = windowStart(months);
 
@@ -86,6 +91,43 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
     countBeforeEarlier.current = txs?.length ?? 0;
     setLoadingEarlier(true);
     setMonths((m) => m + CHUNK_MONTHS);
+  }
+
+  function reorderDay(date: string, sourceId: string, targetId: string, position: 'before' | 'after') {
+    if (!txs || sourceId === targetId) return;
+    const dayItems = txs.filter((t) => t.date === date);
+    const fromIdx = dayItems.findIndex((t) => t.id === sourceId);
+    if (fromIdx < 0) return;
+
+    const remaining = dayItems.filter((t) => t.id !== sourceId);
+    const targetIdx = remaining.findIndex((t) => t.id === targetId);
+    if (targetIdx < 0) return;
+    const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+    const reorderedDay = [...remaining.slice(0, insertAt), dayItems[fromIdx], ...remaining.slice(insertAt)];
+
+    // No-op if order didn't actually change.
+    if (reorderedDay.every((t, i) => t.id === dayItems[i].id)) return;
+
+    const prevTxs = txs;
+    let dayCursor = 0;
+    const nextTxs = txs.map((t) => (t.date === date ? reorderedDay[dayCursor++] : t));
+    setTxs(nextTxs);
+
+    void apiFetch(`/api/accounts/${encodeURIComponent(account.id)}/transactions/order`, {
+      method: 'PUT',
+      body: JSON.stringify({ date, transactionIds: reorderedDay.map((t) => t.id) }),
+    }).catch(() => {
+      setTxs(prevTxs);
+    });
+  }
+
+  function nudgeInDay(date: string, txId: string, delta: -1 | 1) {
+    if (!txs) return;
+    const dayItems = txs.filter((t) => t.date === date);
+    const idx = dayItems.findIndex((t) => t.id === txId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= dayItems.length) return;
+    reorderDay(date, txId, dayItems[nextIdx].id, delta < 0 ? 'before' : 'after');
   }
 
   const days = useMemo(() => {
@@ -162,42 +204,123 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
           </p>
         )}
 
-        {days.map((d) => (
-          <div key={d.date} className="flex flex-col">
-            <div className="mb-1 flex items-baseline justify-between">
-              <h2 className="text-heading">{friendlyDate(d.date)}</h2>
-              <span className="text-body tabular-nums" style={muted}>
-                {formatSignedMoney(d.total, baseCurrency)}
-              </span>
+        {days.map((d) => {
+          const canReorderDay = d.items.length > 1;
+          return (
+            <div key={d.date} className="flex flex-col">
+              <div className="mb-1 flex items-baseline justify-between">
+                <h2 className="text-heading">{friendlyDate(d.date)}</h2>
+                <span className="text-body tabular-nums" style={muted}>
+                  {formatSignedMoney(d.total, baseCurrency)}
+                </span>
+              </div>
+              {d.items.map((t) => {
+                const category = t.isTransfer ? null : t.categoryName || (t.subtransactions?.length ? 'Split' : 'Uncategorized');
+                const isDragging = draggingTx?.id === t.id;
+                const showBefore = dropSlot?.id === t.id && dropSlot.position === 'before' && draggingTx?.id !== t.id;
+                const showAfter = dropSlot?.id === t.id && dropSlot.position === 'after' && draggingTx?.id !== t.id;
+
+                return (
+                  <div
+                    key={t.id}
+                    draggable={canReorderDay}
+                    onDragStart={(e) => {
+                      if (!canReorderDay) return;
+                      setDraggingTx({ id: t.id, date: d.date });
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', t.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!draggingTx || draggingTx.date !== d.date || draggingTx.id === t.id) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                      if (dropSlot?.id !== t.id || dropSlot.position !== pos) {
+                        setDropSlot({ id: t.id, position: pos });
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropSlot?.id === t.id) {
+                        setDropSlot(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (!draggingTx || draggingTx.date !== d.date) return;
+                      e.preventDefault();
+                      const sourceId = e.dataTransfer.getData('text/plain') || draggingTx.id;
+                      const pos = dropSlot?.id === t.id ? dropSlot.position : 'before';
+                      setDraggingTx(null);
+                      setDropSlot(null);
+                      reorderDay(d.date, sourceId, t.id, pos);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingTx(null);
+                      setDropSlot(null);
+                    }}
+                    className="group relative flex items-center rounded-2xl transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+                    style={{ opacity: isDragging ? 0.45 : 1 }}
+                  >
+                    {showBefore && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      />
+                    )}
+                    {canReorderDay && (
+                      <Button
+                        type="button"
+                        aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
+                        title="Drag to reorder"
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            nudgeInDay(d.date, t.id, -1);
+                          } else if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            nudgeInDay(d.date, t.id, 1);
+                          }
+                        }}
+                        className="flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-30 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-75 active:cursor-grabbing"
+                        style={muted}
+                      >
+                        <GripVertical className="h-4 w-4" />
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      onClick={(event) => {
+                        editTrigger.current = event.currentTarget;
+                        setEditTx(t);
+                      }}
+                      className={`press flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left ${canReorderDay ? 'pl-1' : 'pl-2'}`}
+                      title="Edit transaction"
+                    >
+                      <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-body">{t.payeeName}</span>
+                        <span className="truncate text-caption" style={muted}>
+                          {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                        {formatSignedMoney(t.amount / 100, baseCurrency)}
+                      </span>
+                    </Button>
+                    {showAfter && (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full"
+                        style={{ backgroundColor: 'var(--accent)' }}
+                      />
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            {d.items.map((t) => {
-              const category = t.isTransfer ? null : t.categoryName || (t.subtransactions?.length ? 'Split' : 'Uncategorized');
-              return (
-                <Button
-                  key={t.id}
-                  type="button"
-                  onClick={(event) => {
-                    editTrigger.current = event.currentTarget;
-                    setEditTx(t);
-                  }}
-                  className="press flex w-full items-center gap-3 py-2 text-left"
-                  title="Edit transaction"
-                >
-                  <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-body">{t.payeeName}</span>
-                    <span className="truncate text-caption" style={muted}>
-                      {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                    {formatSignedMoney(t.amount / 100, baseCurrency)}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-        ))}
+          );
+        })}
 
         {txs && (
           <div className="flex flex-col items-center gap-2 pt-2">

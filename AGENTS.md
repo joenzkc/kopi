@@ -13,3 +13,11 @@ Pick the part to bump by what changed for the person using Kopi. When unsure, bu
 ## Frontend UI
 
 For any frontend UI change, load and follow the `impeccable` and `frontend-design` skills (especially `impeccable/reference/operate.md` and `impeccable/reference/craft-floor.md`), run `impeccable detect --json --changed`, and visually inspect rendered screenshots at both desktop and mobile viewports before finishing.
+
+## Privacy & Personal Information
+
+Never commit any personal information to the repository—including in source code, placeholders, tooltips, comments, unit tests, mock fixtures, documentation, or commit messages.
+
+- Do not include real employer names, company-specific equity terminology, real stock tickers tied to the user's holdings/compensation, exact grant counts/prices/dates, salaries, balances, account numbers, or card digits from the user's personal data.
+- Do not commit personal names, usernames, email addresses, private/Tailscale IPs, hostnames, API keys, tokens, or `.env*` files (except `.env.example` with dummy placeholders).
+- Always use clearly synthetic, generic values (e.g. `AAPL`, `400`, `100`, `2026-01-15`, `you@example.com`) in examples, placeholders, tests, and mock API fixtures.

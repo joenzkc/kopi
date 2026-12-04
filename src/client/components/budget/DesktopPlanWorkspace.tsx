@@ -333,7 +333,7 @@ export function DesktopPlanWorkspace({
   const fullyBudgeted = tb === 0 && summary.totalBudgeted > 0;
   const assignRatio = assignablePool > 0 ? Math.min(1, Math.max(0, summary.totalBudgeted / assignablePool)) : tb < 0 ? 1 : 0;
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-  const saveShortcutLabel = isMac ? '⌘↵' : 'Ctrl+↵';
+  const saveShortcutTitle = isMac ? 'Save changes (Cmd+Enter)' : 'Save changes (Ctrl+Enter)';
 
   // Primary bulk-fill button + "More fills…" menu so the right rail stays slim and never clips CategoryHistory.
   const primaryBulkFill = useMemo(() => {
@@ -930,7 +930,7 @@ export function DesktopPlanWorkspace({
                 type="button"
                 disabled={busy}
                 onClick={undoLastFill}
-                className="h-7 min-h-0 min-w-0 shrink-0 rounded-xl px-2.5 text-caption font-semibold transition-colors hover:bg-black/10"
+                className="h-7 min-h-0 min-w-0 shrink-0 rounded-xl px-2.5 text-caption font-semibold transition-colors hover:bg-[var(--bg-hover)]"
                 style={{ color: 'var(--accent-text)' }}
               >
                 Undo
@@ -1056,6 +1056,7 @@ export function DesktopPlanWorkspace({
               form={formId}
               variant={hasChanges ? 'default' : 'secondary'}
               disabled={busy || !hasChanges || summary.invalidIds.size > 0}
+              title={hasChanges ? saveShortcutTitle : undefined}
               className="min-h-11 min-w-0 flex-1 rounded-2xl px-3 text-label disabled:opacity-50"
             >
               {busy
@@ -1065,10 +1066,6 @@ export function DesktopPlanWorkspace({
                   : `Save ${summary.changes.length} categor${summary.changes.length === 1 ? 'y' : 'ies'}`}
             </Button>
           </div>
-
-          <p className="text-center text-caption" style={muted}>
-            Enter or ↑↓ to move · {saveShortcutLabel} to save
-          </p>
         </div>
       </aside>
 

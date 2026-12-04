@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2, Undo2 } from 'lucide-react';
 import type { EnrichedRsuGrant, EnrichedRsuTranche, RsuTrancheStatus } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { Sheet } from './Sheet';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
+import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { DeleteButton, Field, Segmented, SubmitButton } from './portfolio/parts';
 import { formatShortDate, todayLocalIso } from './portfolio/format';
@@ -19,88 +21,138 @@ interface RsuTrancheSheetProps {
   baseCurrency?: string;
 }
 
-const STATUS_OPTIONS: Array<{ value: RsuTrancheStatus; label: string; hint: string }> = [
-  { value: 'scheduled', label: 'Auto', hint: 'Vests automatically on the vest date.' },
-  { value: 'vested', label: 'Vested', hint: 'Vested and still held.' },
-  { value: 'sold', label: 'Sold', hint: 'Vested and sold, so no longer held.' },
+type InvalidField = 'vestDate' | 'units' | 'withheldUnits' | 'vestedPrice';
+
+type UpcomingUiStatus = 'scheduled' | 'forfeited';
+type PastUiStatus = 'vested' | 'sold' | 'forfeited';
+
+const UPCOMING_STATUS_OPTIONS: Array<{ value: UpcomingUiStatus; label: string; hint: string }> = [
+  { value: 'scheduled', label: 'Scheduled', hint: 'Vests automatically on this date.' },
   { value: 'forfeited', label: 'Forfeited', hint: 'Cancelled, e.g. after leaving the company.' },
 ];
 
-export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onError, baseCurrency = 'SGD' }: RsuTrancheSheetProps) {
-  const { formatMoney } = useFinancialValues();
+const PAST_STATUS_OPTIONS: Array<{ value: PastUiStatus; label: string; hint: string }> = [
+  { value: 'vested', label: 'Held', hint: 'Vested and still held.' },
+  { value: 'sold', label: 'Sold', hint: 'Vested and sold, so no longer held.' },
+  { value: 'forfeited', label: 'Forfeited', hint: 'Cancelled before vesting.' },
+];
+
+export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCurrency = 'SGD' }: RsuTrancheSheetProps) {
+  const formId = useId();
+  const formRef = useRef<HTMLFormElement>(null);
+  const { formatMoney, formatPrice } = useFinancialValues();
+
   const [vestDate, setVestDate] = useState(todayLocalIso());
   const [units, setUnits] = useState('');
   const [status, setStatus] = useState<RsuTrancheStatus>('scheduled');
   const [withheldUnits, setWithheldUnits] = useState('0');
+  const [showWithheld, setShowWithheld] = useState(false);
   const [vestedPrice, setVestedPrice] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<InvalidField, string>>>({});
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [initialDraft, setInitialDraft] = useState('');
+
   const draft = JSON.stringify([vestDate, units, status, withheldUnits, vestedPrice, notes]);
 
   useEffect(() => {
     if (!open || !grant) return;
+    setErrors({});
+    setSaveError(null);
     if (tranche) {
+      const withheld = tranche.withheld_units ?? 0;
       setVestDate(tranche.vest_date);
       setUnits(String(tranche.units));
       setStatus(tranche.status);
-      setWithheldUnits(String(tranche.withheld_units ?? 0));
+      setWithheldUnits(String(withheld));
+      setShowWithheld(grant.tax_withhold_pct > 0 || withheld > 0);
       setVestedPrice(tranche.vested_price !== null ? String(tranche.vested_price) : '');
       setNotes(tranche.notes || '');
-      setInitialDraft(JSON.stringify([tranche.vest_date, String(tranche.units), tranche.status, String(tranche.withheld_units ?? 0), tranche.vested_price !== null ? String(tranche.vested_price) : '', tranche.notes || '']));
+      setInitialDraft(JSON.stringify([
+        tranche.vest_date, String(tranche.units), tranche.status, String(withheld),
+        tranche.vested_price !== null ? String(tranche.vested_price) : '', tranche.notes || '',
+      ]));
     } else {
-      setVestDate(todayLocalIso());
+      const today = todayLocalIso();
+      setVestDate(today);
       setUnits('');
       setStatus('scheduled');
       setWithheldUnits('0');
+      setShowWithheld(grant.tax_withhold_pct > 0);
       setVestedPrice('');
       setNotes('');
-      setInitialDraft(JSON.stringify([todayLocalIso(), '', 'scheduled', '0', '', '']));
+      setInitialDraft(JSON.stringify([today, '', 'scheduled', '0', '', '']));
     }
   }, [open, grant, tranche]);
 
   if (!grant) return null;
 
+  const today = todayLocalIso();
+  const isUpcoming = /^\d{4}-\d{2}-\d{2}$/.test(vestDate) && vestDate > today;
+  const upcomingValue: UpcomingUiStatus = status === 'forfeited' ? 'forfeited' : 'scheduled';
+  const pastValue: PastUiStatus = status === 'sold' ? 'sold' : status === 'forfeited' ? 'forfeited' : 'vested';
+
+  function clearError(field: InvalidField) {
+    setErrors((prev) => ({ ...prev, [field]: undefined }));
+    setSaveError(null);
+  }
+
+  function focusField(field: InvalidField) {
+    requestAnimationFrame(() => {
+      const el = formRef.current?.elements.namedItem(field) as HTMLElement | null;
+      el?.focus({ preventScroll: true });
+    });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!grant) return;
+    if (!grant || saving) return;
+
+    const nextErrors: Partial<Record<InvalidField, string>> = {};
     const unitsNum = Number(units);
     const withheldNum = Number(withheldUnits || 0);
     const vestPriceNum = vestedPrice.trim() === '' ? null : Number(vestedPrice);
 
-    if (!Number.isFinite(unitsNum) || unitsNum <= 0) {
-      onError('Enter a number of shares above 0');
-      return;
-    }
-    if (!Number.isFinite(withheldNum) || withheldNum < 0 || withheldNum > unitsNum) {
-      onError('Withheld shares must be between 0 and the gross shares');
-      return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(vestDate)) nextErrors.vestDate = 'Enter a valid vest date.';
+    if (!Number.isFinite(unitsNum) || unitsNum <= 0) nextErrors.units = 'Enter shares above 0.';
+    if (!Number.isFinite(withheldNum) || withheldNum < 0 || (Number.isFinite(unitsNum) && withheldNum > unitsNum)) {
+      nextErrors.withheldUnits = 'Withheld shares must be between 0 and total shares.';
     }
     if (vestPriceNum !== null && (!Number.isFinite(vestPriceNum) || vestPriceNum < 0)) {
-      onError('Enter a valid vest price');
+      nextErrors.vestedPrice = 'Enter a valid vest price.';
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setErrors(nextErrors);
+      const first = (Object.keys(nextErrors) as InvalidField[])[0];
+      if (first) focusField(first);
       return;
     }
 
+    const resolvedStatus: RsuTrancheStatus = isUpcoming ? upcomingValue : status === 'scheduled' ? 'scheduled' : pastValue;
+
     setSaving(true);
+    setSaveError(null);
     try {
       const payload = {
         vest_date: vestDate,
         units: unitsNum,
-        status,
+        status: resolvedStatus,
         withheld_units: withheldNum,
         vested_price: vestPriceNum,
         notes: notes.trim() || null,
       };
       if (tranche) {
         await apiFetch(`/api/portfolio/rsus/${grant.id}/tranches/${tranche.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
-        onSaved(`Updated ${grant.symbol} vest (${vestDate})`);
+        onSaved(`Updated ${grant.symbol} vest (${formatShortDate(vestDate)})`);
       } else {
         await apiFetch(`/api/portfolio/rsus/${grant.id}/tranches`, { method: 'POST', body: JSON.stringify(payload) });
-        onSaved(`Added a vest to ${grant.symbol}`);
+        onSaved(`Added vest to ${grant.symbol}`);
       }
       onClose();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to save vest');
+      setSaveError(err instanceof Error ? err.message : 'Could not save vest.');
     } finally {
       setSaving(false);
     }
@@ -108,29 +160,31 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
 
   /** One-tap "Mark sold" / "Mark held" for vested tranches, without touching the other fields. */
   async function toggleSold() {
-    if (!grant || !tranche) return;
+    if (!grant || !tranche || saving) return;
     const next = tranche.effectiveStatus === 'sold' ? 'vested' : 'sold';
     setSaving(true);
+    setSaveError(null);
     try {
       await apiFetch(`/api/portfolio/rsus/${grant.id}/tranches/${tranche.id}`, { method: 'PATCH', body: JSON.stringify({ status: next }) });
-      onSaved(`Marked ${grant.symbol} ${tranche.vest_date} vest as ${next === 'sold' ? 'sold' : 'held'}`);
+      onSaved(`Marked ${grant.symbol} ${formatShortDate(tranche.vest_date)} vest as ${next === 'sold' ? 'sold' : 'held'}`);
       onClose();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Update failed');
+      setSaveError(err instanceof Error ? err.message : 'Update failed.');
     } finally {
       setSaving(false);
     }
   }
 
   async function handleDelete() {
-    if (!grant || !tranche) return;
+    if (!grant || !tranche || saving) return;
     setSaving(true);
+    setSaveError(null);
     try {
       await apiFetch(`/api/portfolio/rsus/${grant.id}/tranches/${tranche.id}`, { method: 'DELETE' });
-      onSaved(`Removed ${grant.symbol} vest (${tranche.vest_date})`);
+      onSaved(`Removed ${grant.symbol} vest (${formatShortDate(tranche.vest_date)})`);
       onClose();
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Delete failed');
+      setSaveError(err instanceof Error ? err.message : 'Delete failed.');
     } finally {
       setSaving(false);
     }
@@ -142,114 +196,235 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onErro
   const canToggleSold = tranche && (tranche.effectiveStatus === 'vested' || tranche.effectiveStatus === 'sold');
   const isSold = tranche?.effectiveStatus === 'sold';
 
+  const footer = (
+    <div className="flex flex-col gap-2">
+      {saveError && (
+        <Alert as="p" variant="destructive">
+          {saveError}
+        </Alert>
+      )}
+      <SubmitButton form={formId} disabled={saving}>
+        {saving ? 'Saving…' : tranche ? 'Save vest' : 'Add vest'}
+      </SubmitButton>
+    </div>
+  );
+
   return (
     <Sheet
       financialForm
       open={open}
       dirty={draft !== initialDraft}
+      dismissible={!saving}
       onClose={onClose}
       title={tranche ? `${grant.symbol} vest · ${formatShortDate(tranche.vest_date)}` : `Add vest · ${grant.symbol}`}
       subtitle={grant.grant_name || grant.name}
+      footer={footer}
     >
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        {canToggleSold && tranche && (
-          <div className="flex items-center gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-body font-semibold tabular-nums">
-                {tranche.netValueBase !== null ? formatMoney(tranche.netValueBase, baseCurrency) : '—'}
+      <form id={formId} ref={formRef} noValidate aria-busy={saving} onSubmit={handleSubmit}>
+        <fieldset disabled={saving} className="flex min-w-0 flex-col gap-4 disabled:opacity-70">
+          {canToggleSold && tranche && (
+            <div className="flex items-center gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-body font-semibold tabular-nums">
+                  {tranche.netValueBase !== null ? formatMoney(tranche.netValueBase, baseCurrency) : '—'}
+                </span>
+                <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                  {isSold ? 'Sold, not counted as held' : 'Vested and held'}
+                </span>
               </span>
-              <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                {isSold ? 'Sold, not counted as held' : 'Vested and held'}
-              </span>
-            </span>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={saving}
-              onClick={() => void toggleSold()}
-              className="flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-label disabled:opacity-50"
-            >
-              {isSold ? <Undo2 className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-              {isSold ? 'Mark held' : 'Mark sold'}
-            </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={saving}
+                onClick={() => void toggleSold()}
+                className="flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-label disabled:opacity-50"
+              >
+                {isSold ? <Undo2 className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+                {isSold ? 'Mark held' : 'Mark sold'}
+              </Button>
+            </div>
+          )}
+
+          {/* Core fields first: Date + Shares */}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Vest date" htmlFor={`${formId}-date`}>
+              <DatePicker
+                id={`${formId}-date`}
+                name="vestDate"
+                aria-label="Vest date"
+                disabled={saving}
+                value={vestDate}
+                onValueChange={(next) => {
+                  setVestDate(next);
+                  clearError('vestDate');
+                }}
+                align="start"
+                aria-invalid={Boolean(errors.vestDate)}
+              />
+              {errors.vestDate && (
+                <p role="alert" className="text-caption" style={{ color: 'var(--negative)' }}>
+                  {errors.vestDate}
+                </p>
+              )}
+            </Field>
+            <Field label={showWithheld ? 'Gross shares' : 'Shares'} htmlFor={`${formId}-units`}>
+              <Input
+                id={`${formId}-units`}
+                name="units"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                value={units}
+                onChange={(e) => {
+                  setUnits(e.target.value);
+                  clearError('units');
+                }}
+                placeholder="0"
+                className="tabular-nums"
+                aria-invalid={Boolean(errors.units)}
+              />
+              {errors.units && (
+                <p role="alert" className="text-caption" style={{ color: 'var(--negative)' }}>
+                  {errors.units}
+                </p>
+              )}
+            </Field>
           </div>
-        )}
 
-        <Field label="Status" help={STATUS_OPTIONS.find((o) => o.value === status)?.hint}>
-          <Segmented value={status} onChange={setStatus} options={STATUS_OPTIONS} ariaLabel="Vest status" />
-        </Field>
+          {/* Contextual plain-language Status */}
+          {isUpcoming ? (
+            <Field label="Status" help={UPCOMING_STATUS_OPTIONS.find((o) => o.value === upcomingValue)?.hint}>
+              <Segmented
+                value={upcomingValue}
+                onChange={(v) => setStatus(v)}
+                options={UPCOMING_STATUS_OPTIONS}
+                ariaLabel="Vest status"
+              />
+            </Field>
+          ) : (
+            <Field label="Status" help={PAST_STATUS_OPTIONS.find((o) => o.value === pastValue)?.hint}>
+              <Segmented
+                value={pastValue}
+                onChange={(v) => setStatus(v)}
+                options={PAST_STATUS_OPTIONS}
+                ariaLabel="Vest status"
+              />
+            </Field>
+          )}
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Vest date" htmlFor="t-date">
-            <Input id="t-date" required type="date" value={vestDate} onChange={(e) => setVestDate(e.target.value)} />
-          </Field>
-          <Field label="Gross shares" htmlFor="t-units">
-            <Input
-              id="t-units"
-              required
-              type="number"
-              inputMode="decimal"
-              step="any"
-              min="0"
-              value={units}
-              onChange={(e) => setUnits(e.target.value)}
-              placeholder="0"
-              className="tabular-nums"
-            />
-          </Field>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
+          {/* Vest price + quick-fill from live quote */}
           <Field
-            label="Withheld for tax"
-            htmlFor="t-withheld"
-            help={unitsNum > 0 ? `${Number(netPreview.toFixed(4))} shares received` : undefined}
+            label={`Vest price (${grant.currency})`}
+            htmlFor={`${formId}-price`}
+            help="Cost basis and taxable value on the vest date."
+            aside={
+              grant.price !== null && !vestedPrice ? (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setVestedPrice(String(Number(grant.price!.toFixed(2))));
+                    clearError('vestedPrice');
+                  }}
+                  className="text-caption font-semibold"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  Use live ({formatPrice(grant.price, grant.currency)})
+                </Button>
+              ) : undefined
+            }
           >
             <Input
-              id="t-withheld"
-              type="number"
-              inputMode="decimal"
-              step="any"
-              min="0"
-              value={withheldUnits}
-              onChange={(e) => setWithheldUnits(e.target.value)}
-              placeholder="0"
-              className="tabular-nums"
-            />
-          </Field>
-          <Field label={`Vest price (${grant.currency})`} htmlFor="t-fmv" help="Cost basis for P&L after vesting">
-            <Input
-              id="t-fmv"
+              id={`${formId}-price`}
+              name="vestedPrice"
               type="number"
               inputMode="decimal"
               step="any"
               min="0"
               value={vestedPrice}
-              onChange={(e) => setVestedPrice(e.target.value)}
-              placeholder={grant.price !== null ? grant.price.toFixed(2) : 'Optional'}
+              onChange={(e) => {
+                setVestedPrice(e.target.value);
+                clearError('vestedPrice');
+              }}
+              placeholder="Optional…"
               className="tabular-nums"
+              aria-invalid={Boolean(errors.vestedPrice)}
+            />
+            {errors.vestedPrice && (
+              <p role="alert" className="text-caption" style={{ color: 'var(--negative)' }}>
+                {errors.vestedPrice}
+              </p>
+            )}
+          </Field>
+
+          {/* Withheld for tax (only expanded when relevant) */}
+          {showWithheld ? (
+            <Field
+              label="Shares withheld for tax"
+              htmlFor={`${formId}-withheld`}
+              help={unitsNum > 0 ? `${Number(netPreview.toFixed(4))} net shares received` : undefined}
+              aside={
+                grant.tax_withhold_pct > 0 && unitsNum > 0 ? (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setWithheldUnits(String(Math.round(unitsNum * (grant.tax_withhold_pct / 100) * 1000) / 1000));
+                      clearError('withheldUnits');
+                    }}
+                    className="text-caption font-semibold"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    Use {grant.tax_withhold_pct}%
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Input
+                id={`${formId}-withheld`}
+                name="withheldUnits"
+                type="number"
+                inputMode="decimal"
+                step="any"
+                min="0"
+                value={withheldUnits}
+                onChange={(e) => {
+                  setWithheldUnits(e.target.value);
+                  clearError('withheldUnits');
+                }}
+                placeholder="0"
+                className="tabular-nums"
+                aria-invalid={Boolean(errors.withheldUnits)}
+              />
+              {errors.withheldUnits && (
+                <p role="alert" className="text-caption" style={{ color: 'var(--negative)' }}>
+                  {errors.withheldUnits}
+                </p>
+              )}
+            </Field>
+          ) : (
+            <Button
+              type="button"
+              onClick={() => setShowWithheld(true)}
+              className="self-start text-caption font-semibold"
+              style={{ color: 'var(--accent-text)' }}
+            >
+              + Record shares withheld for tax
+            </Button>
+          )}
+
+          <Field label="Notes" htmlFor={`${formId}-notes`}>
+            <Input
+              id={`${formId}-notes`}
+              name="notes"
+              autoComplete="off"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Optional…"
             />
           </Field>
-        </div>
-        {grant.tax_withhold_pct > 0 && unitsNum > 0 && (
-          <Button
-            type="button"
-            onClick={() => setWithheldUnits(String(Math.round(unitsNum * (grant.tax_withhold_pct / 100) * 1000) / 1000))}
-            className="-mt-2 self-start text-label"
-            style={{ color: 'var(--accent-text)' }}
-          >
-            Use the grant’s {grant.tax_withhold_pct}% withholding
-          </Button>
-        )}
 
-        <Field label="Notes" htmlFor="t-notes">
-          <Input id="t-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional, e.g. sold to cover taxes" />
-        </Field>
-
-        <div className="flex flex-col gap-1 pt-1">
-          <SubmitButton disabled={saving}>{saving ? 'Saving…' : tranche ? 'Save vest' : 'Add vest'}</SubmitButton>
           {tranche && <DeleteButton disabled={saving} label="Remove vest" onConfirm={() => void handleDelete()} />}
-        </div>
+        </fieldset>
       </form>
     </Sheet>
   );

@@ -27,16 +27,24 @@ export function NewBudgetItemSheet({ item, groups, onClose, onCreated }: NewBudg
   const [groupId, setGroupId] = useState(item.kind === 'category' ? item.groupId : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidField, setInvalidField] = useState<'name' | 'group' | null>(null);
 
   const trimmed = name.trim();
   const groupName = groups.find((g) => g.id === groupId)?.name;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!trimmed) return setError(isCategory ? 'Name the category' : 'Name the group');
-    if (isCategory && !groupId) return setError('Pick a group');
+    if (!trimmed) {
+      setInvalidField('name');
+      return setError(isCategory ? 'Name the category' : 'Name the group');
+    }
+    if (isCategory && !groupId) {
+      setInvalidField('group');
+      return setError('Pick a group');
+    }
     setBusy(true);
     setError(null);
+    setInvalidField(null);
     try {
       const res = await apiFetch<{ id?: string | null }>(isCategory ? '/api/budget/categories' : '/api/budget/category-groups', {
         method: 'POST',
@@ -53,54 +61,76 @@ export function NewBudgetItemSheet({ item, groups, onClose, onCreated }: NewBudg
     }
   };
 
+  const formId = isCategory ? 'new-budget-category-form' : 'new-budget-group-form';
+
   return (
     <Sheet
       open
       dirty={name !== '' || (item.kind === 'category' && groupId !== item.groupId)}
+      dismissible={!busy}
       onClose={onClose}
       title={isCategory ? 'New category' : 'New group'}
       subtitle={isCategory ? 'A category you can budget money into' : 'Groups hold related categories'}
-    >
-      <form onSubmit={submit} className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="new-budget-name" className="text-label" style={labelStyle}>
-            Name
-          </Label>
-          <Input
-            id="new-budget-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={isCategory ? 'e.g. Gifts' : 'e.g. Savings goals'}
-            autoComplete="off"
-            maxLength={100}
-          />
+      footer={
+        <div className="flex flex-col gap-2.5">
+          {error && (
+            <Alert as="p" variant="destructive">
+              {error}
+            </Alert>
+          )}
+          <Button type="submit" form={formId} variant="default" disabled={busy} className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
+            {busy ? 'Adding…' : isCategory ? 'Add category' : 'Add group'}
+          </Button>
         </div>
-
-        {isCategory && (
+      }
+    >
+      <form id={formId} noValidate onSubmit={submit}>
+        <fieldset disabled={busy} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="new-budget-group" className="text-label" style={labelStyle}>
-              Group
+            <Label htmlFor="new-budget-name" className="text-label" style={labelStyle}>
+              Name
             </Label>
-            <Select
-              id="new-budget-group"
-              aria-label="Group"
-              value={groupId}
-              onValueChange={setGroupId}
-              options={groups.map((g) => ({ value: g.id, label: g.name }))}
-              placeholder="Pick a group"
+            <Input
+              id="new-budget-name"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (invalidField === 'name') {
+                  setInvalidField(null);
+                  setError(null);
+                }
+              }}
+              placeholder={isCategory ? 'e.g. Gifts' : 'e.g. Savings goals'}
+              autoComplete="off"
+              maxLength={100}
+              aria-invalid={invalidField === 'name' || undefined}
             />
           </div>
-        )}
 
-        {error && (
-          <Alert as="p" variant="destructive">
-            {error}
-          </Alert>
-        )}
-
-        <Button type="submit" variant="default" disabled={busy} className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
-          {busy ? 'Adding…' : isCategory ? 'Add category' : 'Add group'}
-        </Button>
+          {isCategory && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="new-budget-group" className="text-label" style={labelStyle}>
+                Group
+              </Label>
+              <Select
+                id="new-budget-group"
+                aria-label="Group"
+                disabled={busy}
+                value={groupId}
+                onValueChange={(next) => {
+                  setGroupId(next);
+                  if (invalidField === 'group') {
+                    setInvalidField(null);
+                    setError(null);
+                  }
+                }}
+                options={groups.map((g) => ({ value: g.id, label: g.name }))}
+                placeholder="Pick a group"
+                aria-invalid={invalidField === 'group' || undefined}
+              />
+            </div>
+          )}
+        </fieldset>
       </form>
     </Sheet>
   );

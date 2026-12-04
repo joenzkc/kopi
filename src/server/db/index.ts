@@ -214,6 +214,20 @@ db.exec(`
     auto_import INTEGER NOT NULL DEFAULT 0
   );
 
+  CREATE TABLE IF NOT EXISTS account_order (
+    account_id TEXT PRIMARY KEY,
+    position INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS account_tx_order (
+    account_id TEXT NOT NULL,
+    tx_date TEXT NOT NULL,
+    tx_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (account_id, tx_date, tx_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_account_tx_order_lookup ON account_tx_order(account_id, tx_date);
+
   CREATE TABLE IF NOT EXISTS push_subscriptions (
     id TEXT PRIMARY KEY,
     endpoint TEXT UNIQUE NOT NULL,
@@ -297,6 +311,38 @@ export function setSetting(key: string, value: string): void {
     key,
     value,
   );
+}
+
+/** Saved display order for accounts (account_id → 0-based position). */
+export function getAccountOrder(): Map<string, number> {
+  const rows = db.query<{ account_id: string; position: number }, []>('SELECT account_id, position FROM account_order ORDER BY position ASC').all();
+  return new Map(rows.map((r) => [r.account_id, r.position]));
+}
+
+export function saveAccountOrder(accountIds: string[]): void {
+  db.transaction(() => {
+    db.exec('DELETE FROM account_order');
+    const insert = db.query('INSERT INTO account_order (account_id, position) VALUES (?, ?)');
+    accountIds.forEach((id, idx) => insert.run(id, idx));
+  })();
+}
+
+/** Saved same-day display order for one account's transactions (tx_id → 0-based position). */
+export function getAccountTxOrder(accountId: string): Map<string, number> {
+  const rows = db
+    .query<{ tx_id: string; position: number }, [string]>(
+      'SELECT tx_id, position FROM account_tx_order WHERE account_id = ? ORDER BY position ASC',
+    )
+    .all(accountId);
+  return new Map(rows.map((r) => [r.tx_id, r.position]));
+}
+
+export function saveAccountTxOrder(accountId: string, txDate: string, txIds: string[]): void {
+  db.transaction(() => {
+    db.query('DELETE FROM account_tx_order WHERE account_id = ? AND tx_date = ?').run(accountId, txDate);
+    const insert = db.query('INSERT INTO account_tx_order (account_id, tx_date, tx_id, position) VALUES (?, ?, ?, ?)');
+    txIds.forEach((id, idx) => insert.run(accountId, txDate, id, idx));
+  })();
 }
 
 // Seed defaults once

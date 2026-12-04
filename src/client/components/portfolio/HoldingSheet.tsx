@@ -249,7 +249,7 @@ export function HoldingSheet({ open, onClose, editing, initialType, baseCurrency
       layout="tall"
       footer={
         <div className="flex flex-col gap-3">
-          {saveError && <Alert as="p" variant="destructive" role="alert">{saveError}</Alert>}
+          {saveError && <Alert as="p" variant="destructive">{saveError}</Alert>}
           <SubmitButton form={formId} disabled={saving}>
             {saving ? 'Saving…' : editing ? 'Save changes' : isCash ? 'Add cash' : 'Add holding'}
           </SubmitButton>

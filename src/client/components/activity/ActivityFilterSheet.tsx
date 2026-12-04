@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, RecentTransaction } from '@shared/types';
 import { Sheet } from '../Sheet';
 import { Button } from '@client/components/ui/button';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Label } from '@client/components/ui/label';
+import { Segmented } from '@client/components/ui/segmented';
 import { Select, type SelectGroup, type SelectOption } from '@client/components/ui/select';
 
 export type ActivityKind = 'all' | 'out' | 'in' | 'transfers';
@@ -121,41 +122,54 @@ export function ActivityFilterSheet({
     accounts,
   });
 
-  const kinds = Object.keys(KIND_LABELS) as ActivityKind[];
+  const kindOptions: Array<{ value: ActivityKind; label: string }> = [
+    { value: 'all', label: 'All' },
+    { value: 'out', label: 'Out' },
+    { value: 'in', label: 'In' },
+    { value: 'transfers', label: 'Transfers' },
+  ];
   const active = activeFilterCount(filters);
 
   return (
-    <Sheet open={open} onClose={onClose} title="Filter activity" subtitle="Last 60 days">
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Filter activity"
+      subtitle="Last 60 days"
+      footer={
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={active === 0}
+            onClick={() => onChange(NO_FILTERS)}
+            className="h-12 flex-1 rounded-2xl text-body"
+          >
+            Clear all
+          </Button>
+          <Button type="button" variant="default" onClick={onClose} className="h-12 flex-[2] rounded-2xl text-body tabular-nums">
+            Show {resultCount} {resultCount === 1 ? 'transaction' : 'transactions'}
+          </Button>
+        </div>
+      }
+    >
       <div className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className="text-label" style={{ color: 'var(--text-muted)' }}>
             Type
           </span>
-          <div role="radiogroup" aria-label="Type" className="relative grid grid-cols-4 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <SegmentThumb index={kinds.indexOf(filters.kind)} />
-            {kinds.map((k) => {
-              const on = filters.kind === k;
-              return (
-                <Button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => onChange({ ...filters, kind: k })}
-                  className="relative h-10 min-w-0 truncate rounded-xl px-1 text-label transition-colors duration-150"
-                  style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-                >
-                  {k === 'all' ? 'All' : k === 'out' ? 'Out' : k === 'in' ? 'In' : 'Transfers'}
-                </Button>
-              );
-            })}
-          </div>
+          <Segmented
+            ariaLabel="Type"
+            value={filters.kind}
+            onChange={(kind) => onChange({ ...filters, kind })}
+            options={kindOptions}
+          />
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="activity-filter-category" className="text-label" style={{ color: 'var(--text-muted)' }}>
+          <Label htmlFor="activity-filter-category" className="text-label" style={{ color: 'var(--text-muted)' }}>
             Category
-          </label>
+          </Label>
           <Select
             id="activity-filter-category"
             value={filters.categoryId ?? ANY_FILTER}
@@ -165,30 +179,15 @@ export function ActivityFilterSheet({
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <label htmlFor="activity-filter-account" className="text-label" style={{ color: 'var(--text-muted)' }}>
+          <Label htmlFor="activity-filter-account" className="text-label" style={{ color: 'var(--text-muted)' }}>
             Account
-          </label>
+          </Label>
           <Select
             id="activity-filter-account"
             value={filters.accountId ?? ANY_FILTER}
             options={accountOptions}
             onValueChange={(v) => onChange({ ...filters, accountId: v === ANY_FILTER ? null : v })}
           />
-        </div>
-
-        <div className="mt-1 flex items-center gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={active === 0}
-            onClick={() => onChange(NO_FILTERS)}
-            className="h-12 flex-1 rounded-2xl text-body disabled:opacity-40"
-          >
-            Clear all
-          </Button>
-          <Button type="button" variant="default" onClick={onClose} className="h-12 flex-[2] rounded-2xl text-body tabular-nums">
-            Show {resultCount} {resultCount === 1 ? 'transaction' : 'transactions'}
-          </Button>
         </div>
       </div>
     </Sheet>

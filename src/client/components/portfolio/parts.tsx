@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@client/components/ui/button';
 import { Label } from '@client/components/ui/label';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { cn } from '@client/lib/utils';
 import { shortSymbol, tileVars } from './format';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+
+export { Segmented, type SegmentOption } from '@client/components/ui/segmented';
 
 /** Rounded tile showing a ticker (Tile.tsx shows one letter; tickers read better in full). */
 export function SymbolTile({ symbol, tile, size = 42 }: { symbol: string; tile: number; size?: number }) {
@@ -27,63 +27,6 @@ export function SectionHeader({ title, right, id }: { title: string; right?: Rea
       <h2 className="text-heading">{title}</h2>
       {right}
     </div>
-  );
-}
-
-export interface SegmentOption<V extends string> {
-  value: V;
-  label: ReactNode;
-}
-
-/** Pill segmented control for 2–4 options. */
-export function Segmented<V extends string>({
-  value,
-  onChange,
-  options,
-  ariaLabel,
-  size = 'md',
-  className,
-}: {
-  value: V;
-  onChange: (value: V) => void;
-  options: SegmentOption<V>[];
-  ariaLabel: string;
-  size?: 'sm' | 'md';
-  className?: string;
-}) {
-  return (
-    <RadioGroup
-      value={value}
-      onValueChange={(v) => onChange(v as V)}
-      aria-label={ariaLabel}
-      className={cn(
-        'relative grid gap-1 p-1',
-        size === 'sm' ? 'inline-grid grid-flow-col rounded-full' : 'rounded-2xl',
-        className,
-      )}
-      style={{
-        backgroundColor: size === 'sm' ? 'var(--bg-surface)' : 'var(--bg-subtle)',
-        gridTemplateColumns: size === 'sm' ? undefined : `repeat(${options.length}, minmax(0, 1fr))`,
-      }}
-    >
-      <SegmentThumb index={options.findIndex((o) => o.value === value)} />
-      {options.map((o) => {
-        const on = o.value === value;
-        return (
-          <RadioGroupItem
-            key={o.value}
-            value={o.value}
-            className={cn(
-              'relative truncate text-label transition-colors duration-150',
-              size === 'sm' ? 'h-9 rounded-full px-3.5' : 'h-10 rounded-xl px-2',
-            )}
-            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-          >
-            {o.label}
-          </RadioGroupItem>
-        );
-      })}
-    </RadioGroup>
   );
 }
 

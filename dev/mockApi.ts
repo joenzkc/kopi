@@ -1,8 +1,20 @@
 /** In-memory API for the real App entrypoint. Installed only by vite --mode mock. */
 import type { Plugin } from 'vite';
-import type { EnrichedHolding, PortfolioResponse, OverviewResponse, BudgetMonthResponse } from '../src/shared/types';
+import type {
+  BudgetMonthResponse,
+  EnrichedHolding,
+  EnrichedRsuGrant,
+  EnrichedRsuTranche,
+  OverviewResponse,
+  PortfolioResponse,
+  RsuSummary,
+  RsuTrancheStatus,
+  RsuYearBreakdown,
+  UpcomingRsuVest,
+} from '../src/shared/types';
 import { DEFAULT_APPEARANCE } from '../src/shared/types';
 import { combinePurchase, sameInstrument } from '../src/shared/portfolio';
+import { computeEffectiveTrancheStatus, daysBetweenIso, generateVestingSchedule } from '../src/shared/rsu';
 const accounts = [
   { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
   { id: 'sample-ocbc', name: 'OCBC 360', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 1210050, clearedBalance: 1210050, unclearedBalance: 0 },
@@ -39,11 +51,270 @@ let holdings = [
   makeHolding('sample-usdt', 'USDT', 'Tether', 'crypto', 168.31, 0.99923),
 ];
 const searches = [
+  { symbol: 'AAPL', name: 'Apple Inc.', asset_type: 'stock', provider_id: 'AAPL', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'MSFT', name: 'Microsoft Corporation', asset_type: 'stock', provider_id: 'MSFT', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'AMZN', name: 'Amazon.com, Inc.', asset_type: 'stock', provider_id: 'AMZN', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'META', name: 'Meta Platforms, Inc.', asset_type: 'stock', provider_id: 'META', currency: 'USD', exchange: 'NASDAQ' },
+  { symbol: 'NVDA', name: 'NVIDIA Corporation', asset_type: 'stock', provider_id: 'NVDA', currency: 'USD', exchange: 'NASDAQ' },
   { symbol: 'VWRA.L', name: 'Vanguard FTSE All-World ETF', asset_type: 'etf', provider_id: 'VWRA.L', currency: 'USD', exchange: 'LSE' },
-  { symbol: 'AAPL', name: 'Apple', asset_type: 'stock', provider_id: 'AAPL', currency: 'USD', exchange: 'NASDAQ' },
   { symbol: 'USDT', name: 'Tether', asset_type: 'crypto', provider_id: 'tether', currency: 'USD' },
   { symbol: 'BTC', name: 'Bitcoin', asset_type: 'crypto', provider_id: 'bitcoin', currency: 'USD' },
 ];
+const mockQuotes: Record<string, { price: number; change24hPct: number; currency: string }> = {
+  AAPL: { price: 228.5, change24hPct: 0.65, currency: 'USD' },
+  MSFT: { price: 442.0, change24hPct: 0.42, currency: 'USD' },
+  AMZN: { price: 214.2, change24hPct: -0.35, currency: 'USD' },
+  META: { price: 612.8, change24hPct: 0.88, currency: 'USD' },
+  NVDA: { price: 142.4, change24hPct: 1.95, currency: 'USD' },
+};
+
+interface MockRsuTranche {
+  id: string;
+  grant_id: string;
+  vest_date: string;
+  units: number;
+  status: RsuTrancheStatus;
+  vested_price: number | null;
+  withheld_units: number;
+  notes: string | null;
+}
+
+interface MockRsuGrant {
+  id: string;
+  symbol: string;
+  name: string;
+  provider_id: string;
+  grant_name: string;
+  grant_date: string;
+  grant_price: number;
+  currency: string;
+  tax_withhold_pct: number;
+  include_in_total: boolean;
+  actual_account_id: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  tranches: MockRsuTranche[];
+}
+
+const seedSampleTranches: MockRsuTranche[] = generateVestingSchedule({
+  pattern: 'frontloaded_38_32_20_10',
+  frequency: 'monthly',
+  totalUnits: 400,
+  startDate: '2026-09-15',
+  firstVestDate: '2026-11-15',
+  firstVestMonths: 2,
+  roundWholeShares: true,
+}).map((t, idx) => ({
+  id: `sample-tr-${idx + 1}`,
+  grant_id: 'sample-rsu-aapl',
+  vest_date: t.vest_date,
+  units: t.units,
+  status: t.status,
+  vested_price: idx === 0 ? 220.5 : null,
+  withheld_units: 0,
+  notes: null,
+}));
+
+let rsuGrants: MockRsuGrant[] = [
+  {
+    id: 'sample-rsu-aapl',
+    symbol: 'AAPL',
+    name: 'Apple Inc.',
+    provider_id: 'AAPL',
+    grant_name: 'New-hire grant',
+    grant_date: '2026-09-15',
+    grant_price: 215,
+    currency: 'USD',
+    tax_withhold_pct: 0,
+    include_in_total: true,
+    actual_account_id: null,
+    notes: 'Sample 4-year grant',
+    created_at: '2026-09-15T00:00:00Z',
+    updated_at: '2026-09-15T00:00:00Z',
+    tranches: seedSampleTranches,
+  },
+];
+
+function enrichMockRsus(): { grants: EnrichedRsuGrant[]; summary: RsuSummary; includedHeldValueBase: number; includedCostBase: number; includedDayChangeBase: number } {
+  const today = new Date().toISOString().slice(0, 10);
+  const upcoming: UpcomingRsuVest[] = [];
+  const yearMap = new Map<string, RsuYearBreakdown>();
+  let heldTotal = 0;
+  let includedHeldTotal = 0;
+  let includedCostTotal = 0;
+  let includedDayChangeTotal = 0;
+  let unvestedGrossTotal = 0;
+  let unvestedNetTotal = 0;
+  let next12mGrossTotal = 0;
+  let next12mNetTotal = 0;
+
+  const enriched: EnrichedRsuGrant[] = rsuGrants.map((g) => {
+    const q = mockQuotes[g.provider_id.toUpperCase()] ?? mockQuotes[g.symbol.toUpperCase()] ?? { price: g.grant_price || 150, change24hPct: 0.5, currency: g.currency };
+    const fx = g.currency === 'SGD' ? 1 : 1.2948;
+    const taxFrac = Math.min(99, Math.max(0, g.tax_withhold_pct)) / 100;
+
+    let totalUnits = 0;
+    let vestedUnits = 0;
+    let heldUnits = 0;
+    let soldUnits = 0;
+    let unvestedUnits = 0;
+    let unvestedNetUnits = 0;
+    let forfeitedUnits = 0;
+    let grantCostBase = 0;
+    let firstUnvested: EnrichedRsuGrant['nextVest'] = null;
+
+    const tranches: EnrichedRsuTranche[] = [...g.tranches]
+      .sort((a, b) => a.vest_date.localeCompare(b.vest_date))
+      .map((t) => {
+        const eff = computeEffectiveTrancheStatus(t.status, t.vest_date, today);
+        const days = daysBetweenIso(today, t.vest_date);
+        const netUnits = eff === 'forfeited'
+          ? 0
+          : eff === 'unvested'
+            ? Math.max(0, t.units * (1 - taxFrac))
+            : Math.max(0, t.units - (t.withheld_units || 0));
+        const grossValueNative = t.units * q.price;
+        const netValueNative = netUnits * q.price;
+        const grossValueBase = grossValueNative * fx;
+        const netValueBase = netValueNative * fx;
+        const basisPrice = t.vested_price ?? g.grant_price;
+        const costBasisBase = basisPrice > 0 ? netUnits * basisPrice * fx : 0;
+        const unrealizedPnlBase = eff === 'vested' && costBasisBase > 0 ? netValueBase - costBasisBase : null;
+
+        if (eff === 'forfeited') {
+          forfeitedUnits += t.units;
+        } else {
+          totalUnits += t.units;
+          const yr = t.vest_date.slice(0, 4);
+          const row = yearMap.get(yr) ?? { year: yr, units: 0, grossValueBase: 0, netValueBase: 0, vestedValueBase: 0, unvestedValueBase: 0 };
+          row.units = Math.round((row.units + t.units) * 10_000) / 10_000;
+          row.grossValueBase += grossValueBase;
+          row.netValueBase += netValueBase;
+          if (eff === 'unvested') row.unvestedValueBase += netValueBase;
+          else row.vestedValueBase += netValueBase;
+          yearMap.set(yr, row);
+        }
+        if (eff === 'vested') {
+          vestedUnits += t.units;
+          heldUnits += netUnits;
+          grantCostBase += costBasisBase;
+        } else if (eff === 'sold') {
+          vestedUnits += t.units;
+          soldUnits += netUnits;
+        } else if (eff === 'unvested') {
+          unvestedUnits += t.units;
+          unvestedNetUnits += netUnits;
+          unvestedGrossTotal += grossValueBase;
+          unvestedNetTotal += netValueBase;
+          if (!firstUnvested) {
+            firstUnvested = {
+              trancheId: t.id,
+              vestDate: t.vest_date,
+              units: t.units,
+              netUnits,
+              netValueBase,
+              daysUntilVest: days,
+            };
+          }
+          if (days <= 365) {
+            next12mGrossTotal += grossValueBase;
+            next12mNetTotal += netValueBase;
+          }
+          upcoming.push({
+            grantId: g.id,
+            trancheId: t.id,
+            symbol: g.symbol,
+            name: g.name,
+            grantName: g.grant_name,
+            vestDate: t.vest_date,
+            daysUntilVest: days,
+            units: t.units,
+            netUnits,
+            grossValueBase,
+            netValueBase,
+          });
+        }
+        return {
+          ...t,
+          effectiveStatus: eff,
+          netUnits,
+          daysUntilVest: days,
+          grossValueNative,
+          netValueNative,
+          grossValueBase,
+          netValueBase,
+          costBasisBase,
+          unrealizedPnlBase,
+        };
+      });
+
+    const heldValueNative = heldUnits * q.price;
+    const heldValueBase = heldValueNative * fx;
+    const unrealizedPnlBase = grantCostBase > 0 ? heldValueBase - grantCostBase : null;
+    const unrealizedPnlPct = unrealizedPnlBase !== null && grantCostBase > 0 ? (unrealizedPnlBase / grantCostBase) * 100 : null;
+    const unvestedGrossValueBase = unvestedUnits * q.price * fx;
+    const unvestedNetValueBase = unvestedNetUnits * q.price * fx;
+    const dayChangeBase = heldValueBase * (q.change24hPct / 100);
+    heldTotal += heldValueBase;
+    if (g.include_in_total) {
+      includedHeldTotal += heldValueBase;
+      includedCostTotal += grantCostBase;
+      includedDayChangeTotal += dayChangeBase;
+    }
+
+    return {
+      ...g,
+      price: q.price,
+      priceCurrency: q.currency,
+      change24hPct: q.change24hPct,
+      fxRateToBase: fx,
+      fetchedAt: new Date().toISOString(),
+      stale: false,
+      totalUnits,
+      vestedUnits,
+      heldUnits,
+      soldUnits,
+      unvestedUnits,
+      unvestedNetUnits,
+      forfeitedUnits,
+      vestedPct: totalUnits > 0 ? (vestedUnits / totalUnits) * 100 : 0,
+      heldValueNative,
+      heldValueBase,
+      costBasisBase: grantCostBase,
+      unrealizedPnlBase,
+      unrealizedPnlPct,
+      unvestedGrossValueBase,
+      unvestedNetValueBase,
+      dayChangeBase,
+      nextVest: firstUnvested,
+      tranches,
+    };
+  });
+
+  upcoming.sort((a, b) => a.vestDate.localeCompare(b.vestDate));
+  const byYear = [...yearMap.values()].sort((a, b) => a.year.localeCompare(b.year));
+
+  return {
+    grants: enriched,
+    includedHeldValueBase: includedHeldTotal,
+    includedCostBase: includedCostTotal,
+    includedDayChangeBase: includedDayChangeTotal,
+    summary: {
+      grantCount: enriched.length,
+      heldValueBase: heldTotal,
+      includedHeldValueBase: includedHeldTotal,
+      unvestedGrossValueBase: unvestedGrossTotal,
+      unvestedNetValueBase: unvestedNetTotal,
+      next12mGrossValueBase: next12mGrossTotal,
+      next12mNetValueBase: next12mNetTotal,
+      nextVest: upcoming[0] ?? null,
+      upcomingTranches: upcoming,
+      byYear,
+    },
+  };
+}
+
 const requests: unknown[] = [];
 const receipts = new Map<string, unknown>();
 
@@ -55,26 +326,128 @@ function portfolio() {
     const cost = h.quantity * h.avg_cost * fxRateToBase;
     return { ...h, priceCurrency: h.currency, fxRateToBase, marketValueNative: nativeValue, marketValueBase: nativeValue * fxRateToBase, costBasisBase: cost, unrealizedPnlBase: h.avg_cost > 0 ? nativeValue * fxRateToBase - cost : null, unrealizedPnlPct: cost > 0 ? (nativeValue * fxRateToBase - cost) / cost * 100 : null, dayChangeBase: h.change24hPct === null ? null : nativeValue * fxRateToBase * h.change24hPct / 100 };
   });
-  const byType = { stock: 0, etf: 0, crypto: 0, rsu: 0, cash: 0 };
+  const rsu = enrichMockRsus();
+  const byType = { stock: 0, etf: 0, crypto: 0, rsu: rsu.includedHeldValueBase, cash: 0 };
   for (const h of holdings) byType[h.asset_type] += h.marketValueBase || 0;
-  const costBasisBase = holdings.reduce((sum, h) => sum + h.costBasisBase, 0);
-  const unrealizedPnlBase = holdings.reduce((sum, h) => sum + (h.unrealizedPnlBase || 0), 0);
+  const costBasisBase = holdings.reduce((sum, h) => sum + h.costBasisBase, 0) + rsu.includedCostBase;
+  const unrealizedPnlBase = holdings.reduce((sum, h) => sum + (h.unrealizedPnlBase || 0), 0) + (rsu.includedCostBase > 0 ? rsu.includedHeldValueBase - rsu.includedCostBase : 0);
   const marketValueBase = Object.values(byType).reduce((a, b) => a + b, 0);
-  const dayChangeBase = holdings.reduce((sum, h) => sum + (h.dayChangeBase || 0), 0);
+  const dayChangeBase = holdings.reduce((sum, h) => sum + (h.dayChangeBase || 0), 0) + rsu.includedDayChangeBase;
   return {
-    baseCurrency: 'SGD', holdings, rsuGrants: [],
-    rsuSummary: { grantCount: 0, heldValueBase: 0, includedHeldValueBase: 0, unvestedGrossValueBase: 0, unvestedNetValueBase: 0, next12mGrossValueBase: 0, next12mNetValueBase: 0, nextVest: null, upcomingTranches: [], byYear: [] },
+    baseCurrency: 'SGD', holdings, rsuGrants: rsu.grants,
+    rsuSummary: rsu.summary,
     totals: { marketValueBase, costBasisBase, unrealizedPnlBase, unrealizedPnlPct: costBasisBase > 0 ? unrealizedPnlBase / costBasisBase * 100 : 0, dayChangeBase, dayChangePct: marketValueBase > dayChangeBase ? dayChangeBase / (marketValueBase - dayChangeBase) * 100 : 0, byType },
-    fxRates: { USD: 1.29, SGD: 1 }, refreshedAt: new Date().toISOString(),
+    fxRates: { USD: 1.2948, SGD: 1 }, refreshedAt: new Date().toISOString(),
   } as PortfolioResponse;
 }
 async function dispatch(input: string, init: RequestInit = {}): Promise<Response> {
   const url = new URL(input, 'http://kopi.mock');
   if (url.pathname === '/api/portfolio/search') {
     const q = (url.searchParams.get('q') || '').toLowerCase();
-    return Response.json({ results: searches.filter((h) => h.asset_type === url.searchParams.get('type') && `${h.name} ${h.symbol}`.toLowerCase().includes(q)) });
+    const type = url.searchParams.get('type');
+    return Response.json({
+      results: searches.filter((h) => (!type || type === 'all' || h.asset_type === type) && `${h.name} ${h.symbol}`.toLowerCase().includes(q)),
+    });
   }
   if (url.pathname === '/api/portfolio') return Response.json(portfolio());
+  if (url.pathname === '/api/portfolio/rsus' && init?.method === 'POST') {
+    const data = JSON.parse(String(init.body));
+    const id = `sample-rsu-${Date.now()}`;
+    const now = new Date().toISOString();
+    rsuGrants = [
+      ...rsuGrants,
+      {
+        id,
+        symbol: String(data.symbol || '').toUpperCase(),
+        name: String(data.name || data.symbol || ''),
+        provider_id: String(data.provider_id || data.symbol || '').toUpperCase(),
+        grant_name: String(data.grant_name || ''),
+        grant_date: String(data.grant_date || now.slice(0, 10)),
+        grant_price: Number(data.grant_price || 0),
+        currency: String(data.currency || 'USD').toUpperCase(),
+        tax_withhold_pct: Number(data.tax_withhold_pct || 0),
+        include_in_total: data.include_in_total !== false,
+        actual_account_id: data.actual_account_id || null,
+        notes: data.notes || null,
+        created_at: now,
+        updated_at: now,
+        tranches: (Array.isArray(data.tranches) ? data.tranches : []).map((t: Record<string, unknown>, idx: number) => ({
+          id: `${id}-tr-${idx + 1}`,
+          grant_id: id,
+          vest_date: String(t.vest_date),
+          units: Number(t.units),
+          status: (t.status as RsuTrancheStatus) || 'scheduled',
+          vested_price: t.vested_price === null || t.vested_price === undefined ? null : Number(t.vested_price),
+          withheld_units: Number(t.withheld_units || 0),
+          notes: t.notes ? String(t.notes) : null,
+        })),
+      },
+    ];
+    return Response.json({ id, ok: true }, { status: 201 });
+  }
+  const rsuTrancheMatch = /^\/api\/portfolio\/rsus\/([^/]+)\/tranches(?:\/([^/]+))?$/.exec(url.pathname);
+  if (rsuTrancheMatch) {
+    const [, grantId, trancheId] = rsuTrancheMatch;
+    const grant = rsuGrants.find((g) => g.id === grantId);
+    if (!grant) return Response.json({ error: 'Grant not found' }, { status: 404 });
+    if (init?.method === 'POST' && !trancheId) {
+      const data = JSON.parse(String(init.body));
+      const newTr: MockRsuTranche = {
+        id: `${grantId}-tr-${Date.now()}`,
+        grant_id: grantId,
+        vest_date: String(data.vest_date),
+        units: Number(data.units),
+        status: (data.status as RsuTrancheStatus) || 'scheduled',
+        vested_price: data.vested_price === null || data.vested_price === undefined ? null : Number(data.vested_price),
+        withheld_units: Number(data.withheld_units || 0),
+        notes: data.notes ? String(data.notes) : null,
+      };
+      grant.tranches = [...grant.tranches, newTr];
+      return Response.json({ id: newTr.id, ok: true }, { status: 201 });
+    }
+    if (init?.method === 'PATCH' && trancheId) {
+      const data = JSON.parse(String(init.body));
+      grant.tranches = grant.tranches.map((t) => (t.id === trancheId ? { ...t, ...data } : t));
+      return Response.json({ ok: true });
+    }
+    if (init?.method === 'DELETE' && trancheId) {
+      grant.tranches = grant.tranches.filter((t) => t.id !== trancheId);
+      return Response.json({ ok: true });
+    }
+  }
+  const rsuGrantMatch = /^\/api\/portfolio\/rsus\/([^/]+)$/.exec(url.pathname);
+  if (rsuGrantMatch) {
+    const [, grantId] = rsuGrantMatch;
+    if (init?.method === 'DELETE') {
+      rsuGrants = rsuGrants.filter((g) => g.id !== grantId);
+      return Response.json({ ok: true });
+    }
+    if (init?.method === 'PATCH') {
+      const data = JSON.parse(String(init.body));
+      rsuGrants = rsuGrants.map((g) => {
+        if (g.id !== grantId) return g;
+        return {
+          ...g,
+          ...data,
+          id: g.id,
+          updated_at: new Date().toISOString(),
+          tranches: Array.isArray(data.tranches)
+            ? data.tranches.map((t: Record<string, unknown>, idx: number) => ({
+                id: t.id ? String(t.id) : `${g.id}-tr-${Date.now()}-${idx}`,
+                grant_id: g.id,
+                vest_date: String(t.vest_date),
+                units: Number(t.units),
+                status: (t.status as RsuTrancheStatus) || 'scheduled',
+                vested_price: t.vested_price === null || t.vested_price === undefined ? null : Number(t.vested_price),
+                withheld_units: Number(t.withheld_units || 0),
+                notes: t.notes ? String(t.notes) : null,
+              }))
+            : g.tranches,
+        };
+      });
+      return Response.json({ ok: true });
+    }
+  }
   if (/^\/api\/portfolio\/holdings\/[^/]+\/history$/.test(url.pathname)) {
     if (url.searchParams.has('chart-error')) return Response.json({ error: 'Sample chart unavailable. Your holdings are still shown below.' }, { status: 502 });
     const range = url.searchParams.get('range') || '1M';
@@ -407,6 +780,36 @@ function shellResponse(url: URL, init: RequestInit): Response {
     const name = JSON.parse(String(init.body)).name?.trim();
     if (!category || !name) return Response.json({ error: 'Enter a category name.' }, { status: 400 });
     category.name = name;
+    return Response.json({ ok: true });
+  }
+  if (route === '/api/accounts/order' && method === 'PUT') {
+    const body = JSON.parse(String(init.body));
+    const ids: string[] = Array.isArray(body.accountIds) ? body.accountIds : [];
+    const rank = new Map(ids.map((id, i) => [id, i]));
+    accounts.sort((a, b) => {
+      const ra = rank.get(a.id);
+      const rb = rank.get(b.id);
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      if (ra !== undefined) return -1;
+      if (rb !== undefined) return 1;
+      return 0;
+    });
+    return Response.json({ ok: true });
+  }
+  if (/^\/api\/accounts\/[^/]+\/transactions\/order$/.test(route) && method === 'PUT') {
+    const accountId = route.split('/')[3];
+    const body = JSON.parse(String(init.body));
+    const date = String(body.date || '');
+    const ids: string[] = Array.isArray(body.transactionIds) ? body.transactionIds : [];
+    const rank = new Map(ids.map((id, i) => [id, i]));
+    transactions.sort((a, b) => {
+      if (a.account === accountId && b.account === accountId && a.date === date && b.date === date) {
+        const ra = rank.get(a.id);
+        const rb = rank.get(b.id);
+        if (ra !== undefined && rb !== undefined) return ra - rb;
+      }
+      return 0;
+    });
     return Response.json({ ok: true });
   }
   if (/^\/api\/accounts\/[^/]+$/.test(route) && method === 'PATCH') {

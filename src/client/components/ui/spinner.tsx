@@ -14,14 +14,14 @@ function Spinner(props: SpinnerProps) {
         data-slot="spinner"
         role="status"
         aria-label="Loading"
-        className={cn('h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent', className)}
+        className={cn('h-7 w-7 animate-spin rounded-full border-2 border-primary border-t-transparent motion-reduce:animate-none', className)}
         {...ringProps}
       />
     );
   }
 
   const { variant, className, ...iconProps } = props;
-  return <Loader2 data-slot="spinner" aria-hidden="true" className={cn('h-4 w-4 animate-spin', className)} {...iconProps} />;
+  return <Loader2 data-slot="spinner" aria-hidden="true" className={cn('h-4 w-4 animate-spin motion-reduce:animate-none', className)} {...iconProps} />;
 }
 
 export { Spinner };

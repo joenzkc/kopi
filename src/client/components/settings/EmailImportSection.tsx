@@ -4,9 +4,11 @@ import type { AccountLink, ActualAccount, EmailRuleRecord } from '@shared/types'
 import { apiFetch } from '../../lib/api';
 import { relativeTime } from '../../lib/recent';
 import { ConfirmAction, CopyField, Disclosure, SettingsCard } from './SettingsUI';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
-import { Toggle } from '@client/components/ui/toggle';
+import { Checkbox } from '@client/components/ui/checkbox';
 import { Input } from '@client/components/ui/input';
+import { Toggle } from '@client/components/ui/toggle';
 import { Label } from '@client/components/ui/label';
 import { Select } from '@client/components/ui/select';
 
@@ -268,13 +270,13 @@ export function EmailImportSection({ accounts, onOpenAccounts, onToast }: EmailI
           <span className="text-label" style={{ color: 'var(--text-secondary)' }}>
             Per-bank rules (legacy)
           </span>
-          <p className="flex gap-2 rounded-xl px-3 py-2.5 text-caption leading-relaxed" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <Alert variant="warning" className="flex gap-2 text-caption leading-relaxed">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
             <span>
               These apply to a whole bank, not a card. With several cards at one bank, leave them on “No account” and use linked cards
               instead, or emails from every card could go to one account.
             </span>
-          </p>
+          </Alert>
           {rules.map((r) => (
             <div key={r.id} className="flex flex-col gap-2 rounded-xl p-3" style={{ backgroundColor: 'var(--bg-canvas)' }}>
               <span className="text-body font-semibold">{r.name}</span>
@@ -287,14 +289,11 @@ export function EmailImportSection({ accounts, onOpenAccounts, onToast }: EmailI
                   options={[{ value: '', label: 'No account' }, ...openAccounts.map((a) => ({ value: a.id, label: a.name }))]}
                   className="min-w-0 flex-1"
                 />
-                <Label className="flex min-h-[44px] shrink-0 cursor-pointer items-center gap-2 px-1 text-label">
-                  <Input
-                    variant="unstyled"
-                    type="checkbox"
+                <Label className="flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 pr-1 text-label">
+                  <Checkbox
                     checked={r.auto_import}
-                    onChange={() => void updateRule(r, { auto_import: !r.auto_import })}
-                    className="h-[18px] w-[18px]"
-                    style={{ accentColor: 'var(--accent)' }}
+                    onCheckedChange={(checked) => void updateRule(r, { auto_import: Boolean(checked) })}
+                    aria-label={`Auto-import for ${r.name}`}
                   />
                   Auto-import
                 </Label>

@@ -6,6 +6,7 @@ import { Sheet } from '../Sheet';
 import { Tile } from '../Tile';
 import { Button } from '@client/components/ui/button';
 import { Checkbox } from '@client/components/ui/checkbox';
+import { Label } from '@client/components/ui/label';
 import { Alert } from '@client/components/ui/alert';
 
 interface AddToGroupSheetProps {
@@ -74,11 +75,11 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
       onClose={onClose}
       title={`Add accounts to ${group.name}`}
       subtitle="Pick the accounts you want in this group"
-      footer={
+      footer={({ requestClose }) => (
         <div className="flex flex-col gap-2.5">
           {error && <Alert as="p" variant="destructive">{error}</Alert>}
           <div className="flex gap-3">
-            <Button type="button" variant="secondary" disabled={busy} onClick={onClose} className="min-h-12 rounded-2xl px-5 text-body">
+            <Button type="button" variant="secondary" disabled={busy} onClick={requestClose} className="min-h-12 rounded-2xl px-5 text-body">
               Cancel
             </Button>
             <Button
@@ -92,7 +93,7 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
             </Button>
           </div>
         </div>
-      }
+      )}
     >
       <form id={formId} onSubmit={handleSubmit} className="flex min-w-0 flex-col">
         {candidates.length === 0 ? (
@@ -105,9 +106,8 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
             const currentGroup = a.account_group_id ? groupNames.get(a.account_group_id) : null;
             const cents = accountActualCents(a);
             return (
-              <div
+              <Label
                 key={a.id}
-                onClick={() => !busy && toggle(a.id)}
                 className="flex cursor-pointer items-center gap-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
                 style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}
               >
@@ -115,7 +115,6 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
                   checked={checked}
                   disabled={busy}
                   onCheckedChange={() => toggle(a.id)}
-                  onClick={(e) => e.stopPropagation()}
                   aria-label={`Select ${a.name}`}
                 />
                 <Tile colorKey={a.name} label={a.name} size={34} />
@@ -129,7 +128,7 @@ export function AddToGroupSheet({ group, candidates, groups, baseCurrency, onClo
                 <span className="shrink-0 text-body font-semibold tabular-nums">
                   {formatMoney(cents / 100, baseCurrency)}
                 </span>
-              </div>
+              </Label>
             );
           })
         )}

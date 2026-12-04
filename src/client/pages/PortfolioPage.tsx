@@ -225,11 +225,11 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
               type="button"
               onClick={() => setFilter('all')}
               className="press flex h-9 min-w-0 items-center gap-1 rounded-full pl-3.5 pr-2.5 text-label"
-              style={{ backgroundColor: 'var(--bg-surface)' }}
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
               aria-label={`Showing ${TYPE_META[filter].label} only. Show all`}
             >
               <span className="truncate">{TYPE_META[filter].label}</span>
-              <X className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <X className="h-3.5 w-3.5 shrink-0" />
             </Button>
           )}
         </div>

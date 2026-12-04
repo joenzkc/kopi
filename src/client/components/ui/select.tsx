@@ -39,6 +39,9 @@ export interface SelectProps<V extends string = string> {
   name?: string;
   id?: string;
   'aria-label'?: string;
+  'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
+  'aria-labelledby'?: string;
   /**
    * `field`: full-width input-style trigger (forms).
    * `inline`: borderless trigger that reads as text with a chevron (inside rows/cards).
@@ -85,7 +88,11 @@ export function Select<V extends string = string>({
       id={id}
     >
       <BaseSelect.Trigger
+        data-slot="select-trigger"
         aria-label={rest['aria-label']}
+        aria-invalid={rest['aria-invalid'] || undefined}
+        aria-describedby={rest['aria-describedby']}
+        aria-labelledby={rest['aria-labelledby']}
         className={cn(
           'group flex min-w-0 select-none items-center gap-2 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out',
           'data-disabled:cursor-not-allowed data-disabled:opacity-50',

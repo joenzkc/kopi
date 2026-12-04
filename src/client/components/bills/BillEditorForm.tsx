@@ -3,6 +3,7 @@ import { CheckCircle2, Play, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualPayee, EnrichedSchedule } from '@shared/types';
 import { Button } from '@client/components/ui/button';
 import { Card } from '@client/components/ui/card';
+import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -131,66 +132,67 @@ export function BillEditorForm({
           <Label htmlFor="bill-name" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
             Bill name
           </Label>
-          <Input
-            id="bill-name"
-            aria-invalid={Boolean(fieldErrors.name)}
-            aria-describedby={fieldErrors.name ? 'bill-name-error' : undefined}
-            required
-            value={name}
-            onChange={(e) => onNameChange(e.target.value)}
-            placeholder="Rent, Spotify, Salary…"
-          />
-          {fieldErrors.name && (
-            <p id="bill-name-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
-              {fieldErrors.name}
-            </p>
-          )}
-        </div>
+            <Input
+              id="bill-name"
+              aria-invalid={Boolean(fieldErrors.name) || undefined}
+              aria-describedby={fieldErrors.name ? 'bill-name-error' : undefined}
+              required
+              value={name}
+              onChange={(e) => onNameChange(e.target.value)}
+              placeholder="Rent, Spotify, Salary…"
+            />
+            {fieldErrors.name && (
+              <p id="bill-name-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                {fieldErrors.name}
+              </p>
+            )}
+          </div>
 
-        <div className={compact ? 'grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-3' : 'grid grid-cols-2 gap-3'}>
-          <div className="min-w-0">
-            <Label htmlFor="bill-amount" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-              Amount ({baseCurrency})
-            </Label>
-            <Input
-              id="bill-amount"
-              aria-invalid={Boolean(fieldErrors.amount)}
-              aria-describedby={fieldErrors.amount ? 'bill-amount-error' : undefined}
-              required
-              type="number"
-              inputMode="decimal"
-              step="0.01"
-              min="0.01"
-              value={amount}
-              onChange={(e) => onAmountChange(e.target.value)}
-              placeholder="0.00"
-            />
-            {fieldErrors.amount && (
-              <p id="bill-amount-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
-                {fieldErrors.amount}
-              </p>
-            )}
+          <div className={compact ? 'grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-3' : 'grid grid-cols-2 gap-3'}>
+            <div className="min-w-0">
+              <Label htmlFor="bill-amount" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                Amount ({baseCurrency})
+              </Label>
+              <Input
+                id="bill-amount"
+                aria-invalid={Boolean(fieldErrors.amount) || undefined}
+                aria-describedby={fieldErrors.amount ? 'bill-amount-error' : undefined}
+                required
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                min="0.01"
+                value={amount}
+                onChange={(e) => onAmountChange(e.target.value)}
+                placeholder="0.00"
+              />
+              {fieldErrors.amount && (
+                <p id="bill-amount-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                  {fieldErrors.amount}
+                </p>
+              )}
+            </div>
+            <div className="min-w-0">
+              <Label htmlFor="bill-date" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                Start / next date
+              </Label>
+              <DatePicker
+                id="bill-date"
+                aria-label="Start or next date"
+                aria-invalid={Boolean(fieldErrors.date) || undefined}
+                aria-describedby={fieldErrors.date ? 'bill-date-error' : undefined}
+                disabled={saving}
+                value={startDate}
+                onValueChange={onStartDateChange}
+                align="end"
+              />
+              {fieldErrors.date && (
+                <p id="bill-date-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                  {fieldErrors.date}
+                </p>
+              )}
+            </div>
           </div>
-          <div className="min-w-0">
-            <Label htmlFor="bill-date" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-              Start / next date
-            </Label>
-            <Input
-              id="bill-date"
-              aria-invalid={Boolean(fieldErrors.date)}
-              aria-describedby={fieldErrors.date ? 'bill-date-error' : undefined}
-              required
-              type="date"
-              value={startDate}
-              onChange={(e) => onStartDateChange(e.target.value)}
-            />
-            {fieldErrors.date && (
-              <p id="bill-date-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
-                {fieldErrors.date}
-              </p>
-            )}
-          </div>
-        </div>
 
         <fieldset className="min-w-0">
           <legend className="mb-1.5 block text-label" style={{ color: 'var(--text-secondary)' }}>
@@ -224,26 +226,24 @@ export function BillEditorForm({
         </fieldset>
 
         <div className={compact ? 'space-y-3' : 'grid grid-cols-2 gap-3'}>
-          <div
-            ref={accountFieldRef}
-            role="group"
-            aria-labelledby="bill-account-label"
-            aria-describedby={fieldErrors.account ? 'bill-account-error' : undefined}
-            className="min-w-0"
-          >
+          <div ref={accountFieldRef} className="min-w-0">
             <Label id="bill-account-label" htmlFor="schedule-account" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Account
             </Label>
             <Select
               id="schedule-account"
               required
+              disabled={saving}
+              aria-labelledby="bill-account-label"
+              aria-invalid={Boolean(fieldErrors.account) || undefined}
+              aria-describedby={fieldErrors.account ? 'bill-account-error' : undefined}
               value={accountId || null}
               onValueChange={onAccountIdChange}
               placeholder="Select account…"
               options={accounts.map((a) => ({ value: a.id, label: a.name }))}
             />
             {fieldErrors.account && (
-              <p id="bill-account-error" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+              <p id="bill-account-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
                 {fieldErrors.account}
               </p>
             )}

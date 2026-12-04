@@ -18,11 +18,13 @@ import { Tile } from './Tile';
 import { LinkPayeeSheet } from './LinkPayeeSheet';
 import { DiscardChangesPrompt } from './Sheet';
 import { Button } from '@client/components/ui/button';
+import { Checkbox } from '@client/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { SegmentThumb } from '@client/components/ui/segment-thumb';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Toggle } from '@client/components/ui/toggle';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
+import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { Select } from '@client/components/ui/select';
@@ -201,6 +203,7 @@ export function TransactionFlow({
   const [rememberCategoryFor, setRememberCategoryFor] = useState<string | null>(null);
   const [savedCategoryLinks, setSavedCategoryLinks] = useState<Map<string, string>>(() => new Map());
   const categoryLinkId = useId();
+  const notesInputId = useId();
   const [linkOpen, setLinkOpen] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   const [date, setDate] = useState(() => review?.parsed?.date || review?.received_at.slice(0, 10) || today);
@@ -243,8 +246,42 @@ export function TransactionFlow({
   const transferIncoming = isTransfer && incomingReview;
   const pickingTransferAccount = isTransfer;
   const transferAccounts = openAccounts.filter((a) => a.id !== accountId);
-  const accountOptions = openAccounts.map((a) => ({ value: a.id, label: a.name, hint: a.offbudget ? 'Off budget' : undefined }));
-  const transferOptions = transferAccounts.map((a) => ({ value: a.id, label: a.name, hint: a.offbudget ? 'Off budget' : undefined }));
+  const accountOptions = openAccounts.map((a) => ({
+    value: a.id,
+    label: a.name,
+    hint: isTransfer
+      ? formatMoney((a.workingBalance ?? 0) / 100, baseCurrency)
+      : a.offbudget
+        ? 'Off budget'
+        : undefined,
+  }));
+  const transferOptions = transferAccounts.map((a) => ({
+    value: a.id,
+    label: a.name,
+    hint: isTransfer
+      ? formatMoney((a.workingBalance ?? 0) / 100, baseCurrency)
+      : a.offbudget
+        ? 'Off budget'
+        : undefined,
+  }));
+  const sourceAccountId = transferIncoming ? toAccountId : accountId;
+  const sourceAccount = isTransfer ? openAccounts.find((a) => a.id === sourceAccountId) ?? null : null;
+  const sourceBalanceCents = sourceAccount ? (sourceAccount.workingBalance ?? 0) : null;
+  const sourceRemainingCents = sourceBalanceCents !== null ? sourceBalanceCents - Math.round(n * 100) : null;
+  const sourceRemainingNegative = !valuesHidden && sourceRemainingCents !== null && sourceRemainingCents < 0;
+  const renderTransferRemaining = () => {
+    if (!isTransfer || sourceBalanceCents === null || sourceRemainingCents === null) return null;
+    return (
+      <span
+        className="text-caption tabular-nums"
+        style={{ color: sourceRemainingNegative ? 'var(--negative)' : 'var(--text-muted)' }}
+      >
+        {n > 0
+          ? `${formatMoney(sourceRemainingCents / 100, baseCurrency)} left`
+          : `Balance ${formatMoney(sourceBalanceCents / 100, baseCurrency)}`}
+      </span>
+    );
+  };
   const signed = kind === 'income' || transferIncoming ? n : -n;
   const parsedRef = review?.parsed?.accountRef || null;
   const rememberLabel = parsedRef?.label || (review?.parsed?.alertKey ? `${senderLabel(review.parsed.originalSender || review.sender)} alerts like this` : null);
@@ -721,16 +758,28 @@ export function TransactionFlow({
                     {isSum && !hideEntry && (n > 0 ? displayExpression(amt) : `${displayExpression(amt)} = ${displayAmount(totalText(n)).replace('-', '−')}`)}
                   </span>
                 </div>
-                <Select
-                  variant="inline"
-                  aria-label={intoAccount ? 'Into account' : 'From account'}
-                  value={accountId || null}
-                  onValueChange={selectAccount}
-                  options={accountOptions}
-                  placeholder="Choose account"
-                  prefix={<span style={{ color: 'var(--text-muted)' }}>{intoAccount ? 'Into' : 'From'}</span>}
-                  className="mx-0 h-10 max-w-full justify-center gap-1.5 rounded-full bg-[var(--bg-surface)] pl-4 pr-3 text-label font-semibold"
-                />
+                <div className="flex max-w-full flex-col items-center gap-1.5">
+                  <Select
+                    variant="inline"
+                    aria-label={intoAccount ? 'Into account' : 'From account'}
+                    value={accountId || null}
+                    onValueChange={selectAccount}
+                    options={accountOptions}
+                    placeholder="Choose account"
+                    prefix={<span style={{ color: 'var(--text-muted)' }}>{intoAccount ? 'Into' : 'From'}</span>}
+                    className="mx-0 h-10 max-w-full justify-center gap-1.5 rounded-full bg-[var(--bg-surface)] pl-4 pr-3 text-label font-semibold"
+                  />
+                  {isTransfer && !transferIncoming && sourceBalanceCents !== null && sourceRemainingCents !== null && (
+                    <span
+                      className="text-caption tabular-nums"
+                      style={{ color: sourceRemainingNegative ? 'var(--negative)' : 'var(--text-muted)' }}
+                    >
+                      {n > 0
+                        ? `${formatMoney(sourceRemainingCents / 100, baseCurrency)} left after transfer`
+                        : `${formatMoney(sourceBalanceCents / 100, baseCurrency)} available`}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-4 gap-2">
@@ -1073,11 +1122,15 @@ export function TransactionFlow({
                       </span>
                     </div>
                   ) : (
-                    <Label className="flex min-h-11 items-start gap-2.5 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                      <Input variant="unstyled" type="checkbox" disabled={busy} checked={rememberCategory}
-                        aria-labelledby={`${categoryLinkId}-label`} aria-describedby={`${categoryLinkId}-help`}
-                        onChange={(e) => setRememberCategoryFor(e.target.checked ? categoryLinkKey : null)}
-                        className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ accentColor: 'var(--accent)' }} />
+                    <Label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                      <Checkbox
+                        className="-ml-2.5 -mt-2"
+                        disabled={busy}
+                        checked={rememberCategory}
+                        aria-labelledby={`${categoryLinkId}-label`}
+                        aria-describedby={`${categoryLinkId}-help`}
+                        onCheckedChange={(checked) => setRememberCategoryFor(checked ? categoryLinkKey : null)}
+                      />
                       <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
                         <span id={`${categoryLinkId}-label`}>Save <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> as the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
                         <span id={`${categoryLinkId}-help`} className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>{linkedCategory ? `Replaces ${linkedCategory.name} for future transactions.` : 'For future transactions.'}</span>
@@ -1089,10 +1142,13 @@ export function TransactionFlow({
 
               <section className="flex flex-col gap-2">
                 <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                  <div className="flex min-h-[54px] items-center justify-between gap-3">
-                    <span className="shrink-0 text-body" style={{ color: 'var(--text-muted)' }}>
-                      {accountLabel}
-                    </span>
+                  <div className="flex min-h-[54px] items-center justify-between gap-3 py-2">
+                    <div className="flex min-w-0 flex-col">
+                      <span className="shrink-0 text-body" style={{ color: 'var(--text-muted)' }}>
+                        {accountLabel}
+                      </span>
+                      {isTransfer && !transferIncoming && renderTransferRemaining()}
+                    </div>
                     <Select
                       variant="inline"
                       aria-label={accountLabel}
@@ -1106,10 +1162,13 @@ export function TransactionFlow({
                     />
                   </div>
                   {reviewTransfer && (
-                    <div className="flex min-h-[54px] items-center justify-between gap-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <span className="shrink-0 text-body" style={{ color: 'var(--text-muted)' }}>
-                        {transferIncoming ? 'From account' : 'To account'}
-                      </span>
+                    <div className="flex min-h-[54px] items-center justify-between gap-3 border-t py-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <div className="flex min-w-0 flex-col">
+                        <span className="shrink-0 text-body" style={{ color: 'var(--text-muted)' }}>
+                          {transferIncoming ? 'From account' : 'To account'}
+                        </span>
+                        {transferIncoming && renderTransferRemaining()}
+                      </div>
                       <Select
                         variant="inline"
                         aria-label={transferIncoming ? 'Transfer from account' : 'Transfer to account'}
@@ -1125,14 +1184,12 @@ export function TransactionFlow({
                     </div>
                   )}
                   {review && rememberLabel && accountId && (
-                    <Label className="flex min-h-11 items-center gap-2.5 border-t py-3 text-caption" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
-                      <Input
-                        variant="unstyled"
-                        type="checkbox"
+                    <Label className="flex min-h-11 cursor-pointer items-center gap-2 border-t py-2 text-caption" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                      <Checkbox
+                        className="-ml-2.5"
+                        disabled={busy}
                         checked={remember}
-                        onChange={(e) => setRemember(e.target.checked)}
-                        className="h-[18px] w-[18px] shrink-0"
-                        style={{ accentColor: 'var(--accent)' }}
+                        onCheckedChange={(checked) => setRemember(Boolean(checked))}
                       />
                       <span>
                         Remember: <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{rememberLabel}</span> → {accountName(accountId)}
@@ -1158,39 +1215,32 @@ export function TransactionFlow({
                           </Toggle>
                         );
                       })}
-                      <Label
-                        className="focus-ring-within relative flex h-9 items-center overflow-hidden rounded-xl border px-3 text-label"
-                        style={chip(date !== today && date !== shiftDays(today, -1))}
-                      >
-                        {date !== today && date !== shiftDays(today, -1) ? friendlyDate(date) : 'Other'}
-                        <Input
-                          variant="unstyled"
-                          type="date"
-                          aria-label="Pick a date"
-                          value={date}
-                          max={today}
-                          onClick={(e) => {
-                            try { e.currentTarget.showPicker?.(); } catch { /* Native input remains available if the picker cannot open. */ }
-                          }}
-                          onChange={(e) => e.target.value && setDate(e.target.value)}
-                          className="absolute inset-0 h-full w-full min-w-0 cursor-pointer appearance-none opacity-0"
-                        />
-                      </Label>
+                      <DatePicker
+                        variant="chip"
+                        value={date}
+                        max={today}
+                        onValueChange={setDate}
+                        chipActive={date !== today && date !== shiftDays(today, -1)}
+                        chipLabel={date !== today && date !== shiftDays(today, -1) ? friendlyDate(date) : 'Other'}
+                        aria-label="Pick a date"
+                        align="end"
+                      />
                     </div>
                   </div>
-                  <Label className="focus-ring-within flex min-h-[54px] items-center justify-between gap-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <span className="text-body" style={{ color: 'var(--text-muted)' }}>
+                  <div className="flex min-h-[54px] items-center justify-between gap-3 border-t py-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <Label htmlFor={notesInputId} className="shrink-0 cursor-pointer text-body" style={{ color: 'var(--text-muted)' }}>
                       Notes
-                    </span>
+                    </Label>
                     <Input
+                      id={notesInputId}
                       variant="unstyled"
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
                       placeholder="Optional"
                       maxLength={500}
-                      className="min-w-0 flex-1 bg-transparent text-right text-body outline-none"
+                      className="min-w-0 flex-1 rounded-xl bg-transparent px-2.5 py-2 text-right text-body outline-none transition-[background-color,box-shadow] duration-150 focus:bg-[var(--bg-subtle)] focus:shadow-[inset_0_0_0_1.5px_var(--accent-border)]"
                     />
-                  </Label>
+                  </div>
                   {!review && (
                     <Switch
                       checked={cleared}

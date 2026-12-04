@@ -10,6 +10,7 @@ import { CategoryTransactions } from './budget/CategoryTransactions';
 import { CategoryHistory } from './budget/CategoryHistory';
 import { EditTransactionSheet } from './EditTransactionSheet';
 import { Button } from '@client/components/ui/button';
+import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -245,7 +246,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       <CategoryTransactions key={budgetId + ':' + data.month + ':' + category.id} budgetId={budgetId} month={data.month} monthName={monthName} categoryId={category.id} categoryName={category.name} baseCurrency={baseCurrency} reloadKey={data} onSelect={(transaction, trigger) => { txTrigger.current = trigger; setEditTx(transaction); }} />
     </div>}
 
-    {view === 'budget' && <form id={formId} onSubmit={saveBudget}>
+    {view === 'budget' && <form id={formId} noValidate onSubmit={saveBudget}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <dl><BalanceRow label="Current budget" value={money(category.budgeted)} /></dl>
         <div className="flex flex-col gap-2">
@@ -294,18 +295,20 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       </fieldset>
     </form>}
 
-    {view === 'cover' && <form id={formId} onSubmit={(event) => void moveMoney(event, true)}>
+    {view === 'cover' && <form id={formId} noValidate onSubmit={(event) => void moveMoney(event, true)}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <p className="text-body">{category.name} needs <strong className="tabular-nums">{money(shortage)}</strong> to cover overspending.</p>
         {choosingSource || !source ? <section aria-label="Cover from" className="flex flex-col gap-2">
           <h3 className="text-label" style={muted}>Cover from</h3>
-          {[{ label: '', items: [{ value: 'to-budget', name: 'To budget', balance: data.toBudget }] }, ...availableGroups.map((g) => ({ label: g.name, items: g.categories.map((c) => ({ value: 'category:' + c.id, name: c.name, balance: c.balance })) }))].map((group, index) => <div key={index} className="flex flex-col gap-2">
-            {group.label && <p className="mt-2 text-caption" style={muted}>{group.label}</p>}
-            {group.items.map((item) => <Button key={item.value} type="button" aria-pressed={coverSource === item.value} onClick={() => chooseSource(item.value)} disabled={item.balance <= 0 || busy} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border p-3 text-left disabled:opacity-50" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--border-subtle)', backgroundColor: coverSource === item.value ? 'var(--accent-soft)' : undefined }}>
-              <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--text-muted)' }}>{coverSource === item.value && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />}</span>
-              <span className="min-w-0 flex-1 break-words text-body">{item.name}</span><span className="shrink-0 text-caption tabular-nums" style={muted}>{item.balance > 0 ? money(item.balance) + ' available' : 'No money available'}</span>
-            </Button>)}
-          </div>)}
+          <RadioGroup aria-label="Cover from" value={coverSource} onValueChange={chooseSource} className="flex flex-col gap-2">
+            {[{ label: '', items: [{ value: 'to-budget', name: 'To budget', balance: data.toBudget }] }, ...availableGroups.map((g) => ({ label: g.name, items: g.categories.map((c) => ({ value: 'category:' + c.id, name: c.name, balance: c.balance })) }))].map((group, index) => <div key={index} className="flex flex-col gap-2">
+              {group.label && <p className="mt-2 text-caption" style={muted}>{group.label}</p>}
+              {group.items.map((item) => <RadioGroupItem key={item.value} value={item.value} disabled={item.balance <= 0 || busy} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border p-3 text-left disabled:opacity-50" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--border-subtle)', backgroundColor: coverSource === item.value ? 'var(--accent-soft)' : undefined }}>
+                <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--text-muted)' }}>{coverSource === item.value && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />}</span>
+                <span className="min-w-0 flex-1 break-words text-body">{item.name}</span><span className="shrink-0 text-caption tabular-nums" style={muted}>{item.balance > 0 ? money(item.balance) + ' available' : 'No money available'}</span>
+              </RadioGroupItem>)}
+            </div>)}
+          </RadioGroup>
         </section> : <div className="flex flex-col gap-2">
           <p className="text-label" style={muted}>Cover from</p>
           <div className="flex items-center justify-between gap-3 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -327,7 +330,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       </fieldset>
     </form>}
 
-    {view === 'move' && <form id={formId} onSubmit={(event) => void moveMoney(event, false)}>
+    {view === 'move' && <form id={formId} noValidate onSubmit={(event) => void moveMoney(event, false)}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>Direction</Label><Select aria-label="Move direction" value={moveDir} disabled={busy} onValueChange={setMoveDir} options={[{ value: 'in', label: 'Into ' + category.name }, { value: 'out', label: 'Out of ' + category.name }]} /></div>
         <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>{moveDir === 'in' ? 'From' : 'To'}</Label><Select aria-label={moveDir === 'in' ? 'Move from' : 'Move to'} value={moveOther} disabled={busy} onValueChange={setMoveOther} options={moveOptions} /></div>
@@ -340,7 +343,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       </fieldset>
     </form>}
 
-    {view === 'settings' && <form id={formId} onSubmit={saveSettings}>
+    {view === 'settings' && <form id={formId} noValidate onSubmit={saveSettings}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
         <div className="flex flex-col gap-2"><Label htmlFor="budget-category-name" className="text-label" style={muted}>Name</Label><Input id="budget-category-name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} autoComplete="off" maxLength={100} /></div>
         <Switch checked={carryover} disabled={busy} onCheckedChange={setCarryover} className="flex min-h-11 items-center justify-between gap-3 text-left">
