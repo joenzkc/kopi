@@ -19,13 +19,14 @@ import { AssetDetailView } from '../components/portfolio/AssetDetailView';
 import { PurchaseSheet } from '../components/portfolio/PurchaseSheet';
 import { sameInstrument } from '@shared/portfolio';
 import { useOverlayHistory } from '../lib/overlayHistory';
-import { AddMenu, ChangeModeToggle, HoldingGroups } from '../components/portfolio/HoldingsSection';
-import { AllocationCard, PortfolioHero, type AllocationSlice } from '../components/portfolio/PortfolioSummary';
-import { TYPE_META, type ChangeMode, type PortfolioFilter } from '../components/portfolio/format';
+import { AddMenu, ChangeModeToggle, HoldingGroups, SortMenu } from '../components/portfolio/HoldingsSection';
+import { PortfolioFilterRail, PortfolioHero, RsuOverviewCard, type AllocationSlice } from '../components/portfolio/PortfolioSummary';
+import { TYPE_META, type ChangeMode, type HoldingSort, type PortfolioFilter } from '../components/portfolio/format';
 import { Button } from '@client/components/ui/button';
+import { Input } from '@client/components/ui/input';
 import { Skeleton } from '@client/components/ui/skeleton';
 import { Card } from '@client/components/ui/card';
-import { X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 
 interface PortfolioPageProps {
   accounts: ActualAccount[];
@@ -47,12 +48,33 @@ const EMPTY_RSU_SUMMARY: RsuSummary = {
 };
 
 const MODE_KEY = 'kopi_invest_change_mode';
+const SORT_KEY = 'kopi_invest_sort';
+const COLLAPSED_KEY = 'kopi_invest_collapsed_groups';
 
 function readMode(): ChangeMode {
   try {
     return localStorage.getItem(MODE_KEY) === 'all' ? 'all' : 'today';
   } catch {
     return 'today';
+  }
+}
+
+function readSort(): HoldingSort {
+  try {
+    const raw = localStorage.getItem(SORT_KEY);
+    return raw === 'day' || raw === 'return' || raw === 'name' ? raw : 'value';
+  } catch {
+    return 'value';
+  }
+}
+
+function readCollapsed(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
@@ -65,7 +87,12 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   const [syncing, setSyncing] = useState(false);
   const [filter, setFilter] = useState<PortfolioFilter>('all');
   const [mode, setModeState] = useState<ChangeMode>(readMode);
-  const rsuRef = useRef<HTMLDivElement>(null);
+  const [sort, setSortState] = useState<HoldingSort>(readSort);
+  const [query, setQuery] = useState('');
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(readCollapsed);
+  const [expandedPreview, setExpandedPreview] = useState<Record<string, boolean>>({});
+  const railAnchorRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [detail, setDetail] = useState<EnrichedHolding | null>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const [purchase, setPurchase] = useState<{ open: boolean; holding: EnrichedHolding | null; type: Exclude<AssetType, 'cash'> }>({ open: false, holding: null, type: 'stock' });
@@ -112,6 +139,45 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
     }
   };
 
+  const setSort = (s: HoldingSort) => {
+    setSortState(s);
+    try {
+      localStorage.setItem(SORT_KEY, s);
+    } catch {
+      // per-device preference only
+    }
+  };
+
+  const toggleGroup = (type: AssetType) => {
+    setCollapsed((prev) => {
+      const next = { ...prev, [type]: !prev[type] };
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+      } catch {
+        // per-device preference only
+      }
+      return next;
+    });
+  };
+
+  const togglePreview = (type: AssetType) => {
+    setExpandedPreview((prev) => ({ ...prev, [type]: !prev[type] }));
+  };
+
+  const scrollToRailIfPast = () => {
+    const anchor = railAnchorRef.current;
+    if (!anchor) return;
+    if (anchor.getBoundingClientRect().top < 0) {
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      anchor.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
+  const chooseFilter = (next: PortfolioFilter) => {
+    setFilter(next);
+    requestAnimationFrame(scrollToRailIfPast);
+  };
+
   const cur = data?.baseCurrency || 'SGD';
   const accountMap = new Map(accounts.map((a) => [a.id, a.name]));
 
@@ -152,11 +218,8 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   }
 
   function showRsus() {
-    setFilter('all');
-    requestAnimationFrame(() => {
-      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      rsuRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
-    });
+    setFilter('rsu');
+    requestAnimationFrame(scrollToRailIfPast);
   }
 
   if (loading && !data) {
@@ -182,10 +245,38 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   const grants = data?.rsuGrants || [];
   const rsuSummary = data?.rsuSummary || EMPTY_RSU_SUMMARY;
   const byType = data?.totals.byType || { stock: 0, etf: 0, crypto: 0, rsu: 0, cash: 0 };
-  const slices: AllocationSlice[] = (Object.keys(TYPE_META) as Array<keyof typeof TYPE_META>).map((key) => ({ key, value: byType[key] || 0 }));
+  const countsByType: Record<keyof typeof TYPE_META, number> = {
+    stock: holdings.filter((h) => h.asset_type === 'stock').length,
+    etf: holdings.filter((h) => h.asset_type === 'etf').length,
+    crypto: holdings.filter((h) => h.asset_type === 'crypto').length,
+    cash: holdings.filter((h) => h.asset_type === 'cash').length,
+    rsu: grants.length,
+  };
+  const slices: AllocationSlice[] = (Object.keys(TYPE_META) as Array<keyof typeof TYPE_META>).map((key) => ({
+    key,
+    value: byType[key] || 0,
+    count: countsByType[key],
+  }));
   const isEmpty = holdings.length === 0 && grants.length === 0;
-  const showRsuSection = (filter === 'all' && grants.length > 0) || filter === 'rsu';
-  const visibleHoldings = filter === 'rsu' ? [] : holdings;
+  const trimmedQuery = query.trim().toLowerCase();
+  const searching = filter !== 'rsu' && trimmedQuery.length > 0;
+  const showSearch = filter !== 'rsu' && (holdings.length >= 6 || query.length > 0);
+
+  const visibleHoldings = filter === 'rsu'
+    ? []
+    : !searching
+      ? holdings
+      : holdings.filter((h) => {
+          if (h.symbol.toLowerCase().includes(trimmedQuery)) return true;
+          if ((h.name || '').toLowerCase().includes(trimmedQuery)) return true;
+          if (TYPE_META[h.asset_type].label.toLowerCase().includes(trimmedQuery)) return true;
+          const accName = h.actual_account_id ? accountMap.get(h.actual_account_id) : undefined;
+          return Boolean(accName && accName.toLowerCase().includes(trimmedQuery));
+        });
+
+  const scopedHoldings = filter === 'all' ? visibleHoldings : visibleHoldings.filter((h) => h.asset_type === filter);
+  const showFullRsuSection = filter === 'rsu' || (filter === 'all' && holdings.length === 0 && grants.length > 0);
+  const showCompactRsuCard = filter === 'all' && holdings.length > 0 && grants.length > 0 && !searching;
 
   const addMenu = (
     <AddMenu
@@ -199,7 +290,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {detail ? <div ref={detailRef} tabIndex={-1} className="scroll-mt-6 outline-none"><AssetDetailView
         holding={holdings.find((holding) => holding.id === detail.id) || detail}
         positions={holdings.filter((holding) => sameInstrument(holding, holdings.find((current) => current.id === detail.id) || detail))}
@@ -211,30 +302,58 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
           <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">Retry</Button>
         </Card>
       )}
-      <div className="grid gap-6 lg:grid-cols-2 lg:items-center xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-12">
-        <PortfolioHero totals={data?.totals ?? null} baseCurrency={cur} unvestedRsuValue={rsuSummary.unvestedNetValueBase} onShowRsus={showRsus} />
-        <AllocationCard slices={slices} baseCurrency={cur} filter={filter} onFilter={setFilter} />
-      </div>
 
-      {/* Toolbar: change mode on the left, the page's single Add menu on the right */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {filter !== 'rsu' && holdings.length > 0 && <ChangeModeToggle value={mode} onChange={setMode} />}
-          {filter !== 'all' && (
-            <Button
-              type="button"
-              onClick={() => setFilter('all')}
-              className="press flex h-9 min-w-0 items-center gap-1 rounded-full pl-3.5 pr-2.5 text-label"
-              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
-              aria-label={`Showing ${TYPE_META[filter].label} only. Show all`}
-            >
-              <span className="truncate">{TYPE_META[filter].label}</span>
-              <X className="h-3.5 w-3.5 shrink-0" />
-            </Button>
+      <PortfolioHero totals={data?.totals ?? null} baseCurrency={cur} unvestedRsuValue={rsuSummary.unvestedNetValueBase} onShowRsus={showRsus} />
+
+      {!isEmpty && (
+        <>
+          <div ref={railAnchorRef} className="-mb-5 h-0" aria-hidden="true" />
+          <PortfolioFilterRail slices={slices} filter={filter} onFilter={chooseFilter} />
+        </>
+      )}
+
+      {/* Utility bar: search (when large), change mode, sort, and single Add menu */}
+      {(filter !== 'rsu' || grants.length === 0) && (
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          {showSearch && (
+            <div className="relative min-w-0 md:max-w-xs md:flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2" aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
+              <Input
+                ref={searchRef}
+                type="text"
+                role="searchbox"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter holdings…"
+                aria-label="Filter holdings"
+                className="h-11 rounded-2xl pl-10 pr-10"
+                style={{ backgroundColor: 'var(--bg-surface)' }}
+              />
+              {query && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    searchRef.current?.focus();
+                  }}
+                  aria-label="Clear filter"
+                  className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
           )}
+          <div className="flex items-center justify-between gap-2 md:ml-auto md:justify-end">
+            {filter !== 'rsu' && holdings.length > 0 ? <ChangeModeToggle value={mode} onChange={setMode} /> : <span />}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {filter !== 'rsu' && holdings.length > 1 && <SortMenu value={sort} onChange={setSort} />}
+              {addMenu}
+            </div>
+          </div>
         </div>
-        {addMenu}
-      </div>
+      )}
 
       {isEmpty ? (
         <div className="flex flex-col items-center gap-3 rounded-3xl px-6 py-8 text-center" style={{ backgroundColor: 'var(--bg-surface)' }}>
@@ -254,6 +373,15 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
             </Button>
           </div>
         </div>
+      ) : searching && scopedHoldings.length === 0 ? (
+        <div className="flex flex-col items-center gap-2 rounded-3xl p-6 text-center" style={{ backgroundColor: 'var(--bg-surface)' }}>
+          <p className="text-body" style={{ color: 'var(--text-muted)' }}>
+            No holdings match “{query.trim()}”.
+          </p>
+          <Button type="button" variant="secondary" onClick={() => setQuery('')} className="mt-1 h-10 rounded-full px-4 text-label">
+            Clear filter
+          </Button>
+        </div>
       ) : (
         filter !== 'all' &&
         filter !== 'rsu' &&
@@ -269,24 +397,34 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
         byType={byType}
         filter={filter}
         mode={mode}
+        sort={sort}
+        searching={searching}
+        hasRsuCard={showCompactRsuCard}
+        collapsed={collapsed}
+        onToggleGroup={toggleGroup}
+        expandedPreview={expandedPreview}
+        onTogglePreview={togglePreview}
         baseCurrency={cur}
         accountMap={accountMap}
         onOpen={openAsset}
       />
 
-      {showRsuSection && (
-        <div ref={rsuRef} className="scroll-mt-24">
-          <RsuSection
-            grants={grants}
-            summary={rsuSummary}
-            baseCurrency={cur}
-            accountMap={accountMap}
-            onAddGrant={() => openGrant(null)}
-            onEditGrant={(g) => openGrant(g)}
-            onAddTranche={(grant) => setTrancheSheet({ open: true, grant, tranche: null })}
-            onEditTranche={(grant, tranche) => setTrancheSheet({ open: true, grant, tranche })}
-          />
-        </div>
+      {showCompactRsuCard && (
+        <RsuOverviewCard summary={rsuSummary} baseCurrency={cur} onOpen={showRsus} />
+      )}
+
+      {showFullRsuSection && (
+        <RsuSection
+          grants={grants}
+          summary={rsuSummary}
+          baseCurrency={cur}
+          accountMap={accountMap}
+          headerAction={filter === 'rsu' ? addMenu : undefined}
+          onAddGrant={() => openGrant(null)}
+          onEditGrant={(g) => openGrant(g)}
+          onAddTranche={(grant) => setTrancheSheet({ open: true, grant, tranche: null })}
+          onEditTranche={(grant, tranche) => setTrancheSheet({ open: true, grant, tranche })}
+        />
       )}
       </>}
 

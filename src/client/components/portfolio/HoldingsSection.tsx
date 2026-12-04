@@ -1,10 +1,21 @@
-import { Award, Banknote, Link2, LineChart, Plus, RefreshCcw } from 'lucide-react';
+import { ArrowUpDown, Award, Banknote, Check, ChevronDown, Link2, LineChart, Plus, RefreshCcw } from 'lucide-react';
 import type { AssetType, EnrichedHolding } from '@shared/types';
 import { HIDDEN_VALUE, useFinancialValues } from '../../lib/valueVisibility';
 import { Button } from '@client/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
 import { Menu } from '@client/components/ui/menu';
-import { Segmented, SectionHeader, SymbolTile } from './parts';
-import { HOLDING_GROUP_ORDER, TYPE_META, changeColor, visibleUnits, type ChangeMode, type PortfolioFilter } from './format';
+import { Segmented, SymbolTile } from './parts';
+import {
+  HOLDING_GROUP_ORDER,
+  HOLDING_SORT_OPTIONS,
+  TYPE_META,
+  changeColor,
+  tileVars,
+  visibleUnits,
+  type ChangeMode,
+  type HoldingSort,
+  type PortfolioFilter,
+} from './format';
 
 /** "+ Add" menu: the page's only action button (add holding / cash / RSU grant, sync with Actual). */
 export function AddMenu({
@@ -62,12 +73,59 @@ export function ChangeModeToggle({ value, onChange }: { value: ChangeMode; onCha
   );
 }
 
-/** Holdings grouped by type; each group is one card of divider-separated rows. */
+export function SortMenu({ value, onChange }: { value: HoldingSort; onChange: (s: HoldingSort) => void }) {
+  const current = HOLDING_SORT_OPTIONS.find((o) => o.value === value) ?? HOLDING_SORT_OPTIONS[0];
+  return (
+    <Menu
+      trigger={
+        <Button
+          type="button"
+          variant="secondary"
+          aria-label={`Sort holdings: ${current.label}`}
+          className="flex h-9 items-center gap-1.5 rounded-full px-3 text-label"
+        >
+          <ArrowUpDown className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+          <span>{current.short}</span>
+        </Button>
+      }
+      items={HOLDING_SORT_OPTIONS.map((opt) => ({
+        label: opt.label,
+        icon: value === opt.value ? <Check style={{ color: 'var(--accent-text)' }} /> : <span className="inline-block h-4 w-4" />,
+        onSelect: () => onChange(opt.value),
+      }))}
+    />
+  );
+}
+
+const PREVIEW_LIMIT = 4;
+
+function sortHoldings(rows: EnrichedHolding[], sort: HoldingSort): EnrichedHolding[] {
+  const list = [...rows];
+  switch (sort) {
+    case 'day':
+      return list.sort((a, b) => (b.change24hPct ?? -Infinity) - (a.change24hPct ?? -Infinity) || (b.marketValueBase ?? 0) - (a.marketValueBase ?? 0));
+    case 'return':
+      return list.sort((a, b) => (b.unrealizedPnlPct ?? -Infinity) - (a.unrealizedPnlPct ?? -Infinity) || (b.marketValueBase ?? 0) - (a.marketValueBase ?? 0));
+    case 'name':
+      return list.sort((a, b) => (a.name || a.symbol).localeCompare(b.name || b.symbol));
+    default:
+      return list.sort((a, b) => (b.marketValueBase ?? -Infinity) - (a.marketValueBase ?? -Infinity));
+  }
+}
+
+/** Holdings grouped by type; collapsible in All view with top-4 preview so long lists stay scannable. */
 export function HoldingGroups({
   holdings,
   byType,
   filter,
   mode,
+  sort,
+  searching,
+  hasRsuCard,
+  collapsed,
+  onToggleGroup,
+  expandedPreview,
+  onTogglePreview,
   baseCurrency,
   accountMap,
   onOpen,
@@ -76,61 +134,153 @@ export function HoldingGroups({
   byType: Record<AssetType, number>;
   filter: PortfolioFilter;
   mode: ChangeMode;
+  sort: HoldingSort;
+  searching: boolean;
+  hasRsuCard: boolean;
+  collapsed: Record<string, boolean>;
+  onToggleGroup: (type: AssetType) => void;
+  expandedPreview: Record<string, boolean>;
+  onTogglePreview: (type: AssetType) => void;
   baseCurrency: string;
   accountMap: Map<string, string>;
   onOpen: (h: EnrichedHolding) => void;
 }) {
   const { valuesHidden, formatMoney, formatPrice } = useFinancialValues();
   const groups = HOLDING_GROUP_ORDER.filter((t) => filter === 'all' || filter === t)
-    .map((type) => ({ type, rows: holdings.filter((h) => h.asset_type === type) }))
+    .map((type) => ({ type, rows: sortHoldings(holdings.filter((h) => h.asset_type === type), sort) }))
     .filter((g) => g.rows.length > 0);
+
+  const multiSection = filter === 'all' && !searching && (groups.length > 1 || hasRsuCard);
 
   return (
     <>
-      {groups.map((g) => (
-        <section key={g.type} className="flex flex-col gap-2">
-          <SectionHeader
-            title={TYPE_META[g.type].label}
-            right={
-              <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {formatMoney(byType[g.type] ?? 0, baseCurrency)}
-              </span>
-            }
-          />
-          <div className="flex flex-col rounded-3xl px-4 xl:hidden" style={{ backgroundColor: 'var(--bg-surface)' }}>
-            {g.rows.map((h, i) => (
-              <HoldingRow key={h.id} holding={h} first={i === 0} mode={mode} baseCurrency={baseCurrency} accountMap={accountMap} onOpen={onOpen} />
-            ))}
-          </div>
-          <div className="hidden rounded-3xl px-5 xl:block" style={{ backgroundColor: 'var(--bg-surface)' }}>
-            <table className="w-full table-fixed text-left text-body" aria-label={`${TYPE_META[g.type].label} holdings`}>
-              <thead style={{ color: 'var(--text-muted)' }}>
-                <tr className="border-b text-caption" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <th scope="col" className="w-[28%] py-4 pr-4 font-medium">Asset</th>
-                  <th scope="col" className="w-[18%] py-4 pr-4 font-medium">Account</th>
-                  <th scope="col" className="w-[12%] py-4 pr-4 text-right font-medium">{g.type === 'cash' ? 'Balance' : 'Quantity'}</th>
-                  <th scope="col" className="w-[13%] py-4 pr-4 text-right font-medium">Average cost</th>
-                  <th scope="col" className="w-[14%] py-4 pr-4 text-right font-medium">Value ({baseCurrency})</th>
-                  <th scope="col" className="w-[15%] py-4 text-right font-medium">{mode === 'today' ? 'Today' : 'Total return'}</th>
-                </tr>
-              </thead>
-              <tbody>{g.rows.map((h, index) => <tr key={h.id} onClick={() => onOpen(h)} className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]" style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
-                <th scope="row" className="py-2 pr-4 font-normal">
-                  <Button type="button" onClick={(event) => { event.stopPropagation(); onOpen(h); }} className="flex min-h-16 w-full items-center gap-3 rounded-lg text-left">
-                    <SymbolTile symbol={h.asset_type === 'cash' ? h.currency : h.symbol} tile={TYPE_META[h.asset_type].tile} />
-                    <span className="flex min-w-0 flex-col"><span className="truncate text-body font-semibold">{h.name || h.symbol}</span><span className="text-caption" style={{ color: 'var(--text-muted)' }}>{h.symbol}{h.stale ? ' · Cached' : ''}</span></span>
+      {groups.map((g) => {
+        const isOpen = !multiSection || !collapsed[g.type];
+        const canCap = multiSection && g.rows.length > PREVIEW_LIMIT;
+        const isExpanded = Boolean(expandedPreview[g.type]);
+        const shownRows = canCap && !isExpanded ? g.rows.slice(0, PREVIEW_LIMIT) : g.rows;
+        const hiddenCount = g.rows.length - shownRows.length;
+        const groupSubtotal = searching
+          ? g.rows.reduce((sum, h) => sum + (h.marketValueBase ?? 0), 0)
+          : (byType[g.type] ?? 0);
+
+        return (
+          <Collapsible key={g.type} open={isOpen} onOpenChange={() => multiSection && onToggleGroup(g.type)} asChild>
+            <section className="flex flex-col gap-2">
+              {multiSection ? (
+                <CollapsibleTrigger asChild>
+                  <Button
+                    type="button"
+                    className="group flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-1 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: tileVars(TYPE_META[g.type].tile).backgroundColor }}
+                      />
+                      <h2 className="text-heading">{TYPE_META[g.type].label}</h2>
+                      <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {g.rows.length}
+                      </span>
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none"
+                        style={{
+                          color: 'var(--text-muted)',
+                          transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                        }}
+                      />
+                    </span>
+                    <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {formatMoney(groupSubtotal, baseCurrency)}
+                    </span>
                   </Button>
-                </th>
-                <td className="py-4 pr-4"><span className="block truncate text-label" style={{ color: 'var(--text-secondary)' }} title={h.actual_account_id ? accountMap.get(h.actual_account_id) : undefined}>{h.actual_account_id ? accountMap.get(h.actual_account_id) || 'Account unavailable' : 'Not linked'}</span></td>
-                <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{valuesHidden ? HIDDEN_VALUE : visibleUnits(h.quantity)}</td>
-                <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{h.asset_type === 'cash' ? '—' : h.avg_cost > 0 ? formatPrice(h.avg_cost, h.currency) : 'Not recorded'}</td>
-                <td className="break-words py-4 pr-4 text-right text-label font-semibold tabular-nums">{h.marketValueBase !== null ? formatMoney(h.marketValueBase, baseCurrency) : 'No quote'}</td>
-                <td className="py-4 text-right"><HoldingChange holding={h} mode={mode} baseCurrency={baseCurrency} /></td>
-              </tr>)}</tbody>
-            </table>
-          </div>
-        </section>
-      ))}
+                </CollapsibleTrigger>
+              ) : (
+                <div className="flex min-h-11 items-center justify-between gap-3 px-1">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: tileVars(TYPE_META[g.type].tile).backgroundColor }}
+                    />
+                    <h2 className="text-heading">{TYPE_META[g.type].label}</h2>
+                    <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {g.rows.length}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {formatMoney(groupSubtotal, baseCurrency)}
+                  </span>
+                </div>
+              )}
+
+              <CollapsibleContent className="flex flex-col">
+                <div className="flex flex-col rounded-3xl px-4 xl:hidden" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  {shownRows.map((h, i) => (
+                    <HoldingRow key={h.id} holding={h} first={i === 0} mode={mode} baseCurrency={baseCurrency} accountMap={accountMap} onOpen={onOpen} />
+                  ))}
+                  {canCap && (
+                    <Button
+                      type="button"
+                      onClick={() => onTogglePreview(g.type)}
+                      className="min-h-11 w-full text-label transition-opacity hover:opacity-80"
+                      style={{
+                        borderTop: '1px solid var(--border-subtle)',
+                        color: isExpanded ? 'var(--text-muted)' : 'var(--accent-text)',
+                      }}
+                    >
+                      {isExpanded ? 'Show fewer' : `Show ${hiddenCount} more ${TYPE_META[g.type].label.toLowerCase()}`}
+                    </Button>
+                  )}
+                </div>
+
+                <div className="hidden rounded-3xl px-5 xl:block" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <table className="w-full table-fixed text-left text-body" aria-label={`${TYPE_META[g.type].label} holdings`}>
+                    <thead style={{ color: 'var(--text-muted)' }}>
+                      <tr className="border-b text-caption" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <th scope="col" className="w-[28%] py-4 pr-4 font-medium">Asset</th>
+                        <th scope="col" className="w-[18%] py-4 pr-4 font-medium">Account</th>
+                        <th scope="col" className="w-[12%] py-4 pr-4 text-right font-medium">{g.type === 'cash' ? 'Balance' : 'Quantity'}</th>
+                        <th scope="col" className="w-[13%] py-4 pr-4 text-right font-medium">Average cost</th>
+                        <th scope="col" className="w-[14%] py-4 pr-4 text-right font-medium">Value ({baseCurrency})</th>
+                        <th scope="col" className="w-[15%] py-4 text-right font-medium">{mode === 'today' ? 'Today' : 'Total return'}</th>
+                      </tr>
+                    </thead>
+                    <tbody>{shownRows.map((h, index) => <tr key={h.id} onClick={() => onOpen(h)} className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]" style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
+                      <th scope="row" className="py-2 pr-4 font-normal">
+                        <Button type="button" onClick={(event) => { event.stopPropagation(); onOpen(h); }} className="flex min-h-16 w-full items-center gap-3 rounded-lg text-left">
+                          <SymbolTile symbol={h.asset_type === 'cash' ? h.currency : h.symbol} tile={TYPE_META[h.asset_type].tile} />
+                          <span className="flex min-w-0 flex-col"><span className="truncate text-body font-semibold">{h.name || h.symbol}</span><span className="text-caption" style={{ color: 'var(--text-muted)' }}>{h.symbol}{h.stale ? ' · Cached' : ''}</span></span>
+                        </Button>
+                      </th>
+                      <td className="py-4 pr-4"><span className="block truncate text-label" style={{ color: 'var(--text-secondary)' }} title={h.actual_account_id ? accountMap.get(h.actual_account_id) : undefined}>{h.actual_account_id ? accountMap.get(h.actual_account_id) || 'Account unavailable' : 'Not linked'}</span></td>
+                      <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{valuesHidden ? HIDDEN_VALUE : visibleUnits(h.quantity)}</td>
+                      <td className="break-words py-4 pr-4 text-right text-label tabular-nums">{h.asset_type === 'cash' ? '—' : h.avg_cost > 0 ? formatPrice(h.avg_cost, h.currency) : 'Not recorded'}</td>
+                      <td className="break-words py-4 pr-4 text-right text-label font-semibold tabular-nums">{h.marketValueBase !== null ? formatMoney(h.marketValueBase, baseCurrency) : 'No quote'}</td>
+                      <td className="py-4 text-right"><HoldingChange holding={h} mode={mode} baseCurrency={baseCurrency} /></td>
+                    </tr>)}</tbody>
+                  </table>
+                  {canCap && (
+                    <Button
+                      type="button"
+                      onClick={() => onTogglePreview(g.type)}
+                      className="min-h-11 w-full text-label transition-opacity hover:opacity-80"
+                      style={{
+                        borderTop: '1px solid var(--border-subtle)',
+                        color: isExpanded ? 'var(--text-muted)' : 'var(--accent-text)',
+                      }}
+                    >
+                      {isExpanded ? 'Show fewer' : `Show ${hiddenCount} more ${TYPE_META[g.type].label.toLowerCase()}`}
+                    </Button>
+                  )}
+                </div>
+              </CollapsibleContent>
+            </section>
+          </Collapsible>
+        );
+      })}
     </>
   );
 }

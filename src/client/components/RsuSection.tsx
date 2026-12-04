@@ -6,7 +6,7 @@ import { Button } from '@client/components/ui/button';
 import { Card } from '@client/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
 import { Progress } from '@client/components/ui/progress';
-import { SectionHeader, SymbolTile } from './portfolio/parts';
+import { SectionHeader, Segmented, SymbolTile } from './portfolio/parts';
 import { TYPE_META, dateParts, formatShortDate, formatVestCountdown, tileVars, visibleUnits } from './portfolio/format';
 
 interface RsuSectionProps {
@@ -18,6 +18,7 @@ interface RsuSectionProps {
   onEditGrant: (grant: EnrichedRsuGrant) => void;
   onAddTranche: (grant: EnrichedRsuGrant) => void;
   onEditTranche: (grant: EnrichedRsuGrant, tranche: EnrichedRsuTranche) => void;
+  headerAction?: ReactNode;
 }
 
 const RSU_TILE = TYPE_META.rsu.tile;
@@ -47,11 +48,12 @@ function SubLabel({ children, right }: { children: ReactNode; right?: ReactNode 
   );
 }
 
-export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onAddGrant, onEditGrant, onAddTranche, onEditTranche }: RsuSectionProps) {
+export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onAddGrant, onEditGrant, onAddTranche, onEditTranche, headerAction }: RsuSectionProps) {
   const { valuesHidden, formatMoney } = useFinancialValues();
   const units = valuesHidden ? () => HIDDEN_VALUE : visibleUnits;
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
   const [upcomingMode, setUpcomingMode] = useState<'preview' | 'year' | 'all'>('preview');
+  const [view, setView] = useState<'grants' | 'upcoming' | 'years'>('grants');
 
   if (grants.length === 0) {
     return (
@@ -123,18 +125,51 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
   const hasMidStep = summary.upcomingTranches.length > 12 && in12m > UPCOMING_PREVIEW && in12m < summary.upcomingTranches.length;
   const maxYear = Math.max(1, ...summary.byYear.map((y) => (valuesHidden ? y.units : y.netValueBase)));
 
+  const hasUpcoming = summary.upcomingTranches.length > 0;
+  const hasYears = summary.byYear.length > 0;
+  const activeView =
+    (view === 'upcoming' && !hasUpcoming) || (view === 'years' && !hasYears) ? 'grants' : view;
+  const tabOptions: Array<{ value: 'grants' | 'upcoming' | 'years'; label: ReactNode }> = [
+    {
+      value: 'grants',
+      label: (
+        <span className="inline-flex items-center justify-center gap-1">
+          <span>Grants</span>
+          <span className="tabular-nums opacity-70">{grants.length}</span>
+        </span>
+      ),
+    },
+    ...(hasUpcoming
+      ? [
+          {
+            value: 'upcoming' as const,
+            label: (
+              <span className="inline-flex items-center justify-center gap-1">
+                <span>Upcoming</span>
+                <span className="tabular-nums opacity-70">{summary.upcomingTranches.length}</span>
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(hasYears ? [{ value: 'years' as const, label: 'By year' }] : []),
+  ];
+
   return (
     <section className="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <SectionHeader
           title="RSUs"
           right={
-            <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              {headerRight}
+            <span className="flex items-center gap-2.5">
+              <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {headerRight}
+              </span>
+              {headerAction}
             </span>
           }
         />
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {stats.map((s) => (
             <Card key={s.label} variant="flat" className="flex min-w-0 flex-col gap-1 rounded-2xl p-3.5">
               <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
@@ -151,39 +186,42 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
         </div>
       </div>
 
+      {tabOptions.length > 1 && (
+        <Segmented
+          ariaLabel="RSU section view"
+          value={activeView}
+          onChange={setView}
+          surface="surface"
+          className="w-full xl:w-auto xl:min-w-[22rem] xl:self-start"
+          options={tabOptions}
+        />
+      )}
+
       {/* Grants */}
-      <div className="flex flex-col gap-2">
-        <SubLabel>Grants</SubLabel>
-        <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-          {grants.map((g, i) => (
-            <GrantRow
-              key={g.id}
-              grant={g}
-              first={i === 0}
-              open={Boolean(openIds[g.id])}
-              onOpenChange={(o) => setOpenIds((prev) => ({ ...prev, [g.id]: o }))}
-              baseCurrency={cur}
-              accountMap={accountMap}
-              onEditGrant={onEditGrant}
-              onAddTranche={onAddTranche}
-              onEditTranche={onEditTranche}
-            />
-          ))}
+      {activeView === 'grants' && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
+            {grants.map((g, i) => (
+              <GrantRow
+                key={g.id}
+                grant={g}
+                first={i === 0}
+                open={Boolean(openIds[g.id])}
+                onOpenChange={(o) => setOpenIds((prev) => ({ ...prev, [g.id]: o }))}
+                baseCurrency={cur}
+                accountMap={accountMap}
+                onEditGrant={onEditGrant}
+                onAddTranche={onAddTranche}
+                onEditTranche={onEditTranche}
+              />
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Upcoming vests */}
-      {summary.upcomingTranches.length > 0 && (
+      {activeView === 'upcoming' && hasUpcoming && (
         <div className="flex flex-col gap-2">
-          <SubLabel
-            right={
-              <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {summary.upcomingTranches.length} scheduled
-              </span>
-            }
-          >
-            Upcoming vests
-          </SubLabel>
           <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
             {upcoming.map((item, i) => {
               const cd = formatVestCountdown(item.daysUntilVest);
@@ -305,7 +343,7 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
       )}
 
       {/* Vesting by calendar year */}
-      {summary.byYear.length > 0 && (
+      {activeView === 'years' && hasYears && (
         <div className="flex flex-col gap-2">
           <SubLabel
             right={
@@ -381,6 +419,7 @@ function GrantRow({
   onEditGrant: (grant: EnrichedRsuGrant) => void;
   onAddTranche: (grant: EnrichedRsuGrant) => void;
   onEditTranche: (grant: EnrichedRsuGrant, tranche: EnrichedRsuTranche) => void;
+  headerAction?: ReactNode;
 }) {
   const { valuesHidden, formatMoney, formatPrice } = useFinancialValues();
   const units = valuesHidden ? () => HIDDEN_VALUE : visibleUnits;

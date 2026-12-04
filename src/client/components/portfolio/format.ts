@@ -13,6 +13,16 @@ export function accountOptions(accounts: ActualAccount[]) {
 export type PortfolioFilter = 'all' | 'stock' | 'etf' | 'crypto' | 'rsu' | 'cash';
 export type AllocationKey = Exclude<PortfolioFilter, 'all'>;
 export type ChangeMode = 'today' | 'all';
+export type HoldingSort = 'value' | 'day' | 'return' | 'name';
+
+export const HOLDING_SORT_OPTIONS: ReadonlyArray<{ value: HoldingSort; label: string; short: string }> = [
+  { value: 'value', label: 'Largest first', short: 'Value' },
+  { value: 'day', label: "Today's change", short: 'Today' },
+  { value: 'return', label: 'All-time return', short: 'Return' },
+  { value: 'name', label: 'Name (A–Z)', short: 'A–Z' },
+];
+
+export const FILTER_ORDER: AllocationKey[] = ['stock', 'etf', 'crypto', 'cash', 'rsu'];
 
 /** One tile colour per asset type, so rows, the allocation bar and its legend share a colour. */
 export const TYPE_META: Record<AllocationKey, { label: string; tile: number }> = {
