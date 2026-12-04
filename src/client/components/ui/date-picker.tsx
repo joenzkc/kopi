@@ -59,8 +59,8 @@ interface CalendarCell {
 
 function buildMonthGrid(year: number, month: number, min?: string, max?: string): CalendarCell[] {
   const firstDow = new Date(year, month - 1, 1).getDay();
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const totalCells = firstDow + daysInMonth > 35 ? 42 : 35;
+  // Always render 6 weeks (42 cells) so popup height never jumps when paging between 5- and 6-week months.
+  const totalCells = 42;
   const cells: CalendarCell[] = [];
   for (let i = 0; i < totalCells; i++) {
     const dayOffset = i - firstDow + 1;
@@ -314,111 +314,113 @@ export function DatePicker({
               </Button>
             </div>
 
-            {mode === 'days' ? (
-              <div ref={gridRef} role="grid" aria-label={formatMonthTitle(viewYear, viewMonth)} className="flex flex-col gap-0.5">
-                {/* Weekday labels */}
-                <div role="row" className="mb-0.5 grid grid-cols-7 text-center">
-                  {WEEKDAYS.map((day) => (
-                    <span key={day} role="columnheader" className="py-1 text-caption font-medium" style={{ color: 'var(--text-muted)' }}>
-                      {day}
-                    </span>
+            <div className="h-[15.75rem]">
+              {mode === 'days' ? (
+                <div ref={gridRef} role="grid" aria-label={formatMonthTitle(viewYear, viewMonth)} className="flex h-full flex-col gap-0.5">
+                  {/* Weekday labels */}
+                  <div role="row" className="mb-0.5 grid h-6 shrink-0 grid-cols-7 items-center text-center">
+                    {WEEKDAYS.map((day) => (
+                      <span key={day} role="columnheader" className="text-caption font-medium" style={{ color: 'var(--text-muted)' }}>
+                        {day}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Days grid (always 6 weeks) */}
+                  {dayRows.map((row) => (
+                    <div key={row[0].iso} role="row" className="grid grid-cols-7 gap-0.5">
+                      {row.map((cell) => {
+                        const isSelected = cell.iso === value;
+                        const isToday = cell.iso === today;
+                        const isTabStop = cell.iso === focusedIso;
+                        return (
+                          <div key={cell.iso} role="gridcell">
+                            <Button
+                              type="button"
+                              data-iso={cell.iso}
+                              disabled={cell.disabled}
+                              tabIndex={isTabStop ? 0 : -1}
+                              aria-label={formatFieldDate(cell.iso)}
+                              aria-pressed={isSelected}
+                              onClick={() => selectDate(cell.iso)}
+                              onKeyDown={(e) => handleDayKeyDown(e, cell.iso)}
+                              className={cn(
+                                'flex h-9 min-h-0 w-full min-w-0 items-center justify-center rounded-xl text-label tabular-nums transition-colors duration-100',
+                                !isSelected && !cell.disabled && '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]',
+                                cell.disabled && 'cursor-not-allowed opacity-25',
+                                !cell.inMonth && !isSelected && !cell.disabled && 'opacity-40',
+                              )}
+                              style={
+                                isSelected
+                                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 700 }
+                                  : isToday
+                                    ? {
+                                        color: 'var(--accent-text)',
+                                        boxShadow: 'inset 0 0 0 1px var(--accent-border)',
+                                        fontWeight: 600,
+                                      }
+                                    : { color: 'var(--text-primary)' }
+                              }
+                            >
+                              {cell.day}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   ))}
                 </div>
-
-                {/* Days grid */}
-                {dayRows.map((row) => (
-                  <div key={row[0].iso} role="row" className="grid grid-cols-7 gap-0.5">
-                    {row.map((cell) => {
-                      const isSelected = cell.iso === value;
-                      const isToday = cell.iso === today;
-                      const isTabStop = cell.iso === focusedIso;
-                      return (
-                        <div key={cell.iso} role="gridcell">
-                          <Button
-                            type="button"
-                            data-iso={cell.iso}
-                            disabled={cell.disabled}
-                            tabIndex={isTabStop ? 0 : -1}
-                            aria-label={formatFieldDate(cell.iso)}
-                            aria-pressed={isSelected}
-                            onClick={() => selectDate(cell.iso)}
-                            onKeyDown={(e) => handleDayKeyDown(e, cell.iso)}
-                            className={cn(
-                              'flex h-10 min-h-0 w-full min-w-0 items-center justify-center rounded-xl text-label tabular-nums transition-colors duration-100',
-                              !isSelected && !cell.disabled && '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]',
-                              cell.disabled && 'cursor-not-allowed opacity-25',
-                              !cell.inMonth && !isSelected && !cell.disabled && 'opacity-40',
-                            )}
-                            style={
-                              isSelected
-                                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 700 }
-                                : isToday
-                                  ? {
-                                      color: 'var(--accent-text)',
-                                      boxShadow: 'inset 0 0 0 1px var(--accent-border)',
-                                      fontWeight: 600,
-                                    }
-                                  : { color: 'var(--text-primary)' }
-                            }
-                          >
-                            {cell.day}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              /* Quick month/year grid */
-              <div role="grid" aria-label={`Months in ${viewYear}`} className="flex flex-col gap-1.5 py-1">
-                {monthRows.map((row) => (
-                  <div key={row[0].month} role="row" className="grid grid-cols-3 gap-1.5">
-                    {row.map(({ label, month: m }) => {
-                      const monthStart = toIsoDate(viewYear, m, 1);
-                      const monthEnd = toIsoDate(viewYear, m + 1, 0);
-                      const monthDisabled = Boolean((min && monthEnd < min) || (max && monthStart > max));
-                      const isActiveMonth = parsedValue?.year === viewYear && parsedValue?.month === m;
-                      const isCurrentViewMonth = viewMonth === m;
-                      const isTodayMonth = todayParsed.year === viewYear && todayParsed.month === m;
-                      return (
-                        <div key={label} role="gridcell">
-                          <Button
-                            type="button"
-                            disabled={monthDisabled}
-                            aria-pressed={isActiveMonth}
-                            onClick={() => {
-                              setViewMonth(m);
-                              setMode('days');
-                            }}
-                            className={cn(
-                              'flex h-11 min-h-0 w-full min-w-0 items-center justify-center rounded-xl text-label transition-colors duration-100',
-                              !isActiveMonth && !monthDisabled && '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]',
-                              monthDisabled && 'cursor-not-allowed opacity-25',
-                            )}
-                            style={
-                              isActiveMonth
-                                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 700 }
-                                : isTodayMonth
-                                  ? {
-                                      color: 'var(--accent-text)',
-                                      boxShadow: 'inset 0 0 0 1px var(--accent-border)',
-                                      fontWeight: 600,
-                                    }
-                                  : isCurrentViewMonth
-                                    ? { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)', fontWeight: 600 }
-                                    : { color: 'var(--text-primary)' }
-                            }
-                          >
-                            {label}
-                          </Button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
-            )}
+              ) : (
+                /* Quick month/year grid locked to the exact same height as the 6-week day grid */
+                <div role="grid" aria-label={`Months in ${viewYear}`} className="grid h-full grid-rows-4 gap-2 py-1">
+                  {monthRows.map((row) => (
+                    <div key={row[0].month} role="row" className="grid grid-cols-3 gap-2">
+                      {row.map(({ label, month: m }) => {
+                        const monthStart = toIsoDate(viewYear, m, 1);
+                        const monthEnd = toIsoDate(viewYear, m + 1, 0);
+                        const monthDisabled = Boolean((min && monthEnd < min) || (max && monthStart > max));
+                        const isActiveMonth = parsedValue?.year === viewYear && parsedValue?.month === m;
+                        const isCurrentViewMonth = viewMonth === m;
+                        const isTodayMonth = todayParsed.year === viewYear && todayParsed.month === m;
+                        return (
+                          <div key={label} role="gridcell" className="h-full">
+                            <Button
+                              type="button"
+                              disabled={monthDisabled}
+                              aria-pressed={isActiveMonth}
+                              onClick={() => {
+                                setViewMonth(m);
+                                setMode('days');
+                              }}
+                              className={cn(
+                                'flex h-full min-h-0 w-full min-w-0 items-center justify-center rounded-xl text-label transition-colors duration-100',
+                                !isActiveMonth && !monthDisabled && '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]',
+                                monthDisabled && 'cursor-not-allowed opacity-25',
+                              )}
+                              style={
+                                isActiveMonth
+                                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-fg)', fontWeight: 700 }
+                                  : isTodayMonth
+                                    ? {
+                                        color: 'var(--accent-text)',
+                                        boxShadow: 'inset 0 0 0 1px var(--accent-border)',
+                                        fontWeight: 600,
+                                      }
+                                    : isCurrentViewMonth
+                                      ? { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)', fontWeight: 600 }
+                                      : { color: 'var(--text-primary)' }
+                              }
+                            >
+                              {label}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Quiet footer with Today jump */}
             {canPickToday && value !== today && (
