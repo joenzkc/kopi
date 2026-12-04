@@ -37,7 +37,7 @@ export const BASES: BaseDef[] = [
     text: '#F2F2F0', secondary: '#C9CBD0', muted: '#A9ACB3', nav: '#2A2C33',
   },
   {
-    id: 'oled', label: 'OLED', sub: 'True black', dark: true,
+    id: 'oled', label: 'OLED', sub: 'Black', dark: true,
     bg: '#000000', surface: '#111214', subtle: '#1C1D21', hover: '#26282D', border: '#26282D', borderStrong: '#363940',
     text: '#FFFFFF', secondary: '#C4C8CF', muted: '#9BA1AC', nav: '#141518',
   },

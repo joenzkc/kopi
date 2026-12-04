@@ -7,6 +7,7 @@ import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 
@@ -95,38 +96,15 @@ export function BillEditorForm({
   return (
     <form noValidate onSubmit={onSubmit} className={`min-w-0 ${compact ? 'space-y-3.5' : 'space-y-4'}`}>
       <fieldset disabled={saving} className={`min-w-0 ${compact ? 'space-y-3.5' : 'space-y-4'}`}>
-        <RadioGroup
-          aria-label="Bill type"
+        <Segmented
+          ariaLabel="Bill type"
           value={direction}
-          onValueChange={(value) => onDirectionChange(value as 'expense' | 'income')}
-          className="grid grid-cols-2 gap-2"
-        >
-          {(['expense', 'income'] as const).map((dir) => {
-            const active = direction === dir;
-            return (
-              <RadioGroupItem
-                key={dir}
-                type="button"
-                value={dir}
-                className="rounded-xl py-2 text-label capitalize transition"
-                style={{
-                  backgroundColor: active
-                    ? dir === 'expense'
-                      ? 'var(--negative-soft)'
-                      : 'var(--positive-soft)'
-                    : 'var(--bg-subtle)',
-                  color: active
-                    ? dir === 'expense'
-                      ? 'var(--negative)'
-                      : 'var(--positive)'
-                    : 'var(--text-secondary)',
-                }}
-              >
-                {dir}
-              </RadioGroupItem>
-            );
-          })}
-        </RadioGroup>
+          onChange={onDirectionChange}
+          options={[
+            { value: 'expense', label: 'Expense' },
+            { value: 'income', label: 'Income' },
+          ]}
+        />
 
         <div>
           <Label htmlFor="bill-name" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
@@ -225,7 +203,7 @@ export function BillEditorForm({
           </RadioGroup>
         </fieldset>
 
-        <div className={compact ? 'space-y-3' : 'grid grid-cols-2 gap-3'}>
+        <div className={compact ? 'space-y-3' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}>
           <div ref={accountFieldRef} className="min-w-0">
             <Label id="bill-account-label" htmlFor="schedule-account" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Account

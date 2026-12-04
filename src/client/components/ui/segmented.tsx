@@ -58,8 +58,12 @@ export function Segmented<V extends string>({
             key={o.value}
             value={o.value}
             className={cn(
-              'relative truncate text-label transition-colors duration-150',
-              size === 'sm' ? 'h-9 rounded-full px-3.5' : options.length >= 4 ? 'h-10 rounded-xl px-1' : 'h-10 rounded-xl px-2',
+              'relative min-h-0 min-w-0 truncate text-label transition-colors duration-150',
+              size === 'sm'
+                ? 'h-9 rounded-full px-3.5'
+                : options.length >= 4
+                  ? 'h-10 rounded-xl px-1.5 text-[13px] sm:text-[14px]'
+                  : 'h-10 rounded-xl px-2',
             )}
             style={{ color: on ? activeTextColor : 'var(--text-muted)' }}
           >

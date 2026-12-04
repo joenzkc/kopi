@@ -1004,7 +1004,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 min-[430px]:grid-cols-2">
                   <Field label="First vest date" htmlFor={`${formId}-first-date`}>
                     <DatePicker
                       id={`${formId}-first-date`}
@@ -1086,13 +1086,13 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
             {/* At-a-glance live preview */}
             {tranches.length === 0 ? (
               <p
-                className="rounded-2xl p-3.5 text-center text-caption"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}
+                className="border-t pt-3.5 text-center text-caption"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
               >
                 Enter total shares above to preview your vesting timeline, or add dates manually below.
               </p>
             ) : (
-              <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+              <div className="flex flex-col gap-3 border-t pt-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div className="flex items-baseline justify-between gap-2 text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                   <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                     {tranches.length} vest{tranches.length === 1 ? '' : 's'} · {visibleUnits(sumTrancheUnits)} sh
@@ -1208,7 +1208,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                     <Button
                       type="button"
                       onClick={openBulkShift}
-                      className="flex min-h-9 items-center gap-1.5 text-label"
+                      className="flex min-h-11 items-center gap-1.5 text-label"
                       style={{ color: shiftOpen ? 'var(--text-secondary)' : 'var(--accent-text)' }}
                     >
                       <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1222,7 +1222,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                       <Button
                         type="button"
                         onClick={() => setManualOverride(false)}
-                        className="flex min-h-9 items-center gap-1 text-caption"
+                        className="flex min-h-11 items-center gap-1 text-caption"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1232,7 +1232,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                     <Button
                       type="button"
                       onClick={addManualTranche}
-                      className="flex min-h-9 items-center gap-1 text-label"
+                      className="flex min-h-11 items-center gap-1 text-label"
                       style={{ color: 'var(--accent-text)' }}
                     >
                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1520,7 +1520,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
               {editing && (
                 <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
                   <span className="text-label font-semibold">Asset details</span>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 min-[430px]:grid-cols-2">
                     <Field label="Symbol" htmlFor={`${formId}-edit-symbol`}>
                       <Input
                         id={`${formId}-edit-symbol`}

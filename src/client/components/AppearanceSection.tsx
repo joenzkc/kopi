@@ -5,7 +5,7 @@ import { ACCENTS, BASES, DEFAULT_APPEARANCE, accentHex, contrast, readableOn, re
 import { Tile } from './Tile';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Segmented } from '@client/components/ui/segmented';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -37,7 +37,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
       </div>
 
       {/* Live preview */}
-      <Card variant="outline" className="flex flex-col gap-3 rounded-[24px] bg-background p-4" aria-label="Preview">
+      <div role="region" aria-label="Preview" className="flex flex-col gap-3 rounded-2xl bg-background p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-1.5">
             <span className="text-label" style={{ color: 'var(--text-muted)' }}>Net worth</span>
@@ -66,7 +66,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
           </div>
         ))}
         <span className="text-label" style={{ color: 'var(--accent-text)' }}>Links and labels look like this</span>
-      </Card>
+      </div>
 
       {/* Base */}
       <div className="flex flex-col gap-2.5">
@@ -87,7 +87,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
                   <span className="h-3.5 w-3.5 self-end rounded-full" style={{ backgroundColor: accent }} />
                 </span>
                 <span className="text-label">{b.label}</span>
-                <span className="-mt-1 text-caption" style={{ color: 'var(--text-muted)' }}>{b.sub}</span>
+                <span className="-mt-1 whitespace-nowrap text-caption" style={{ color: 'var(--text-muted)' }}>{b.sub}</span>
               </RadioGroupItem>
             );
           })}
@@ -97,7 +97,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
       {/* Accent */}
       <div className="flex flex-col gap-2.5">
         <h3 className="text-label">Accent</h3>
-        <RadioGroup value={appearance.accent} onValueChange={(accent) => set({ accent: accent as Appearance['accent'] })} aria-label="Accent colour" className="grid grid-cols-[repeat(auto-fit,minmax(44px,1fr))] gap-1">
+        <RadioGroup value={appearance.accent} onValueChange={(accent) => set({ accent: accent as Appearance['accent'] })} aria-label="Accent colour" className="grid grid-cols-7 gap-0.5 sm:gap-1">
           {[...ACCENTS.map((a) => ({ id: a.id as Appearance['accent'], label: a.label, hex: a.hex })), { id: 'custom' as const, label: 'Custom', hex: appearance.custom }].map((a) => {
             const on = appearance.accent === a.id;
             return (
@@ -106,13 +106,13 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
                 value={a.id}
                 aria-label={a.label}
                 onClick={on ? () => set({ accent: a.id }) : undefined}
-                className="flex flex-col items-center gap-1.5 py-0.5 text-caption"
+                className="flex min-h-11 min-w-0 flex-col items-center gap-1.5 py-0.5 text-[11px] sm:text-caption"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <span className="flex h-10 w-10 items-center justify-center rounded-full" style={{ backgroundColor: a.hex, boxShadow: swatchRing(on), color: readableOn(a.hex) }}>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full sm:h-10 sm:w-10" style={{ backgroundColor: a.hex, boxShadow: swatchRing(on), color: readableOn(a.hex) }}>
                   {on && <Check className="h-[18px] w-[18px]" strokeWidth={3} />}
                 </span>
-                {a.label}
+                <span className="truncate">{a.label}</span>
               </RadioGroupItem>
             );
           })}
@@ -145,32 +145,21 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
       {/* Tiles */}
       <div className="flex flex-col gap-2.5">
         <h3 className="text-label">Category icons</h3>
-        <RadioGroup value={appearance.tiles} onValueChange={(tiles) => set({ tiles: tiles as Appearance['tiles'] })} aria-label="Category icon style" className="relative grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-          <SegmentThumb index={(['colour', 'tinted', 'mono'] as const).indexOf(appearance.tiles)} color="var(--accent-fill)" />
-          {(
-            [
-              ['colour', 'Colourful'],
-              ['tinted', 'Tinted'],
-              ['mono', 'Mono'],
-            ] as const
-          ).map(([id, label]) => {
-            const on = appearance.tiles === id;
-            return (
-              <RadioGroupItem
-                key={id}
-                value={id}
-                onClick={on ? () => set({ tiles: id }) : undefined}
-                className="relative h-10 rounded-xl text-label transition-colors duration-150"
-                style={{ color: on ? 'var(--accent-fill-fg)' : 'var(--text-muted)' }}
-              >
-                {label}
-              </RadioGroupItem>
-            );
-          })}
-        </RadioGroup>
+        <Segmented
+          ariaLabel="Category icon style"
+          value={appearance.tiles}
+          onChange={(tiles) => set({ tiles })}
+          color="var(--accent-fill)"
+          activeTextColor="var(--accent-fill-fg)"
+          options={[
+            { value: 'colour', label: 'Colourful' },
+            { value: 'tinted', label: 'Tinted' },
+            { value: 'mono', label: 'Mono' },
+          ]}
+        />
       </div>
 
-      <div className="flex flex-col rounded-2xl px-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+      <div className="flex flex-col border-t pt-1" style={{ borderColor: 'var(--border-subtle)' }}>
         <Switch
           checked={appearance.followSystem}
           onCheckedChange={(followSystem) => set({ followSystem })}
@@ -191,8 +180,8 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
           Reset to Midnight + Lime
         </Button>
       </div>
-      <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-        Saved to your server, so every device uses the same scheme.
+      <p className="text-caption text-pretty" style={{ color: 'var(--text-muted)' }}>
+        Saved on your server so all your devices stay in sync.
       </p>
     </Card>
   );

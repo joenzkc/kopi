@@ -66,16 +66,18 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 }
 
 export function formatMoney(amount: number, currency = 'SGD', compact = false): string {
+  const safe = Object.is(amount, -0) || (compact && Math.abs(amount) < 0.5) ? 0 : amount;
+  const compactWhole = compact && Math.abs(safe) < 1000;
   try {
     return new Intl.NumberFormat('en-SG', {
       style: 'currency',
       currency: currency.toUpperCase(),
       notation: compact ? 'compact' : 'standard',
-      minimumFractionDigits: compact ? 1 : 2,
-      maximumFractionDigits: compact ? 2 : 2,
-    }).format(amount);
+      minimumFractionDigits: compact ? (compactWhole ? 0 : 1) : 2,
+      maximumFractionDigits: compact ? (compactWhole ? 0 : 2) : 2,
+    }).format(safe);
   } catch {
-    return `${currency.toUpperCase()} ${amount.toFixed(2)}`;
+    return `${currency.toUpperCase()} ${safe.toFixed(compactWhole ? 0 : 2)}`;
   }
 }
 

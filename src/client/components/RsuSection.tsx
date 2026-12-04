@@ -412,7 +412,7 @@ function GrantRow({
   const collapsedSubtitle =
     vestedPct === 0 && g.unvestedUnits > 0
       ? `${units(g.unvestedUnits)} sh unvested${nextTranche ? ` · Next ${formatShortDate(nextTranche.vest_date, false)} (${units(nextTranche.units)} sh)` : ''}`
-      : `${valuesHidden ? HIDDEN_VALUE : `${vestedPct.toFixed(0)}%`} vested · ${units(g.vestedUnits)} / ${units(g.totalUnits)} sh${!g.include_in_total ? ' · not in total' : ''}`;
+      : `${valuesHidden ? HIDDEN_VALUE : `${vestedPct.toFixed(0)}%`} · ${units(g.vestedUnits)}/${units(g.totalUnits)} sh${!g.include_in_total ? ' · excl.' : ''}`;
 
   const renderTrancheButton = (t: EnrichedRsuTranche) => {
     const st = statusLabel(t.effectiveStatus);

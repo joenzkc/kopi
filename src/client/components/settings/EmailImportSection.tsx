@@ -189,8 +189,8 @@ export function EmailImportSection({ accounts, onOpenAccounts, onToast }: EmailI
             </Button>
           )}
         </div>
-        <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-          The address your bank alerts are forwarded to (Cloudflare Email Routing → Kopi). Saved for reference.
+        <p className="text-caption text-pretty" style={{ color: 'var(--text-muted)' }}>
+          Where your bank alerts forward (Cloudflare Email Routing → Kopi), saved for your reference.
         </p>
       </div>
 

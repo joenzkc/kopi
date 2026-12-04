@@ -337,7 +337,7 @@ export function AccountsPage({
     if (a.closed) {
       metaParts.push('Closed');
     } else {
-      if (editing) metaParts.push(onHome ? 'On Home' : 'Hidden from Home');
+      if (editing && !onHome) metaParts.push('Hidden from Home');
       metaParts.push(a.offbudget ? 'Off budget' : 'On budget');
       if (!editing && !onHome) metaParts.push('Hidden from Home');
     }
@@ -478,16 +478,18 @@ export function AccountsPage({
           <span className="sr-only">, </span>
           {!wide && (
             <>
-              <span className="flex shrink-0 flex-col items-end">
-                <span className="text-body font-semibold tabular-nums" style={{ color: negColor(actualCents) }}>
-                  {money(actualCents)}
-                </span>
-                {balanceSub && (
-                  <span className="text-caption tabular-nums" style={muted}>
-                    {balanceSub}
+              {!editing && (
+                <span className="flex shrink-0 flex-col items-end">
+                  <span className="text-body font-semibold tabular-nums" style={{ color: negColor(actualCents) }}>
+                    {money(actualCents)}
                   </span>
-                )}
-              </span>
+                  {balanceSub && (
+                    <span className="text-caption tabular-nums" style={muted}>
+                      {balanceSub}
+                    </span>
+                  )}
+                </span>
+              )}
               {editing || a.closed ? (
                 <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" style={muted} />
               ) : (
@@ -609,12 +611,12 @@ export function AccountsPage({
                 onClick={() => openGroupSheet(group)}
                 aria-label={`Rename or delete ${group.name}`}
                 title="Rename or delete group"
-                className={`-my-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:bg-[var(--bg-hover)] ${EDIT_MOTION} ${
+                className={`-my-2 flex shrink-0 items-center justify-center rounded-full hover:bg-[var(--bg-hover)] ${EDIT_MOTION} ${
                   editing
-                    ? 'opacity-100'
+                    ? 'h-11 w-11 opacity-100'
                     : wide
-                      ? 'opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100'
-                      : 'scale-75 opacity-0'
+                      ? 'h-9 w-9 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100'
+                      : 'h-0 min-h-0 w-0 min-w-0 overflow-hidden opacity-0'
                 }`}
                 style={muted}
               >
@@ -781,14 +783,14 @@ export function AccountsPage({
                 <Plus className="h-4 w-4" />
                 Add account
               </Button>
-              <div inert={!editing} className={`flex basis-0 overflow-hidden ${EDIT_MOTION} ${editing ? 'ml-2 grow opacity-100' : 'ml-0 grow-0 opacity-0'}`}>
+              <div inert={!editing} className={`flex basis-0 overflow-hidden ${EDIT_MOTION} ${editing ? 'ml-2 grow opacity-100' : 'ml-0 w-0 grow-0 opacity-0'}`}>
                 <Button
                   type="button"
                   variant="secondary"
                   onClick={() => openGroupSheet()}
-                  className="flex h-12 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl text-body"
+                  className="flex h-12 min-w-0 w-full items-center justify-center gap-2 whitespace-nowrap rounded-2xl text-body"
                 >
-                  <Plus className="h-4 w-4" />
+                  <Plus className="h-4 w-4 shrink-0" />
                   Add group
                 </Button>
               </div>

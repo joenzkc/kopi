@@ -603,7 +603,7 @@ export function ActivityPage({
                 aria-label="Search transactions"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search payee, category, account, note"
+                placeholder="Search transactions…"
                 className="h-full min-w-0 flex-1 bg-transparent text-body outline-none"
                 style={{ color: 'var(--text-primary)' }}
               />

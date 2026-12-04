@@ -40,7 +40,7 @@ export function BillsSummaryPanel({ summary, baseCurrency, onCreate }: BillsSumm
           <p className="mt-1 text-display tabular-nums" style={{ color: 'var(--text-primary)' }}>
             {summary ? formatMoney(summary.monthlyOutflowCents / 100, baseCurrency) : '—'}
           </p>
-          <p className="mt-1 text-caption tabular-nums" style={muted}>
+          <p className="mt-1 text-caption tabular-nums text-pretty" style={muted}>
             {subtitle}
           </p>
         </div>

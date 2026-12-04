@@ -23,7 +23,7 @@ import { Button } from '@client/components/ui/button';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
+import { Segmented } from '@client/components/ui/segmented';
 import type { ToastAction } from '@client/components/ui/toast';
 
 interface SchedulesPageProps {
@@ -379,35 +379,42 @@ export function SchedulesPage({
 
         {/* Filter tabs + desktop "+ New bill" action */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <RadioGroup aria-label="Bills filter" value={tab} onValueChange={(value) => setTab(value as BillTab)} className="flex flex-wrap gap-1.5">
-            {(
-              [
-                ['upcoming', 'Next 30 days', tabCounts.upcoming],
-                ['all', 'All active', tabCounts.all],
-                ['completed', 'Completed', tabCounts.completed],
-              ] as const
-            ).map(([k, label, count]) => {
-              const isSelected = tab === k;
-              return (
-                <RadioGroupItem
-                  key={k}
-                  type="button"
-                  value={k}
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-caption font-semibold transition sm:px-3.5 sm:text-label"
-                  style={{
-                    backgroundColor: isSelected ? 'var(--text-primary)' : 'var(--bg-surface)',
-                    color: isSelected ? 'var(--bg-surface)' : 'var(--text-secondary)',
-                    border: `1px solid ${isSelected ? 'var(--text-primary)' : 'var(--border-subtle)'}`,
-                  }}
-                >
-                  <span>{label}</span>
-                  {data && (
-                    <span className="tabular-nums opacity-70">{count}</span>
-                  )}
-                </RadioGroupItem>
-              );
-            })}
-          </RadioGroup>
+          <Segmented<BillTab>
+            ariaLabel="Bills filter"
+            value={tab}
+            onChange={setTab}
+            surface="surface"
+            className="w-full xl:w-auto xl:min-w-[22rem]"
+            options={[
+              {
+                value: 'upcoming',
+                label: (
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Next 30d</span>
+                    {data && <span className="tabular-nums opacity-70">{tabCounts.upcoming}</span>}
+                  </span>
+                ),
+              },
+              {
+                value: 'all',
+                label: (
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Active</span>
+                    {data && <span className="tabular-nums opacity-70">{tabCounts.all}</span>}
+                  </span>
+                ),
+              },
+              {
+                value: 'completed',
+                label: (
+                  <span className="inline-flex items-center justify-center gap-1">
+                    <span>Done</span>
+                    {data && <span className="tabular-nums opacity-70">{tabCounts.completed}</span>}
+                  </span>
+                ),
+              },
+            ]}
+          />
 
           <Button
             type="button"
@@ -458,6 +465,9 @@ export function SchedulesPage({
               const selected = wide && editorOpen && editing?.id === s.id;
               const extraPayee = s.payeeName && s.payeeName.toLowerCase() !== title.toLowerCase() ? s.payeeName : null;
               const dateLabel = s.next_date ? `${s.status === 'paid' ? 'Paid' : 'Next'} ${friendlyDate(s.next_date)}` : null;
+              const compactDate = s.next_date
+                ? new Date(`${s.next_date}T00:00:00`).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' })
+                : null;
 
               if (wide) {
                 return (
@@ -583,24 +593,26 @@ export function SchedulesPage({
                         <span className="truncate text-body font-medium" style={{ color: 'var(--text-primary)' }}>
                           {title}
                         </span>
-                        {!s.completed && (
-                          <Badge className="shrink-0 px-2 py-0.5 text-caption font-semibold" style={due.style}>
-                            {due.text}
-                          </Badge>
-                        )}
                         {s.posts_transaction && (
                           <Zap className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} aria-label="Auto-post enabled" />
                         )}
                       </span>
                       <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-                        {[s.recurrenceLabel, dateLabel, s.accountName].filter(Boolean).join(' · ')}
+                        {[s.recurrenceLabel, compactDate, s.accountName].filter(Boolean).join(' · ')}
                       </span>
                     </span>
-                    <span
-                      className="shrink-0 text-right text-body font-semibold tabular-nums"
-                      style={{ color: s.amountCents >= 0 ? 'var(--positive)' : 'var(--text-primary)' }}
-                    >
-                      {formatSignedMoney(s.amountCents / 100, baseCurrency)}
+                    <span className="flex shrink-0 flex-col items-end gap-1">
+                      <span
+                        className="text-right text-body font-semibold tabular-nums"
+                        style={{ color: s.amountCents >= 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                      >
+                        {formatSignedMoney(s.amountCents / 100, baseCurrency)}
+                      </span>
+                      {!s.completed && (
+                        <Badge className="px-2 py-0.5 text-[11px] font-semibold leading-none" style={due.style}>
+                          {due.text}
+                        </Badge>
+                      )}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
                   </Button>

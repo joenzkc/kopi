@@ -355,14 +355,14 @@ export function HomePage({
       )}
       {chips.length > 2 && (
         <div className="flex flex-col gap-2">
-          <RadioGroup value={activeGroup} onValueChange={chooseGroup} aria-label="Account group" className="no-scrollbar -mx-5 flex gap-1.5 overflow-x-auto px-5 md:mx-0 md:flex-wrap md:px-0">
+          <RadioGroup value={activeGroup} onValueChange={chooseGroup} aria-label="Account group" className="no-scrollbar chip-scroll-mask -mx-5 flex gap-1.5 overflow-x-auto pl-5 pr-8 md:mx-0 md:flex-wrap md:px-0">
             {chips.map((c) => {
               const on = c.id === activeGroup;
               return (
                 <RadioGroupItem
                   key={c.id}
                   value={c.id}
-                  className="h-9 shrink-0 rounded-full px-3.5 text-label transition"
+                  className="h-10 min-h-0 min-w-[3.25rem] shrink-0 rounded-full px-4 text-label transition"
                   style={{ backgroundColor: on ? 'var(--accent)' : 'var(--bg-surface)', color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
                 >
                   {c.label}

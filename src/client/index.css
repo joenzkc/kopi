@@ -187,6 +187,7 @@
   input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']),
   select,
   select.input-field,
+  .select-field,
   textarea,
   textarea.input-field {
     font-size: 16px;
@@ -200,6 +201,18 @@
       min-height: 44px;
       min-width: 44px;
     }
+  }
+}
+
+/* Soft edge fade on horizontally scrollable mobile chip strips so clipped labels hint at scroll. */
+.chip-scroll-mask {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 28px), transparent 100%);
+}
+@media (min-width: 768px) {
+  .chip-scroll-mask {
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }
 

@@ -27,34 +27,48 @@ function shortMonth(month: string): string {
  *  balance, as Actual counts it): spending past the month's budget that earlier savings covered isn't overspending. */
 export function CategoryHistory({ months, points, baseCurrency }: { months: string[]; points: BudgetHistoryPoint[]; baseCurrency: string }) {
   const headingId = useId();
-  const { formatMoney } = useFinancialValues();
+  const { formatMoney, formatWhole } = useFinancialValues();
   const money = (cents: number) => formatMoney(cents / 100, baseCurrency);
+  const compactAmount = (cents: number) =>
+    Math.abs(cents) >= 100_000 ? formatMoney(cents / 100, baseCurrency, true) : formatWhole(cents / 100, baseCurrency);
   const scale = Math.max(1, ...points.map((p) => Math.max(p?.spent ?? 0, p?.budgeted ?? 0)));
+  const hasBudgetLine = points.some((p) => (p?.budgeted ?? 0) > 0);
   // Averages leave out the month in progress, which would drag them down.
   const thisMonth = monthKey();
   const done = points.filter((p, i): p is NonNullable<BudgetHistoryPoint> => p !== null && months[i] < thisMonth);
   const avg = (key: 'spent' | 'budgeted') => Math.round(done.reduce((s, p) => s + p[key], 0) / done.length);
 
   return (
-    <section className="flex flex-col gap-2" aria-labelledby={headingId}>
-      <h3 id={headingId} className="text-label" style={muted}>
-        Last {months.length} months
-      </h3>
+    <section className="flex flex-col gap-2.5" aria-labelledby={headingId}>
+      <div className="flex items-center justify-between gap-2">
+        <h3 id={headingId} className="text-label" style={muted}>
+          Last {months.length} months
+        </h3>
+        {hasBudgetLine && (
+          <span className="inline-flex items-center gap-1.5 text-caption" style={muted}>
+            <span aria-hidden="true" className="inline-block h-0.5 w-3 rounded-full" style={{ backgroundColor: 'var(--text-secondary)' }} />
+            Budget
+          </span>
+        )}
+      </div>
       <div
         role="img"
         aria-label={months.map((m, i) => `${shortMonth(m)} ${points[i] ? `${money(points[i]!.spent)} spent of ${money(points[i]!.budgeted)}${points[i]!.balance < 0 ? ', overspent' : ''}` : 'no data'}`).join(', ')}
-        className="flex h-24 items-end gap-2"
+        className="flex h-32 items-end justify-between gap-3 pt-1"
       >
         {months.map((m, i) => {
           const p = points[i];
           return (
-            <div key={m} className="flex h-full flex-1 flex-col items-center gap-1">
-              <div className="relative w-full flex-1">
+            <div key={m} className="flex h-full min-w-0 flex-1 flex-col items-center gap-1.5">
+              <span className="text-[11px] font-medium tabular-nums" style={{ color: p && p.balance < 0 ? 'var(--negative)' : 'var(--text-secondary)' }}>
+                {p ? compactAmount(p.spent) : '—'}
+              </span>
+              <div className="relative w-full max-w-[3rem] flex-1">
                 {p && (
                   <>
                     {/* A month with nothing spent still gets a stub, so money set aside shows as lime. */}
                     <span
-                      className="absolute inset-x-0 bottom-0 rounded-md"
+                      className="absolute inset-x-0 bottom-0 rounded-lg"
                       style={{
                         height: `${Math.max(0, (p.spent / scale) * 100)}%`,
                         minHeight: 4,
@@ -62,7 +76,14 @@ export function CategoryHistory({ months, points, baseCurrency }: { months: stri
                       }}
                     />
                     {p.budgeted > 0 && (
-                      <span className="absolute -inset-x-0.5 h-0.5 rounded-full" style={{ bottom: `${(p.budgeted / scale) * 100}%`, backgroundColor: 'var(--text-secondary)' }} />
+                      <span
+                        className="absolute -inset-x-1 h-0.5 rounded-full"
+                        style={{
+                          bottom: `${(p.budgeted / scale) * 100}%`,
+                          backgroundColor: 'var(--text-primary)',
+                          boxShadow: '0 0 0 1px var(--bg-surface)',
+                        }}
+                      />
                     )}
                   </>
                 )}

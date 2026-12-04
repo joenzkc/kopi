@@ -539,7 +539,7 @@ export function App() {
 
       <PullToRefresh onRefresh={refreshAll} disabled={Boolean(flow)}>
         {/* Header and main share the page's width so the title lines up with the content. */}
-        <header className={`mx-auto flex w-full ${PAGE_WIDTH[tab]} items-center justify-between gap-3 px-5 pb-2 safe-pt md:px-10 md:pt-8`}>
+        <header className={`mx-auto flex w-full ${PAGE_WIDTH[tab]} items-center justify-between gap-2 px-5 pb-2 safe-pt sm:gap-3 md:px-10 md:pt-8`}>
           <div className="min-w-0">
             {tab === 'account' && account && (
               // Negative margins keep the back link's 44px target without crowding the title.
@@ -556,10 +556,10 @@ export function App() {
             {/* Keyed so a new page's title settles in with its content (the same rise as .tab-panel). */}
             {/* Manrope's descenders extend past the tight line box. Padding protects them from
                 truncate's overflow clipping; negative margins keep the header spacing intact. */}
-            <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-title">{heading}</h1>
+            <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-[1.5rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-title">{heading}</h1>
             {warn && <p aria-hidden="true" className="mt-1 flex items-center gap-1.5 text-caption" style={{ color: 'var(--warning)' }}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />Offline</p>}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <Button
               type="button"
               onClick={() => void syncFromHeader()}

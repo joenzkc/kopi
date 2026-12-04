@@ -201,7 +201,11 @@ function HoldingRow({
 
 function HoldingChange({ holding: h, mode, baseCurrency }: { holding: EnrichedHolding; mode: ChangeMode; baseCurrency: string }) {
   const { formatPct, formatWhole } = useFinancialValues();
-  const signedWhole = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${formatWhole(Math.abs(n), baseCurrency)}`;
+  const signedWhole = (n: number) => {
+    const rounded = Math.round(n);
+    if (rounded === 0) return formatWhole(0, baseCurrency);
+    return `${rounded > 0 ? '+' : '−'}${formatWhole(Math.abs(rounded), baseCurrency)}`;
+  };
   let text = h.asset_type === 'cash' ? h.currency : '—';
   let color = 'var(--text-muted)';
   if (h.asset_type !== 'cash' && mode === 'today' && h.dayChangeBase !== null && h.change24hPct !== null) {

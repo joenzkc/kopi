@@ -261,7 +261,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
                     key={s.label}
                     type="button"
                     onClick={() => { setBudgetInput(centsToDraftInput(s.cents)); setError(null); }}
-                    className="flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-caption font-semibold tabular-nums transition-colors"
+                    className="flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-caption font-semibold tabular-nums transition-colors"
                     style={
                       active
                         ? { backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }
