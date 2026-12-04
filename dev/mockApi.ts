@@ -158,6 +158,7 @@ function enrichMockRsus(): { grants: EnrichedRsuGrant[]; summary: RsuSummary; in
     let vestedUnits = 0;
     let heldUnits = 0;
     let soldUnits = 0;
+    let transferredUnits = 0;
     let unvestedUnits = 0;
     let unvestedNetUnits = 0;
     let forfeitedUnits = 0;
@@ -202,6 +203,9 @@ function enrichMockRsus(): { grants: EnrichedRsuGrant[]; summary: RsuSummary; in
         } else if (eff === 'sold') {
           vestedUnits += t.units;
           soldUnits += netUnits;
+        } else if (eff === 'transferred') {
+          vestedUnits += t.units;
+          transferredUnits += netUnits;
         } else if (eff === 'unvested') {
           unvestedUnits += t.units;
           unvestedNetUnits += netUnits;
@@ -275,6 +279,7 @@ function enrichMockRsus(): { grants: EnrichedRsuGrant[]; summary: RsuSummary; in
       vestedUnits,
       heldUnits,
       soldUnits,
+      transferredUnits,
       unvestedUnits,
       unvestedNetUnits,
       forfeitedUnits,
@@ -414,6 +419,79 @@ async function dispatch(input: string, init: RequestInit = {}): Promise<Response
       grant.tranches = grant.tranches.filter((t) => t.id !== trancheId);
       return Response.json({ ok: true });
     }
+  }
+  const rsuTransferMatch = /^\/api\/portfolio\/rsus\/([^/]+)\/transfer$/.exec(url.pathname);
+  if (rsuTransferMatch && init?.method === 'POST') {
+    const [, grantId] = rsuTransferMatch;
+    const grant = rsuGrants.find((g) => g.id === grantId);
+    if (!grant) return Response.json({ error: 'RSU grant not found' }, { status: 404 });
+    const data = JSON.parse(String(init.body || '{}'));
+    const today = new Date().toISOString().slice(0, 10);
+    const ids: string[] | undefined = Array.isArray(data.tranche_ids) ? data.tranche_ids : undefined;
+    const targets = ids
+      ? grant.tranches.filter((t) => ids.includes(t.id))
+      : grant.tranches.filter((t) => computeEffectiveTrancheStatus(t.status, t.vest_date, today) === 'vested');
+    if (!targets.length) return Response.json({ error: 'There are no vested shares available to transfer.' }, { status: 409 });
+    const singleOverride = targets.length === 1 && typeof data.withheld_units === 'number';
+    let netTotal = 0;
+    const costPerShare = Number(data.cost_per_share || 0);
+    const updates = new Map<string, { withheld: number; vestPrice: number | null }>();
+    for (const t of targets) {
+      const eff = computeEffectiveTrancheStatus(t.status, t.vest_date, today);
+      if (eff !== 'vested') return Response.json({ error: 'Only vested shares can be transferred.' }, { status: 409 });
+      const withheld = singleOverride ? Number(data.withheld_units) : (t.withheld_units || 0);
+      netTotal += Math.max(0, t.units - withheld);
+      updates.set(t.id, { withheld, vestPrice: t.vested_price ?? (costPerShare > 0 ? costPerShare : null) });
+    }
+    const accountId = data.actual_account_id ? String(data.actual_account_id) : null;
+    const currency = grant.currency.toUpperCase();
+    const targetShape = { asset_type: 'stock' as const, provider_id: grant.provider_id.toUpperCase() };
+    const existing = data.holding_id
+      ? holdings.find((h) => h.id === data.holding_id)
+      : holdings.find((h) => h.asset_type === 'stock' && sameInstrument(h, targetShape) && (h.actual_account_id || null) === accountId && h.currency.toUpperCase() === currency);
+    const combined = combinePurchase(existing?.quantity || 0, existing?.avg_cost || 0, netTotal, costPerShare, 0);
+    const holdingId = existing?.id || `sample-rsu-transfer-${Date.now()}`;
+    const q = mockQuotes[grant.symbol.toUpperCase()] || { price: costPerShare || 200, change24hPct: 0.65, currency };
+    if (existing) {
+      const mvNative = combined.quantity * (existing.price ?? q.price);
+      const mvBase = mvNative * existing.fxRateToBase;
+      const cbBase = combined.quantity * combined.averageCost * existing.fxRateToBase;
+      holdings = holdings.map((h) => h.id === existing.id ? {
+        ...h,
+        quantity: combined.quantity,
+        avg_cost: combined.averageCost,
+        marketValueNative: mvNative,
+        marketValueBase: mvBase,
+        costBasisBase: cbBase,
+        unrealizedPnlBase: mvBase - cbBase,
+        unrealizedPnlPct: cbBase > 0 ? ((mvBase - cbBase) / cbBase) * 100 : null,
+      } : h);
+    } else {
+      holdings = [
+        ...holdings,
+        {
+          ...makeHolding(holdingId, grant.symbol.toUpperCase(), grant.name, 'stock', combined.quantity, q.price),
+          avg_cost: combined.averageCost,
+          actual_account_id: accountId,
+          costBasisBase: combined.quantity * combined.averageCost * 1.29,
+          notes: data.notes || `Transferred from ${grant.grant_name || 'RSU grant'}`,
+        },
+      ];
+    }
+    grant.tranches = grant.tranches.map((t) => {
+      const u = updates.get(t.id);
+      return u ? { ...t, status: 'transferred', withheld_units: u.withheld, vested_price: u.vestPrice } : t;
+    });
+    return Response.json({
+      holdingId,
+      symbol: grant.symbol.toUpperCase(),
+      transferredUnits: netTotal,
+      transferredCount: targets.length,
+      quantity: combined.quantity,
+      averageCost: combined.averageCost,
+      currency,
+      addedToExisting: Boolean(existing),
+    });
   }
   const rsuGrantMatch = /^\/api\/portfolio\/rsus\/([^/]+)$/.exec(url.pathname);
   if (rsuGrantMatch) {

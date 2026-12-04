@@ -105,3 +105,66 @@ test('history validates access, provider data, cache and pence normalization', a
     expect(response.status).toBe(502); // an unavailable provider leaves a recoverable chart error
   } finally { fetchMock.mockRestore(); }
 });
+
+// --- RSU transfer to broker ---
+const seedGrant = () => {
+  db.exec('DELETE FROM rsu_tranches; DELETE FROM rsu_grants;');
+  db.query('INSERT INTO rsu_grants (id, symbol, name, provider_id, grant_name, grant_date, grant_price, currency, tax_withhold_pct, include_in_total, actual_account_id, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, NULL, ?, ?)')
+    .run('grant', 'AAPL', 'Apple', 'AAPL', 'Sample grant', '2020-01-01', 0, 'USD', 0, now, now);
+  const tr = db.query('INSERT INTO rsu_tranches (id, grant_id, vest_date, units, status, vested_price, withheld_units, notes) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)');
+  tr.run('t-vested', 'grant', '2020-06-15', 10, 'scheduled', 200, 2);
+  tr.run('t-vested-2', 'grant', '2020-07-15', 5, 'vested', null, 0);
+  tr.run('t-sold', 'grant', '2020-08-15', 4, 'sold', null, 0);
+  tr.run('t-future', 'grant', '2099-01-15', 8, 'scheduled', null, 0);
+};
+const transfer = (data: object) => app.request('/api/portfolio/rsus/grant/transfer', { method: 'POST', headers, body: JSON.stringify(data) });
+const trancheStatus = (id: string) => db.query<{ status: string; withheld_units: number; vested_price: number | null }, [string]>('SELECT status, withheld_units, vested_price FROM rsu_tranches WHERE id = ?').get(id)!;
+
+test('transfer requires authentication and rejects unvested, sold, missing and invalid input without writing', async () => {
+  seedGrant();
+  expect((await app.request('/api/portfolio/rsus/grant/transfer', { method: 'POST' })).status).toBe(401);
+  expect((await transfer({ tranche_ids: ['t-future'], actual_account_id: 'broker', cost_per_share: 1 })).status).toBe(400);
+  expect((await transfer({ tranche_ids: ['t-sold'], actual_account_id: 'broker', cost_per_share: 1 })).status).toBe(409);
+  expect((await transfer({ tranche_ids: ['nope'], actual_account_id: 'broker', cost_per_share: 1 })).status).toBe(404);
+  expect((await transfer({ tranche_ids: ['t-vested'], actual_account_id: 'broker', cost_per_share: -1 })).status).toBe(400);
+  expect((await app.request('/api/portfolio/rsus/missing/transfer', { method: 'POST', headers, body: JSON.stringify({ cost_per_share: 1 }) })).status).toBe(404);
+  expect(trancheStatus('t-vested').status).toBe('scheduled');
+  expect(db.query<{ c: number }, []>('SELECT COUNT(*) AS c FROM holdings').get()!.c).toBe(1);
+});
+
+test('transfer merges net shares into a matching broker holding and marks the vest transferred', async () => {
+  seedGrant();
+  const response = await transfer({ tranche_ids: ['t-vested'], actual_account_id: 'broker', holding_id: 'holding', cost_per_share: 200 });
+  expect(response.status).toBe(200);
+  const result = await response.json() as { transferredUnits: number; quantity: number; averageCost: number; addedToExisting: boolean };
+  expect(result.transferredUnits).toBe(8); // 10 gross - 2 withheld
+  expect(result.addedToExisting).toBe(true);
+  expect(result.quantity).toBe(18);
+  expect(result.averageCost).toBeCloseTo((10 * 100 + 8 * 200) / 18, 10);
+  expect(read().quantity).toBe(18);
+  expect(trancheStatus('t-vested').status).toBe('transferred');
+  expect(trancheStatus('t-vested').withheld_units).toBe(2);
+  // A second attempt on the same vest cannot double-count shares.
+  expect((await transfer({ tranche_ids: ['t-vested'], actual_account_id: 'broker', cost_per_share: 200 })).status).toBe(409);
+  expect(read().quantity).toBe(18);
+});
+
+test('transfer without tranche ids moves every vested tranche and creates a new holding for a different account', async () => {
+  seedGrant();
+  const response = await transfer({ actual_account_id: 'other-broker', cost_per_share: 150 });
+  expect(response.status).toBe(200);
+  const result = await response.json() as { holdingId: string; transferredUnits: number; transferredCount: number; addedToExisting: boolean };
+  expect(result.addedToExisting).toBe(false);
+  expect(result.transferredCount).toBe(2);
+  expect(result.transferredUnits).toBe(13); // (10 - 2 withheld) + 5
+  const created = db.query<HoldingRecord, [string]>('SELECT * FROM holdings WHERE id = ?').get(result.holdingId)!;
+  expect(created.asset_type).toBe('stock');
+  expect(created.actual_account_id).toBe('other-broker');
+  expect(created.quantity).toBe(13);
+  expect(created.avg_cost).toBe(150);
+  expect(read().quantity).toBe(10); // the original broker holding is untouched
+  expect(trancheStatus('t-vested-2').status).toBe('transferred');
+  expect(trancheStatus('t-sold').status).toBe('sold');
+  expect(trancheStatus('t-future').status).toBe('scheduled');
+  expect((await transfer({ actual_account_id: 'other-broker', cost_per_share: 150 })).status).toBe(409); // nothing left to transfer
+});

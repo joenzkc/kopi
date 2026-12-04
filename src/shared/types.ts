@@ -186,8 +186,8 @@ export interface PortfolioResponse {
 
 // --- RSUs & Vesting ---
 
-export type RsuTrancheStatus = 'scheduled' | 'vested' | 'sold' | 'forfeited';
-export type RsuEffectiveStatus = 'unvested' | 'vested' | 'sold' | 'forfeited';
+export type RsuTrancheStatus = 'scheduled' | 'vested' | 'sold' | 'transferred' | 'forfeited';
+export type RsuEffectiveStatus = 'unvested' | 'vested' | 'sold' | 'transferred' | 'forfeited';
 
 export interface RsuTrancheRecord {
   id: string;
@@ -240,6 +240,7 @@ export interface EnrichedRsuGrant extends RsuGrantRecord {
   vestedUnits: number;
   heldUnits: number;
   soldUnits: number;
+  transferredUnits: number;
   unvestedUnits: number;
   unvestedNetUnits: number;
   forfeitedUnits: number;
@@ -487,7 +488,7 @@ const rsuTrancheBaseSchema = z.object({
   id: z.string().trim().min(1).optional(),
   vest_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date'),
   units: z.number().positive('Units must be greater than 0'),
-  status: z.enum(['scheduled', 'vested', 'sold', 'forfeited']).default('scheduled'),
+  status: z.enum(['scheduled', 'vested', 'sold', 'transferred', 'forfeited']).default('scheduled'),
   vested_price: z.number().min(0).nullable().optional(),
   withheld_units: z.number().min(0).default(0),
   notes: z.string().max(300).nullable().optional(),
@@ -522,6 +523,28 @@ export const rsuGrantInputSchema = z.object({
 });
 
 export const rsuGrantUpdateSchema = rsuGrantInputSchema.partial();
+
+export const rsuTransferSchema = z.object({
+  tranche_ids: z.array(z.string().trim().min(1)).min(1).max(120).optional(),
+  actual_account_id: z.string().trim().nullable().default(null),
+  holding_id: z.string().trim().min(1).nullable().optional(),
+  cost_per_share: z.number().finite().min(0).default(0),
+  withheld_units: z.number().finite().min(0).optional(),
+  notes: z.string().max(300).nullable().optional(),
+});
+
+export type RsuTransferInput = z.infer<typeof rsuTransferSchema>;
+
+export interface RsuTransferResult {
+  holdingId: string;
+  symbol: string;
+  transferredUnits: number;
+  transferredCount: number;
+  quantity: number;
+  averageCost: number;
+  currency: string;
+  addedToExisting: boolean;
+}
 
 export const recurConfigSchema = z.object({
   frequency: z.enum(['daily', 'weekly', 'monthly', 'yearly']),

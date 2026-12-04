@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
-import { ChevronDown, Link2, Pencil, Plus } from 'lucide-react';
+import { ArrowRightLeft, ChevronDown, Link2, Pencil, Plus } from 'lucide-react';
 import type { EnrichedRsuGrant, EnrichedRsuTranche, RsuEffectiveStatus, RsuSummary } from '@shared/types';
 import { HIDDEN_VALUE, useFinancialValues } from '../lib/valueVisibility';
 import { Button } from '@client/components/ui/button';
@@ -18,6 +18,7 @@ interface RsuSectionProps {
   onEditGrant: (grant: EnrichedRsuGrant) => void;
   onAddTranche: (grant: EnrichedRsuGrant) => void;
   onEditTranche: (grant: EnrichedRsuGrant, tranche: EnrichedRsuTranche) => void;
+  onTransferGrant?: (grant: EnrichedRsuGrant) => void;
   headerAction?: ReactNode;
 }
 
@@ -30,6 +31,8 @@ function statusLabel(status: RsuEffectiveStatus): { label: string; color: string
       return { label: 'Vested', color: 'var(--positive)' };
     case 'sold':
       return { label: 'Sold', color: 'var(--info)' };
+    case 'transferred':
+      return { label: 'Transferred', color: 'var(--accent-text)' };
     case 'forfeited':
       return { label: 'Forfeited', color: 'var(--negative)' };
     default:
@@ -48,7 +51,7 @@ function SubLabel({ children, right }: { children: ReactNode; right?: ReactNode 
   );
 }
 
-export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onAddGrant, onEditGrant, onAddTranche, onEditTranche, headerAction }: RsuSectionProps) {
+export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onAddGrant, onEditGrant, onAddTranche, onEditTranche, onTransferGrant, headerAction }: RsuSectionProps) {
   const { valuesHidden, formatMoney } = useFinancialValues();
   const units = valuesHidden ? () => HIDDEN_VALUE : visibleUnits;
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({});
@@ -213,6 +216,7 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
                 onEditGrant={onEditGrant}
                 onAddTranche={onAddTranche}
                 onEditTranche={onEditTranche}
+                onTransferGrant={onTransferGrant}
               />
             ))}
           </div>
@@ -409,6 +413,7 @@ function GrantRow({
   onEditGrant,
   onAddTranche,
   onEditTranche,
+  onTransferGrant,
 }: {
   grant: EnrichedRsuGrant;
   first: boolean;
@@ -419,7 +424,7 @@ function GrantRow({
   onEditGrant: (grant: EnrichedRsuGrant) => void;
   onAddTranche: (grant: EnrichedRsuGrant) => void;
   onEditTranche: (grant: EnrichedRsuGrant, tranche: EnrichedRsuTranche) => void;
-  headerAction?: ReactNode;
+  onTransferGrant?: (grant: EnrichedRsuGrant) => void;
 }) {
   const { valuesHidden, formatMoney, formatPrice } = useFinancialValues();
   const units = valuesHidden ? () => HIDDEN_VALUE : visibleUnits;
@@ -519,6 +524,7 @@ function GrantRow({
             />
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {units(g.heldUnits)} held
+              {g.transferredUnits > 0 && ` · ${units(g.transferredUnits)} transferred`}
               {g.soldUnits > 0 && ` · ${units(g.soldUnits)} sold`}
               {g.unvestedUnits > 0 && ` · ${units(g.unvestedUnits)} unvested`}
               {g.tax_withhold_pct > 0 && ` · ${g.tax_withhold_pct}% tax est.`} · granted {formatShortDate(g.grant_date)}
@@ -533,6 +539,17 @@ function GrantRow({
         )}
 
         {/* Grant actions at the top so users never scroll past 47 rows to edit */}
+        {g.heldUnits > 0 && onTransferGrant && (
+          <Button
+            type="button"
+            onClick={() => onTransferGrant(g)}
+            className="press flex h-11 w-full items-center justify-center gap-2 rounded-2xl text-label"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+          >
+            <ArrowRightLeft className="h-4 w-4 shrink-0" />
+            Transfer {units(g.heldUnits)} sh to broker
+          </Button>
+        )}
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant="secondary" onClick={() => onEditGrant(g)} className="flex h-11 items-center justify-center gap-1.5 rounded-2xl text-label">
             <Pencil className="h-4 w-4" />

@@ -103,7 +103,7 @@ db.exec(`
     grant_id TEXT NOT NULL REFERENCES rsu_grants(id) ON DELETE CASCADE,
     vest_date TEXT NOT NULL,
     units REAL NOT NULL,
-    status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'vested', 'sold', 'forfeited')),
+    status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'vested', 'sold', 'transferred', 'forfeited')),
     vested_price REAL,
     withheld_units REAL NOT NULL DEFAULT 0,
     notes TEXT
@@ -297,6 +297,32 @@ if (holdingsTableSql && !holdingsTableSql.includes("'cash'")) {
       SELECT id, symbol, name, asset_type, provider_id, quantity, avg_cost, currency, actual_account_id, notes, updated_at FROM holdings;
       DROP TABLE holdings;
       ALTER TABLE holdings_v2 RENAME TO holdings;
+    `);
+  })();
+}
+
+// Safe migration: expand rsu_tranches.status CHECK constraint to include 'transferred' (moved to broker holding)
+const rsuTranchesTableSql = db
+  .query<{ sql: string | null }, []>("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rsu_tranches'")
+  .get()?.sql;
+if (rsuTranchesTableSql && !rsuTranchesTableSql.includes("'transferred'")) {
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE rsu_tranches_v2 (
+        id TEXT PRIMARY KEY,
+        grant_id TEXT NOT NULL REFERENCES rsu_grants(id) ON DELETE CASCADE,
+        vest_date TEXT NOT NULL,
+        units REAL NOT NULL,
+        status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'vested', 'sold', 'transferred', 'forfeited')),
+        vested_price REAL,
+        withheld_units REAL NOT NULL DEFAULT 0,
+        notes TEXT
+      );
+      INSERT INTO rsu_tranches_v2 (id, grant_id, vest_date, units, status, vested_price, withheld_units, notes)
+      SELECT id, grant_id, vest_date, units, status, vested_price, withheld_units, notes FROM rsu_tranches;
+      DROP TABLE rsu_tranches;
+      ALTER TABLE rsu_tranches_v2 RENAME TO rsu_tranches;
+      CREATE INDEX IF NOT EXISTS idx_rsu_tranches_grant ON rsu_tranches(grant_id, vest_date ASC);
     `);
   })();
 }

@@ -9,6 +9,7 @@ import {
   rsuGrantUpdateSchema,
   rsuTrancheInputSchema,
   rsuTrancheUpdateSchema,
+  rsuTransferSchema,
 } from '../../shared/types';
 import { requireApiKeyOrSession, requireSession } from '../auth/service';
 import { getEnrichedPortfolio, searchAssets } from './prices';
@@ -16,6 +17,7 @@ import * as actual from '../actual/client';
 import type { HoldingRecord, PriceHistoryRange } from '../../shared/types';
 import { getPriceHistory } from './history';
 import { PurchaseError, recordPurchase } from './purchases';
+import { RsuTransferError, transferVestedRsus } from './rsuTransfer';
 
 export const portfolioRoutes = new Hono();
 
@@ -423,6 +425,21 @@ portfolioRoutes.patch('/rsus/:grantId/tranches/:trancheId', requireSession, asyn
   }
 
   return c.json({ ok: true });
+});
+
+portfolioRoutes.post('/rsus/:grantId/transfer', requireSession, async (c) => {
+  const grantId = c.req.param('grantId');
+  const body = await c.req.json().catch(() => null);
+  const parsed = rsuTransferSchema.safeParse(body);
+  if (!parsed.success) {
+    return c.json({ error: parsed.error.issues[0]?.message || 'Check the transfer details.' }, 400);
+  }
+  try {
+    return c.json(transferVestedRsus(grantId, parsed.data));
+  } catch (error) {
+    if (error instanceof RsuTransferError) return c.json({ error: error.message }, error.status);
+    throw error;
+  }
 });
 
 portfolioRoutes.delete('/rsus/:grantId/tranches/:trancheId', requireSession, (c) => {

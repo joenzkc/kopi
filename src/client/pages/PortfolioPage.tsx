@@ -13,6 +13,7 @@ import { peekLaunchCache } from '../lib/launchCache';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { RsuGrantSheet } from '../components/RsuGrantSheet';
 import { RsuTrancheSheet } from '../components/RsuTrancheSheet';
+import { RsuTransferSheet } from '../components/RsuTransferSheet';
 import { RsuSection } from '../components/RsuSection';
 import { HoldingSheet } from '../components/portfolio/HoldingSheet';
 import { AssetDetailView } from '../components/portfolio/AssetDetailView';
@@ -105,6 +106,11 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
   });
   const [grantSheet, setGrantSheet] = useState<{ open: boolean; editing: EnrichedRsuGrant | null }>({ open: false, editing: null });
   const [trancheSheet, setTrancheSheet] = useState<{
+    open: boolean;
+    grant: EnrichedRsuGrant | null;
+    tranche: EnrichedRsuTranche | null;
+  }>({ open: false, grant: null, tranche: null });
+  const [transferSheet, setTransferSheet] = useState<{
     open: boolean;
     grant: EnrichedRsuGrant | null;
     tranche: EnrichedRsuTranche | null;
@@ -424,6 +430,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
           onEditGrant={(g) => openGrant(g)}
           onAddTranche={(grant) => setTrancheSheet({ open: true, grant, tranche: null })}
           onEditTranche={(grant, tranche) => setTrancheSheet({ open: true, grant, tranche })}
+          onTransferGrant={(grant) => setTransferSheet({ open: true, grant, tranche: null })}
         />
       )}
       </>}
@@ -460,6 +467,26 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
         baseCurrency={cur}
         onSaved={saved(false)}
         onError={failed}
+        onTransfer={(grant, tranche) => {
+          setTrancheSheet((p) => ({ ...p, open: false }));
+          setTransferSheet({ open: true, grant, tranche });
+        }}
+      />
+
+      <RsuTransferSheet
+        open={transferSheet.open}
+        onClose={() => setTransferSheet((p) => ({ ...p, open: false }))}
+        grant={transferSheet.grant}
+        tranche={transferSheet.tranche}
+        holdings={holdings}
+        accounts={accounts}
+        baseCurrency={cur}
+        onTransferred={(res, accountName) => {
+          const dest = accountName ? ` to ${accountName}` : ' to Stocks';
+          const qtyNote = res.addedToExisting ? ` (${res.quantity} sh total)` : '';
+          onToast(`Transferred ${res.transferredUnits} ${res.symbol}${dest}${qtyNote}`);
+          void load(true);
+        }}
       />
     </div>
   );

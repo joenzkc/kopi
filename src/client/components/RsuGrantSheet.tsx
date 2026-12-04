@@ -1356,13 +1356,15 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                             {rows.map(({ tranche: t, index }) => {
                               const past = t.vest_date <= today;
                               const badge =
-                                t.status === 'sold'
-                                  ? { label: 'Sold', color: 'var(--info)' }
-                                  : t.status === 'forfeited'
-                                    ? { label: 'Forfeited', color: 'var(--negative)' }
-                                    : t.status === 'vested' || past
-                                      ? { label: 'Vested', color: 'var(--positive)' }
-                                      : { label: 'Upcoming', color: 'var(--text-muted)' };
+                                t.status === 'transferred'
+                                  ? { label: 'Transferred', color: 'var(--accent-text)' }
+                                  : t.status === 'sold'
+                                    ? { label: 'Sold', color: 'var(--info)' }
+                                    : t.status === 'forfeited'
+                                      ? { label: 'Forfeited', color: 'var(--negative)' }
+                                      : t.status === 'vested' || past
+                                        ? { label: 'Vested', color: 'var(--positive)' }
+                                        : { label: 'Upcoming', color: 'var(--text-muted)' };
                               return (
                                 <div key={t.key} className="grid grid-cols-[minmax(0,1fr)_5.5rem_2.75rem] items-center gap-1.5 py-1.5 pl-3 pr-1">
                                   <div className="flex min-w-0 flex-col gap-0.5">

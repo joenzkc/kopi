@@ -179,6 +179,7 @@ export function computeEffectiveTrancheStatus(
   todayIso: string,
 ): RsuEffectiveStatus {
   if (status === 'sold') return 'sold';
+  if (status === 'transferred') return 'transferred';
   if (status === 'forfeited') return 'forfeited';
   if (status === 'vested') return 'vested';
   return vestDate <= todayIso ? 'vested' : 'unvested';

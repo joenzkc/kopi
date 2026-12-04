@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addMonthsIso, allocateUnits, generateVestingSchedule, shiftVestDate } from './rsu';
+import { addMonthsIso, allocateUnits, computeEffectiveTrancheStatus, generateVestingSchedule, shiftVestDate } from './rsu';
 
 describe('RSU vesting schedule generator', () => {
   test('matches front-loaded 38/32/20/10 monthly schedule with 2-month combined first vest', () => {
@@ -150,4 +150,14 @@ describe('RSU vesting schedule generator', () => {
     // Multi-month pause push-out (+3 months)
     expect(shiftVestDate('2027-06-15', '2027-04-15', '2027-07-15')).toBe('2027-09-15');
   });
+
+  test('computeEffectiveTrancheStatus keeps transferred, sold and forfeited fixed and auto-vests scheduled tranches', () => {
+    expect(computeEffectiveTrancheStatus('transferred', '2099-01-01', '2026-01-01')).toBe('transferred');
+    expect(computeEffectiveTrancheStatus('transferred', '2020-01-01', '2026-01-01')).toBe('transferred');
+    expect(computeEffectiveTrancheStatus('sold', '2020-01-01', '2026-01-01')).toBe('sold');
+    expect(computeEffectiveTrancheStatus('forfeited', '2020-01-01', '2026-01-01')).toBe('forfeited');
+    expect(computeEffectiveTrancheStatus('scheduled', '2026-01-01', '2026-01-01')).toBe('vested');
+    expect(computeEffectiveTrancheStatus('scheduled', '2026-01-02', '2026-01-01')).toBe('unvested');
+  });
 });
+

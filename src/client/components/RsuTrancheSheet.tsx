@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { CheckCircle2, Undo2 } from 'lucide-react';
+import { ArrowRightLeft, CheckCircle2, Undo2 } from 'lucide-react';
 import type { EnrichedRsuGrant, EnrichedRsuTranche, RsuTrancheStatus } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { useFinancialValues } from '../lib/valueVisibility';
@@ -18,6 +18,7 @@ interface RsuTrancheSheetProps {
   tranche: EnrichedRsuTranche | null; // null = adding new tranche to grant
   onSaved: (msg: string) => void;
   onError: (msg: string) => void;
+  onTransfer?: (grant: EnrichedRsuGrant, tranche: EnrichedRsuTranche) => void;
   baseCurrency?: string;
 }
 
@@ -37,7 +38,7 @@ const PAST_STATUS_OPTIONS: Array<{ value: PastUiStatus; label: string; hint: str
   { value: 'forfeited', label: 'Forfeited', hint: 'Cancelled before vesting.' },
 ];
 
-export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCurrency = 'SGD' }: RsuTrancheSheetProps) {
+export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onTransfer, baseCurrency = 'SGD' }: RsuTrancheSheetProps) {
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const { formatMoney, formatPrice } = useFinancialValues();
@@ -130,7 +131,13 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCu
       return;
     }
 
-    const resolvedStatus: RsuTrancheStatus = isUpcoming ? upcomingValue : status === 'scheduled' ? 'scheduled' : pastValue;
+    const resolvedStatus: RsuTrancheStatus = isUpcoming
+      ? upcomingValue
+      : status === 'transferred'
+        ? 'transferred'
+        : status === 'scheduled'
+          ? 'scheduled'
+          : pastValue;
 
     setSaving(true);
     setSaveError(null);
@@ -158,10 +165,10 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCu
     }
   }
 
-  /** One-tap "Mark sold" / "Mark held" for vested tranches, without touching the other fields. */
+  /** One-tap "Mark sold" / "Mark held" for vested, sold, or transferred tranches. */
   async function toggleSold() {
     if (!grant || !tranche || saving) return;
-    const next = tranche.effectiveStatus === 'sold' ? 'vested' : 'sold';
+    const next = tranche.effectiveStatus === 'sold' || tranche.effectiveStatus === 'transferred' ? 'vested' : 'sold';
     setSaving(true);
     setSaveError(null);
     try {
@@ -193,8 +200,10 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCu
   const unitsNum = Number(units) || 0;
   const withheldNum = Number(withheldUnits) || 0;
   const netPreview = Math.max(0, unitsNum - withheldNum);
-  const canToggleSold = tranche && (tranche.effectiveStatus === 'vested' || tranche.effectiveStatus === 'sold');
+  const isVested = tranche?.effectiveStatus === 'vested';
   const isSold = tranche?.effectiveStatus === 'sold';
+  const isTransferred = tranche?.effectiveStatus === 'transferred';
+  const showQuickCard = Boolean(tranche && (isVested || isSold || isTransferred));
 
   const footer = (
     <div className="flex flex-col gap-2">
@@ -222,26 +231,60 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCu
     >
       <form id={formId} ref={formRef} noValidate aria-busy={saving} onSubmit={handleSubmit}>
         <fieldset disabled={saving} className="flex min-w-0 flex-col gap-4 disabled:opacity-70">
-          {canToggleSold && tranche && (
-            <div className="flex items-center gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-body font-semibold tabular-nums">
-                  {tranche.netValueBase !== null ? formatMoney(tranche.netValueBase, baseCurrency) : '—'}
+          {showQuickCard && tranche && (
+            <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-body font-semibold tabular-nums">
+                    {tranche.netValueBase !== null ? formatMoney(tranche.netValueBase, baseCurrency) : '—'}
+                  </span>
+                  <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                    {isTransferred
+                      ? 'Transferred to broker · tracked under Stocks'
+                      : isSold
+                        ? 'Sold, not counted as held'
+                        : 'Vested and held'}
+                  </span>
                 </span>
-                <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
-                  {isSold ? 'Sold, not counted as held' : 'Vested and held'}
-                </span>
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={saving}
-                onClick={() => void toggleSold()}
-                className="flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-label disabled:opacity-50"
-              >
-                {isSold ? <Undo2 className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-                {isSold ? 'Mark held' : 'Mark sold'}
-              </Button>
+                {(isSold || isTransferred) && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={saving}
+                    onClick={() => void toggleSold()}
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-label disabled:opacity-50"
+                  >
+                    <Undo2 className="h-4 w-4" />
+                    Mark held
+                  </Button>
+                )}
+              </div>
+              {isVested && (
+                <div className="grid grid-cols-2 gap-2">
+                  {onTransfer && (
+                    <Button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => onTransfer(grant, tranche)}
+                      className="press flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-label disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
+                    >
+                      <ArrowRightLeft className="h-4 w-4 shrink-0" />
+                      Transfer
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={saving}
+                    onClick={() => void toggleSold()}
+                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl px-3 text-label disabled:opacity-50 ${onTransfer ? '' : 'col-span-2'}`}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    Mark sold
+                  </Button>
+                </div>
+              )}
             </div>
           )}
 
@@ -301,6 +344,15 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, baseCu
                 options={UPCOMING_STATUS_OPTIONS}
                 ariaLabel="Vest status"
               />
+            </Field>
+          ) : status === 'transferred' ? (
+            <Field
+              label="Status"
+              help="Moved to your brokerage Stocks holding. Use Mark held above if you want to revert the status (adjust your Stocks holding separately)."
+            >
+              <div className="flex h-11 items-center rounded-2xl px-3.5 text-label" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-text)' }}>
+                Transferred to broker
+              </div>
             </Field>
           ) : (
             <Field label="Status" help={PAST_STATUS_OPTIONS.find((o) => o.value === pastValue)?.hint}>

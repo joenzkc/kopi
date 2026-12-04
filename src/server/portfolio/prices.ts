@@ -441,6 +441,7 @@ export async function getEnrichedPortfolio(forceRefresh = false): Promise<Portfo
     let vestedUnits = 0;
     let heldUnits = 0;
     let soldUnits = 0;
+    let transferredUnits = 0;
     let unvestedUnits = 0;
     let unvestedNetUnits = 0;
     let forfeitedUnits = 0;
@@ -456,9 +457,9 @@ export async function getEnrichedPortfolio(forceRefresh = false): Promise<Portfo
       } else if (effectiveStatus === 'unvested') {
         netUnits = t.units * (1 - g.tax_withhold_pct / 100);
       } else {
-        // Vested or sold: use explicit withheld_units if set or explicitly confirmed;
+        // Vested, sold, or transferred: use explicit withheld_units if set or explicitly confirmed;
         // for auto-vested 'scheduled' tranches with 0 explicit withheld_units, estimate via grant tax_withhold_pct.
-        if (t.withheld_units > 0 || t.status === 'vested' || t.status === 'sold') {
+        if (t.withheld_units > 0 || t.status === 'vested' || t.status === 'sold' || t.status === 'transferred') {
           netUnits = Math.max(0, t.units - t.withheld_units);
         } else {
           netUnits = t.units * (1 - g.tax_withhold_pct / 100);
@@ -483,6 +484,9 @@ export async function getEnrichedPortfolio(forceRefresh = false): Promise<Portfo
       } else if (effectiveStatus === 'sold') {
         vestedUnits += t.units;
         soldUnits += t.units;
+      } else if (effectiveStatus === 'transferred') {
+        vestedUnits += t.units;
+        transferredUnits += netUnits;
       } else if (effectiveStatus === 'unvested') {
         unvestedUnits += t.units;
         unvestedNetUnits += netUnits;
@@ -593,6 +597,7 @@ export async function getEnrichedPortfolio(forceRefresh = false): Promise<Portfo
       vestedUnits,
       heldUnits,
       soldUnits,
+      transferredUnits,
       unvestedUnits,
       unvestedNetUnits,
       forfeitedUnits,
