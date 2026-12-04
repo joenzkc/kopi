@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addMonthsIso, allocateUnits, generateVestingSchedule } from './rsu';
+import { addMonthsIso, allocateUnits, generateVestingSchedule, shiftVestDate } from './rsu';
 
 describe('RSU vesting schedule generator', () => {
   test('matches front-loaded 38/32/20/10 monthly schedule with 2-month combined first vest', () => {
@@ -125,5 +125,29 @@ describe('RSU vesting schedule generator', () => {
       ['2029-07-15', 20],
       ['2030-01-15', 20],
     ]);
+  });
+
+  test('shiftVestDate shifts a grant from one day-of-month to another starting at a chosen vest', () => {
+    // Cross-month day shift (e.g. 25th -> 1st of next month starting Feb 2027)
+    const dates = ['2026-12-25', '2027-01-25', '2027-02-25', '2027-03-25', '2027-04-25'];
+    expect(dates.map((d) => shiftVestDate(d, '2027-02-25', '2027-03-01'))).toEqual([
+      '2026-12-25',
+      '2027-01-25',
+      '2027-03-01',
+      '2027-04-01',
+      '2027-05-01',
+    ]);
+
+    // Same-month day-of-month change with month-end clamping (15th -> 31st)
+    const qDates = ['2027-01-15', '2027-02-15', '2027-03-15', '2027-04-15'];
+    expect(qDates.map((d) => shiftVestDate(d, '2027-01-15', '2027-01-31'))).toEqual([
+      '2027-01-31',
+      '2027-02-28',
+      '2027-03-31',
+      '2027-04-30',
+    ]);
+
+    // Multi-month pause push-out (+3 months)
+    expect(shiftVestDate('2027-06-15', '2027-04-15', '2027-07-15')).toBe('2027-09-15');
   });
 });

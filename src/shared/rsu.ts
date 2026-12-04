@@ -138,6 +138,31 @@ export function addMonthsIso(isoDate: string, months: number): string {
   return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
 }
 
+/**
+ * Shifts `isoDate` when `isoDate >= fromIso`, applying the calendar-month offset from `fromIso` to `toIso`
+ * and anchoring the day-of-month to `toIso`'s day (clamping month-ends cleanly).
+ * Example: shifting from 2027-02-25 -> 2027-03-01 moves 2027-03-25 -> 2027-04-01, 2027-04-25 -> 2027-05-01, etc.
+ */
+export function shiftVestDate(isoDate: string, fromIso: string, toIso: string): string {
+  const isoRe = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const cur = isoRe.exec(isoDate);
+  const from = isoRe.exec(fromIso);
+  const to = isoRe.exec(toIso);
+  if (!cur || !from || !to) return isoDate;
+  if (isoDate < fromIso) return isoDate;
+
+  const monthDelta = (Number(to[1]) * 12 + Number(to[2])) - (Number(from[1]) * 12 + Number(from[2]));
+  const targetDay = Number(to[3]);
+
+  const totalMonths = Number(cur[1]) * 12 + (Number(cur[2]) - 1) + monthDelta;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const daysInTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(targetDay, daysInTargetMonth);
+
+  return `${String(targetYear).padStart(4, '0')}-${String(targetMonth + 1).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}`;
+}
+
 /** Calendar day difference (toIso - fromIso). Positive means `toIso` is in the future. */
 export function daysBetweenIso(fromIso: string, toIso: string): number {
   const parse = (s: string) => {

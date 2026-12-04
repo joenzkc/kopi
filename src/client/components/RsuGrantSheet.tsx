@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { CalendarClock, ChevronDown, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import type { ActualAccount, EnrichedRsuGrant, RsuTrancheStatus } from '@shared/types';
 import {
   VESTING_PATTERNS,
@@ -8,6 +8,7 @@ import {
   firstVestOptionsFor,
   frequencyStepMonths,
   generateVestingSchedule,
+  shiftVestDate,
   type VestingFrequency,
   type VestingPattern,
 } from '@shared/rsu';
@@ -117,6 +118,9 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
   const [openEditYears, setOpenEditYears] = useState<Record<string, boolean>>({});
   const [moreOpen, setMoreOpen] = useState(false);
   const [rebuildOpen, setRebuildOpen] = useState(false);
+  const [shiftOpen, setShiftOpen] = useState(false);
+  const [shiftFromDate, setShiftFromDate] = useState('');
+  const [shiftToDate, setShiftToDate] = useState('');
 
   // Tranches & submission state
   const [tranches, setTranches] = useState<DraftTranche[]>([]);
@@ -139,6 +143,9 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
     setOpenEditYears({});
     setMoreOpen(false);
     setRebuildOpen(false);
+    setShiftOpen(false);
+    setShiftFromDate('');
+    setShiftToDate('');
 
     if (editing) {
       const draftTranches: DraftTranche[] = editing.tranches.map((t, i) => ({
@@ -422,6 +429,38 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
     setTranches((prev) => prev.filter((t) => t.key !== key));
   }
 
+  function openBulkShift() {
+    if (shiftOpen) {
+      setShiftOpen(false);
+      return;
+    }
+    const sorted = [...tranches]
+      .filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t.vest_date))
+      .sort((a, b) => a.vest_date.localeCompare(b.vest_date));
+    const nowIso = todayLocalIso();
+    const defaultFrom = sorted.find((t) => t.vest_date > nowIso)?.vest_date ?? sorted[0]?.vest_date ?? nowIso;
+    setShiftFromDate(defaultFrom);
+    setShiftToDate(defaultFrom);
+    setShiftOpen(true);
+  }
+
+  function applyBulkShift() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(shiftFromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(shiftToDate)) return;
+    if (shiftFromDate === shiftToDate) return;
+    setManualOverride(true);
+    clearError('tranches');
+    setTranches((prev) =>
+      prev
+        .map((t) => ({
+          ...t,
+          vest_date: shiftVestDate(t.vest_date, shiftFromDate, shiftToDate),
+        }))
+        .sort((a, b) => a.vest_date.localeCompare(b.vest_date)),
+    );
+    setOpenEditYears((prev) => ({ ...prev, [shiftToDate.slice(0, 4)]: true }));
+    setShiftOpen(false);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (saving) return;
@@ -585,6 +624,33 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
 
   const firstYearKey = tranchesByYear[0]?.[0];
   const isYearOpen = (yr: string) => (yr in openEditYears ? openEditYears[yr] : yr === firstYearKey);
+
+  const shiftFromOptions = useMemo(() => {
+    const byDate = new Map<string, number>();
+    for (const t of tranches) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(t.vest_date)) continue;
+      byDate.set(t.vest_date, Math.round(((byDate.get(t.vest_date) ?? 0) + (Number(t.units) || 0)) * 10_000) / 10_000);
+    }
+    return [...byDate.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([d, u]) => ({ value: d, label: formatShortDate(d), hint: `${visibleUnits(u)} sh` }));
+  }, [tranches]);
+
+  const shiftPreview = useMemo(() => {
+    if (!shiftOpen || !/^\d{4}-\d{2}-\d{2}$/.test(shiftFromDate) || !/^\d{4}-\d{2}-\d{2}$/.test(shiftToDate)) return null;
+    const affected = tranches
+      .filter((t) => /^\d{4}-\d{2}-\d{2}$/.test(t.vest_date) && t.vest_date >= shiftFromDate)
+      .sort((a, b) => a.vest_date.localeCompare(b.vest_date));
+    if (affected.length === 0) return null;
+    const mapped = affected.map((t) => ({ from: t.vest_date, to: shiftVestDate(t.vest_date, shiftFromDate, shiftToDate) }));
+    return {
+      count: mapped.length,
+      changed: shiftFromDate !== shiftToDate,
+      first: mapped[0],
+      second: mapped.length >= 2 ? mapped[1] : null,
+      last: mapped.length >= 3 ? mapped[mapped.length - 1] : null,
+    };
+  }, [shiftOpen, shiftFromDate, shiftToDate, tranches]);
 
   const firstVestOptions = useMemo(() => firstVestOptionsFor(frequency), [frequency]);
   const patternInfo = VESTING_PATTERNS.find((p) => p.id === pattern);
@@ -1137,28 +1203,125 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent className="flex flex-col gap-3 pt-2">
-                <div className="flex flex-wrap items-center justify-end gap-3">
-                  {!editing && manualOverride && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {tranches.length > 0 ? (
                     <Button
                       type="button"
-                      onClick={() => setManualOverride(false)}
-                      className="flex items-center gap-1 text-caption"
-                      style={{ color: 'var(--text-muted)' }}
+                      onClick={openBulkShift}
+                      className="flex min-h-9 items-center gap-1.5 text-label"
+                      style={{ color: shiftOpen ? 'var(--text-secondary)' : 'var(--accent-text)' }}
                     >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Reset
+                      <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                      {shiftOpen ? 'Hide shift' : 'Shift dates'}
                     </Button>
+                  ) : (
+                    <span />
                   )}
-                  <Button
-                    type="button"
-                    onClick={addManualTranche}
-                    className="flex items-center gap-1 text-label"
-                    style={{ color: 'var(--accent-text)' }}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add date
-                  </Button>
+                  <div className="flex items-center gap-3">
+                    {!editing && manualOverride && (
+                      <Button
+                        type="button"
+                        onClick={() => setManualOverride(false)}
+                        className="flex min-h-9 items-center gap-1 text-caption"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Reset
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      onClick={addManualTranche}
+                      className="flex min-h-9 items-center gap-1 text-label"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                      Add date
+                    </Button>
+                  </div>
                 </div>
+
+                {shiftOpen && shiftFromOptions.length > 0 && (
+                  <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                    <div className="flex flex-col gap-0.5">
+                      <span className="text-label font-semibold">Shift remaining vest dates</span>
+                      <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                        Moves the chosen vest and every vest after it to the new month offset and day of month. Share counts stay unchanged.
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field label="Starting from vest" htmlFor={`${formId}-shift-from`}>
+                        <Select
+                          id={`${formId}-shift-from`}
+                          aria-label="Starting from vest"
+                          disabled={saving}
+                          value={shiftFromDate}
+                          onValueChange={(next) => {
+                            setShiftFromDate(next);
+                            setShiftToDate(next);
+                          }}
+                          options={shiftFromOptions}
+                        />
+                      </Field>
+                      <Field label="Move to date" htmlFor={`${formId}-shift-to`}>
+                        <DatePicker
+                          id={`${formId}-shift-to`}
+                          aria-label="Move to date"
+                          disabled={saving}
+                          value={shiftToDate}
+                          onValueChange={setShiftToDate}
+                          align="end"
+                        />
+                      </Field>
+                    </div>
+                    {shiftPreview && (
+                      <p className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        {!shiftPreview.changed ? (
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            Pick a new date to shift {shiftPreview.count} vest{shiftPreview.count === 1 ? '' : 's'} from {formatShortDate(shiftPreview.first.from)} onward.
+                          </span>
+                        ) : (
+                          <>
+                            Moves <strong>{shiftPreview.count} vest{shiftPreview.count === 1 ? '' : 's'}</strong>:{' '}
+                            {formatShortDate(shiftPreview.first.from)} → <strong>{formatShortDate(shiftPreview.first.to)}</strong>
+                            {shiftPreview.second && (
+                              <>
+                                , {formatShortDate(shiftPreview.second.from)} → <strong>{formatShortDate(shiftPreview.second.to)}</strong>
+                              </>
+                            )}
+                            {shiftPreview.last && (
+                              <>
+                                {' '}… {formatShortDate(shiftPreview.last.from)} → <strong>{formatShortDate(shiftPreview.last.to)}</strong>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </p>
+                    )}
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={saving}
+                        onClick={() => setShiftOpen(false)}
+                        className="h-10 flex-1 rounded-xl text-label"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="default"
+                        disabled={saving || !shiftPreview?.changed}
+                        onClick={applyBulkShift}
+                        className="h-10 flex-1 rounded-xl text-label"
+                      >
+                        {shiftPreview?.changed
+                          ? `Shift ${shiftPreview.count} vest${shiftPreview.count === 1 ? '' : 's'}`
+                          : 'Apply shift'}
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 {tranchesByYear.length > 0 && (
                   <div className="flex flex-col gap-2">
