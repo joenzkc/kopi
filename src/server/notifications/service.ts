@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { generateVAPIDKeys, sendNotification } from 'web-push';
+import { generateVAPIDKeys, sendNotification, type Urgency } from 'web-push';
 import { config } from '../config';
 import { db, getSetting, setSetting } from '../db';
 import {
@@ -196,7 +196,7 @@ function formatSignedAmount(amountMajor: number, currency: string): string {
 
 export async function sendPushToSubscribers(
   payload: PushPayload,
-  opts: { ignoreEnabled?: boolean; targetEndpoint?: string } = {},
+  opts: { ignoreEnabled?: boolean; targetEndpoint?: string; urgency?: Urgency } = {},
 ): Promise<{ sent: number; failed: number; removed: number; errors: string[] }> {
   const prefs = getNotificationPrefs();
   if (!opts.ignoreEnabled && !prefs.enabled) {
@@ -215,6 +215,10 @@ export async function sendPushToSubscribers(
 
   const vapidDetails = getVapidDetails();
   const bodyStr = JSON.stringify(payload);
+  // Apple's web push gateway maps web-push's default 'normal' urgency to APNs priority 5
+  // (deferred/power-saving), holding alerts while an iPhone is idle until it wakes or another
+  // push arrives. 'high' maps to APNs priority 10 for immediate delivery.
+  const urgency: Urgency = opts.urgency ?? 'high';
   let sent = 0;
   let failed = 0;
   let removed = 0;
@@ -232,6 +236,8 @@ export async function sendPushToSubscribers(
           {
             vapidDetails,
             TTL: 86_400,
+            urgency,
+            timeout: 15_000,
           },
         );
         sent++;
@@ -249,10 +255,14 @@ export async function sendPushToSubscribers(
         if (statusCode === 404 || statusCode === 410) {
           db.query('DELETE FROM push_subscriptions WHERE id = ?').run(sub.id);
           removed++;
+          console.warn(`[notifications] removed expired subscription (${sub.device_label}, HTTP ${statusCode})`);
         } else {
           failed++;
           errors.push(`${sub.device_label}: ${msg.slice(0, 140)}`);
           db.query('UPDATE push_subscriptions SET last_error = ? WHERE id = ?').run(msg.slice(0, 300), sub.id);
+          console.warn(
+            `[notifications] push failed (${sub.device_label}${statusCode ? `, HTTP ${statusCode}` : ''}): ${msg.slice(0, 160)}`,
+          );
         }
       }
     }),
