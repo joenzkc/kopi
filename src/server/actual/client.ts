@@ -46,6 +46,13 @@ export function invalidateActualCache(): void {
   metaCache.clear();
 }
 
+/** Clears budget-scoped cached data after writes while keeping the budget list cached. */
+function invalidateBudgetCache(): void {
+  for (const key of metaCache.keys()) {
+    if (key !== 'budgets') metaCache.delete(key);
+  }
+}
+
 const READ_RETRY_DELAY_MS = 1200;
 
 /**
@@ -168,7 +175,7 @@ export async function ensurePayeeByName(name: string): Promise<string> {
       body: JSON.stringify({ payee: { name: trimmed } }),
     },
   );
-  invalidateActualCache();
+  invalidateBudgetCache();
   if (typeof created.data === 'string') return created.data;
   if (typeof created.id === 'string') return created.id;
   // Re-fetch to locate the newly created payee UUID
@@ -205,7 +212,7 @@ export async function createCategory(input: { name: string; groupId: string; isI
       category: { name: input.name, group_id: input.groupId, is_income: Boolean(input.isIncome) },
     }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   return typeof res?.data === 'string' ? res.data : null;
 }
 
@@ -215,7 +222,7 @@ export async function updateCategory(categoryId: string, fields: { name?: string
     method: 'PATCH',
     body: JSON.stringify({ category: fields }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 /** Creates a category group; returns the new id when actual-http-api reports it. */
@@ -225,7 +232,7 @@ export async function createCategoryGroup(input: { name: string; isIncome?: bool
     method: 'POST',
     body: JSON.stringify({ category_group: { name: input.name, is_income: Boolean(input.isIncome) } }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   return typeof res?.data === 'string' ? res.data : null;
 }
 
@@ -235,7 +242,7 @@ export async function updateCategoryGroup(groupId: string, fields: { name?: stri
     method: 'PATCH',
     body: JSON.stringify({ category_group: fields }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function getAccountTransactions(
@@ -280,7 +287,7 @@ export async function addTransaction(
       },
     }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function updateTransaction(
@@ -292,7 +299,7 @@ export async function updateTransaction(
     method: 'PATCH',
     body: JSON.stringify({ transaction }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function deleteTransaction(id: string): Promise<void> {
@@ -300,7 +307,7 @@ export async function deleteTransaction(id: string): Promise<void> {
   await request(`/budgets/${encodeURIComponent(syncId)}/transactions/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function importTransactions(
@@ -328,7 +335,7 @@ export async function importTransactions(
       }),
     },
   );
-  invalidateActualCache();
+  invalidateBudgetCache();
   return res.data || { added: [], updated: [] };
 }
 
@@ -352,7 +359,7 @@ export async function createSchedule(schedule: {
     method: 'POST',
     body: JSON.stringify({ schedule }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   return res.data;
 }
 
@@ -377,7 +384,7 @@ export async function updateSchedule(
       body: JSON.stringify({ schedule, resetNextDate }),
     },
   );
-  invalidateActualCache();
+  invalidateBudgetCache();
   return res.data;
 }
 
@@ -386,7 +393,7 @@ export async function deleteSchedule(scheduleId: string): Promise<void> {
   await request(`/budgets/${encodeURIComponent(syncId)}/schedules/${encodeURIComponent(scheduleId)}`, {
     method: 'DELETE',
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 // --- Monthly envelope budget ---
@@ -452,7 +459,7 @@ export async function setCategoryBudget(
     `/budgets/${encodeURIComponent(syncId)}/months/${encodeURIComponent(month)}/categories/${encodeURIComponent(categoryId)}`,
     { method: 'PATCH', body: JSON.stringify({ category: fields }) },
   );
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 // --- Account management ---
@@ -465,7 +472,7 @@ export async function createAccount(input: { name: string; offbudget: boolean; i
       account: { name: input.name, offbudget: input.offbudget, initialBalance: input.initialBalance },
     }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   return typeof res?.data === 'string' ? res.data : null;
 }
 
@@ -478,7 +485,7 @@ export async function updateAccount(
     method: 'PATCH',
     body: JSON.stringify({ account: fields }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function closeAccount(
@@ -490,7 +497,7 @@ export async function closeAccount(
     method: 'PUT',
     body: JSON.stringify(transfer && transfer.transferAccountId ? { transfer } : {}),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function reopenAccount(accountId: string): Promise<void> {
@@ -498,7 +505,7 @@ export async function reopenAccount(accountId: string): Promise<void> {
   await request(`/budgets/${encodeURIComponent(syncId)}/accounts/${encodeURIComponent(accountId)}/reopen`, {
     method: 'PUT',
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 // --- Account groups (Actual's own sidebar groups, e.g. Banks / Credit Cards) ---
@@ -523,7 +530,7 @@ export async function createAccountGroup(name: string): Promise<string | null> {
     method: 'POST',
     body: JSON.stringify({ account_group: { name } }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   return typeof res?.data === 'string' ? res.data : null;
 }
 
@@ -533,7 +540,7 @@ export async function renameAccountGroup(groupId: string, name: string): Promise
     method: 'PATCH',
     body: JSON.stringify({ account_group: { name } }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 /** Deletes the group; Actual keeps its accounts and makes them ungrouped. */
@@ -542,7 +549,7 @@ export async function deleteAccountGroup(groupId: string): Promise<void> {
   await request(`/budgets/${encodeURIComponent(syncId)}/accountgroups/${encodeURIComponent(groupId)}`, {
     method: 'DELETE',
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 // --- Rules & payee merging ---
@@ -577,7 +584,7 @@ export async function createRule(rule: Omit<ActualRule, 'id'>): Promise<string |
     method: 'POST',
     body: JSON.stringify({ rule }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
   const d = res?.data;
   return typeof d === 'string' ? d : d?.id ?? null;
 }
@@ -588,7 +595,7 @@ export async function updateRule(rule: ActualRule): Promise<void> {
     method: 'PATCH',
     body: JSON.stringify({ rule }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }
 
 export async function mergePayees(targetId: string, mergeIds: string[]): Promise<void> {
@@ -597,5 +604,5 @@ export async function mergePayees(targetId: string, mergeIds: string[]): Promise
     method: 'POST',
     body: JSON.stringify({ targetId, mergeIds }),
   });
-  invalidateActualCache();
+  invalidateBudgetCache();
 }

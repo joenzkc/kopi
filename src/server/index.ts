@@ -73,5 +73,7 @@ console.log(`Kopi (Hono on Bun) listening on http://0.0.0.0:${config.port}`);
 
 export default {
   port: config.port,
+  // Bun defaults to 10s; multi-step Actual writes (such as saving a category rule before importing) can exceed that.
+  idleTimeout: 120,
   fetch: app.fetch,
 };

@@ -10,6 +10,18 @@ export class ApiError extends Error {
   }
 }
 
+function networkError(error: unknown, isRead: boolean): unknown {
+  if (!(error instanceof TypeError)) return error;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return new Error('You’re offline. Check your connection and try again.');
+  }
+  return new Error(
+    isRead
+      ? 'Could not reach Kopi. Check your connection and try again.'
+      : 'Connection interrupted before Kopi replied. Check your connection and try again.',
+  );
+}
+
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const budgetBefore = categoryTransactionCache.getBudgetId();
   let switchingBudget = false;
@@ -22,12 +34,30 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   if (init?.body && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
+  const method = (init?.method || 'GET').toUpperCase();
+  const retryableRead = method === 'GET' || method === 'HEAD';
   let res: Response;
   try {
     res = await fetch(path, { ...init, headers, credentials: 'include' });
   } catch (error) {
-    if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
-    throw error;
+    const aborted = init?.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError');
+    if (aborted) {
+      if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
+      throw error;
+    }
+    // iOS Safari/PWA can drop idle keep-alive sockets after app switching, rejecting with TypeError ("Load failed").
+    // Retry safe reads once when online; never auto-retry writes so a dropped response cannot duplicate mutations.
+    if (retryableRead && error instanceof TypeError && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      try {
+        res = await fetch(path, { ...init, headers, credentials: 'include' });
+      } catch (retryError) {
+        if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
+        throw networkError(retryError, true);
+      }
+    } else {
+      if (switchingBudget && cacheRevision === categoryTransactionCache.getRevision()) categoryTransactionCache.activateBudget(budgetBefore);
+      throw networkError(error, retryableRead);
+    }
   }
 
   const text = await res.text();

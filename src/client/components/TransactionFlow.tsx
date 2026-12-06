@@ -16,7 +16,7 @@ import { HIDDEN_VALUE, financialFormats, useFinancialValues } from '../lib/value
 import { fetchRecent, friendlyDate, invalidateRecent, localISODate, senderLabel, shiftDays } from '../lib/recent';
 import { Tile } from './Tile';
 import { LinkPayeeSheet } from './LinkPayeeSheet';
-import { DiscardChangesPrompt } from './Sheet';
+import { ConfirmDialog } from './Sheet';
 import { Button } from '@client/components/ui/button';
 import { Checkbox } from '@client/components/ui/checkbox';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -177,28 +177,39 @@ export function TransactionFlow({
   const [revealed, setRevealed] = useState(false);
   const hideEntry = Boolean(review) && valuesHidden && !revealed;
   const entry = financialFormats(hideEntry);
+  const initialReview = useMemo(() => {
+    if (!review) return null;
+    const amount = review.parsed?.amountBase ?? review.parsed?.amount;
+    const dir: 'expense' | 'income' = !amount ? (review.parsed?.direction || 'expense') : amount > 0 ? 'income' : 'expense';
+    const amountBase = review.parsed?.amountBase;
+    return {
+      direction: dir,
+      isTransfer: Boolean(review.parsed?.transferAccountId),
+      amt: amountBase !== null && amountBase !== undefined ? Math.abs(amountBase).toFixed(2) : '',
+      payeeName: review.parsed?.payee || review.subject || '',
+      categoryId: review.parsed?.categoryId || '',
+      accountId: review.parsed?.accountId || '',
+      toAccountId: review.parsed?.transferAccountId || '',
+      date: review.parsed?.date || review.received_at.slice(0, 10) || today,
+      notes: review.parsed?.notes || '',
+      remember: true,
+    };
+  }, [review, today]);
   const [step, setStep] = useState<Step>(review ? 'details' : 'amount');
   const [direction, setDirection] = useState<'expense' | 'income'>(() => {
-    if (review) {
-      const amount = review.parsed?.amountBase ?? review.parsed?.amount;
-      if (!amount) return review.parsed?.direction || 'expense';
-      return amount > 0 ? 'income' : 'expense';
-    }
+    if (initialReview) return initialReview.direction;
     return request.mode === 'add' && request.kind === 'income' ? 'income' : 'expense';
   });
   const [isTransfer, setIsTransfer] = useState(() =>
-    request.mode === 'review' ? Boolean(request.event.parsed?.transferAccountId) : request.kind === 'transfer',
+    initialReview ? initialReview.isTransfer : request.mode === 'add' && request.kind === 'transfer',
   );
-  const [amt, setAmt] = useState(() => {
-    const v = review?.parsed?.amountBase;
-    return v !== null && v !== undefined ? Math.abs(v).toFixed(2) : '';
-  });
-  const [payeeName, setPayeeName] = useState(() => review?.parsed?.payee || review?.subject || '');
-  const [categoryId, setCategoryId] = useState(() => review?.parsed?.categoryId || '');
+  const [amt, setAmt] = useState(() => initialReview?.amt ?? '');
+  const [payeeName, setPayeeName] = useState(() => initialReview?.payeeName ?? '');
+  const [categoryId, setCategoryId] = useState(() => initialReview?.categoryId ?? '');
   const [suggested, setSuggested] = useState(Boolean(review?.parsed?.categoryId));
   // For an email from an unrecognised card, leave the account blank rather than guessing.
-  const [accountId, setAccountId] = useState(() => (review ? review.parsed?.accountId || '' : defaultAccountId));
-  const [toAccountId, setToAccountId] = useState(() => review?.parsed?.transferAccountId || '');
+  const [accountId, setAccountId] = useState(() => (initialReview ? initialReview.accountId : defaultAccountId));
+  const [toAccountId, setToAccountId] = useState(() => initialReview?.toAccountId ?? '');
   const [remember, setRemember] = useState(true);
   const [rememberCategoryFor, setRememberCategoryFor] = useState<string | null>(null);
   const [savedCategoryLinks, setSavedCategoryLinks] = useState<Map<string, string>>(() => new Map());
@@ -206,8 +217,8 @@ export function TransactionFlow({
   const notesInputId = useId();
   const [linkOpen, setLinkOpen] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
-  const [date, setDate] = useState(() => review?.parsed?.date || review?.received_at.slice(0, 10) || today);
-  const [notes, setNotes] = useState(() => review?.parsed?.notes || '');
+  const [date, setDate] = useState(() => initialReview?.date ?? today);
+  const [notes, setNotes] = useState(() => initialReview?.notes ?? '');
   const [cleared, setCleared] = useState(true);
   const [query, setQuery] = useState('');
   const [catQuery, setCatQuery] = useState('');
@@ -221,17 +232,6 @@ export function TransactionFlow({
   const dialogRef = useRef<HTMLDivElement>(null);
   const payeeInputRef = useRef<HTMLInputElement>(null);
   const linkPayeeOpenerRef = useRef<HTMLButtonElement>(null);
-  const dirty = step !== 'done' && Boolean(amt || payeeName.trim() || query.trim() || notes.trim() || categoryId || toAccountId);
-
-  useOverlayHistory(open, () => {
-    if (busy) return false;
-    if (dirty) {
-      setConfirmDiscard(true);
-      return false;
-    }
-    setOpen(false);
-    return true;
-  });
 
   useEffect(() => {
     fetchRecent()
@@ -298,6 +298,38 @@ export function TransactionFlow({
     ? JSON.stringify([payeeName.trim().toLowerCase(), categoryId]) : null;
   const rememberCategory = Boolean(categoryLinkKey && !categoryAlreadyLinked && rememberCategoryFor === categoryLinkKey);
   useEffect(() => { setRememberCategoryFor(null); }, [categoryLinkKey]);
+
+  const dirty = step !== 'done' && (
+    initialReview
+      ? amt !== initialReview.amt ||
+        payeeName !== initialReview.payeeName ||
+        categoryId !== initialReview.categoryId ||
+        accountId !== initialReview.accountId ||
+        toAccountId !== initialReview.toAccountId ||
+        direction !== initialReview.direction ||
+        isTransfer !== initialReview.isTransfer ||
+        date !== initialReview.date ||
+        notes !== initialReview.notes ||
+        remember !== initialReview.remember ||
+        rememberCategory ||
+        Boolean(query.trim())
+      : Boolean(amt || payeeName.trim() || query.trim() || notes.trim() || categoryId || toAccountId)
+  );
+
+  useOverlayHistory(open, () => {
+    if (busy) return false;
+    if (dirty) {
+      setConfirmDiscard(true);
+      return false;
+    }
+    setOpen(false);
+    return true;
+  });
+
+  useOverlayHistory(open && confirmDiscard, () => {
+    setConfirmDiscard(false);
+    return true;
+  });
 
   // --- keypad ---
   // Mirrors `amt` so a key press can tell whether it was refused (and shake the amount) without waiting a render.
@@ -705,8 +737,7 @@ export function TransactionFlow({
       >
         <Dialog.Title className="sr-only">{dialogTitle}</Dialog.Title>
         <p role="status" aria-live="polite" aria-atomic="true" className="sr-only">{visibleStep === 'done' ? done?.title : ''}</p>
-        {confirmDiscard && <div className="p-4"><DiscardChangesPrompt onDiscard={() => setOpen(false)} onKeepEditing={() => setConfirmDiscard(false)} /></div>}
-        <div className="flex min-h-0 flex-1 flex-col" style={{ display: confirmDiscard ? 'none' : undefined }}>
+        <div className="flex min-h-0 flex-1 flex-col">
         {/* ---------- AMOUNT ---------- */}
         {visibleStep === 'privateReview' && (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -1421,6 +1452,18 @@ export function TransactionFlow({
       }}
     >
       {panel}
+      <ConfirmDialog
+        open={confirmDiscard}
+        onOpenChange={setConfirmDiscard}
+        title="Discard changes?"
+        description="Your changes haven’t been saved."
+        cancelLabel="Keep editing"
+        confirmLabel="Discard"
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          setOpen(false);
+        }}
+      />
     </Dialog.Root>
   );
 }
