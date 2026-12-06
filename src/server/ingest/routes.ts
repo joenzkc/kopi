@@ -7,7 +7,6 @@ import {
   checkRateLimit,
   getClientIp,
   requireApiKeyOrSession,
-  requireSession,
   verifyApiKey,
   verifyWebhookSignature,
 } from '../auth/service';
@@ -179,7 +178,7 @@ ingestRoutes.post('/transactions/ingest', requireApiKeyOrSession('ingest:write')
 
 export const inboxRoutes = new Hono();
 
-inboxRoutes.get('/summary', requireSession, (c) => {
+inboxRoutes.get('/summary', requireApiKeyOrSession(['inbox:read', 'inbox:write']), (c) => {
   const last = db
     .query<{ received_at: string; sender: string; parsed_json: string | null }, []>(
       'SELECT received_at, sender, parsed_json FROM email_events ORDER BY received_at DESC LIMIT 1',
@@ -219,7 +218,7 @@ inboxRoutes.get('/summary', requireSession, (c) => {
   });
 });
 
-inboxRoutes.get('/', requireSession, (c) => {
+inboxRoutes.get('/', requireApiKeyOrSession(['inbox:read', 'inbox:write']), (c) => {
   const statusFilter = c.req.query('status');
   const rows = statusFilter
     ? db
@@ -258,7 +257,7 @@ inboxRoutes.get('/', requireSession, (c) => {
   return c.json({ events, pendingCount });
 });
 
-inboxRoutes.post('/test-parse', requireSession, async (c) => {
+inboxRoutes.post('/test-parse', requireApiKeyOrSession('inbox:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const schema = z.object({
     from: z.string().default(''),
@@ -299,7 +298,7 @@ const withEmailLock: MiddlewareHandler = async (c, next) => {
   }
 };
 
-inboxRoutes.post('/:id/bill-match', requireSession, withEmailLock, async (c) => {
+inboxRoutes.post('/:id/bill-match', requireApiKeyOrSession('inbox:write'), withEmailLock, async (c) => {
   const id = c.req.param('id');
   const input = z.object({
     action: z.enum(['link', 'reject', 'restore']),
@@ -354,7 +353,7 @@ inboxRoutes.post('/:id/bill-match', requireSession, withEmailLock, async (c) => 
   return c.json({ ok: true });
 });
 
-inboxRoutes.post('/:id/approve', requireSession, withEmailLock, async (c) => {
+inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmailLock, async (c) => {
   const id = c.req.param('id');
   const ev = db
     .query<{ id: string; source: string; message_id: string; parsed_json: string | null; status: string; actual_tx_id: string | null }, [string]>(
@@ -483,7 +482,7 @@ inboxRoutes.post('/:id/approve', requireSession, withEmailLock, async (c) => {
 });
 
 /** Re-reads every email still waiting for review (e.g. after the parser or your links improve). */
-inboxRoutes.post('/reparse', requireSession, (c) => {
+inboxRoutes.post('/reparse', requireApiKeyOrSession('inbox:write'), (c) => {
   const res = db
     .query("UPDATE email_events SET status = 'queued', error = NULL WHERE status IN ('pending_review', 'failed')")
     .run();
@@ -493,7 +492,7 @@ inboxRoutes.post('/reparse', requireSession, (c) => {
   return c.json({ ok: true, requeued: res.changes });
 });
 
-inboxRoutes.post('/:id/dismiss', requireSession, withEmailLock, (c) => {
+inboxRoutes.post('/:id/dismiss', requireApiKeyOrSession('inbox:write'), withEmailLock, (c) => {
   db.query("UPDATE email_events SET status = 'dismissed', processed_at = ? WHERE id = ? AND status IN ('pending_review', 'failed')").run(
     new Date().toISOString(),
     c.req.param('id'),
@@ -501,7 +500,7 @@ inboxRoutes.post('/:id/dismiss', requireSession, withEmailLock, (c) => {
   return c.json({ ok: true });
 });
 
-inboxRoutes.post('/:id/restore', requireSession, withEmailLock, (c) => {
+inboxRoutes.post('/:id/restore', requireApiKeyOrSession('inbox:write'), withEmailLock, (c) => {
   const id = c.req.param('id');
   const row = db.query<{ status: string; parsed_json: string | null; error: string | null }, [string]>(
     'SELECT status, parsed_json, error FROM email_events WHERE id = ?',
@@ -519,7 +518,7 @@ inboxRoutes.post('/:id/restore', requireSession, withEmailLock, (c) => {
 
 export const emailRulesRoutes = new Hono();
 
-emailRulesRoutes.get('/', requireSession, (c) => {
+emailRulesRoutes.get('/', requireApiKeyOrSession(['inbox:read', 'inbox:write']), (c) => {
   const rows = db
     .query<
       Omit<EmailRuleRecord, 'auto_import' | 'enabled'> & { auto_import: number; enabled: number },
@@ -536,7 +535,7 @@ emailRulesRoutes.get('/', requireSession, (c) => {
   });
 });
 
-emailRulesRoutes.post('/', requireSession, async (c) => {
+emailRulesRoutes.post('/', requireApiKeyOrSession('inbox:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = emailRuleInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -564,7 +563,7 @@ emailRulesRoutes.post('/', requireSession, async (c) => {
   return c.json({ id, ok: true }, 201);
 });
 
-emailRulesRoutes.patch('/:id', requireSession, async (c) => {
+emailRulesRoutes.patch('/:id', requireApiKeyOrSession('inbox:write'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => null);
   const parsed = emailRuleInputSchema.partial().safeParse(body);
@@ -623,7 +622,7 @@ emailRulesRoutes.patch('/:id', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-emailRulesRoutes.delete('/:id', requireSession, (c) => {
+emailRulesRoutes.delete('/:id', requireApiKeyOrSession('inbox:write'), (c) => {
   db.query('DELETE FROM email_rules WHERE id = ?').run(c.req.param('id'));
   return c.json({ ok: true });
 });

@@ -139,7 +139,32 @@ export function getSessionUser(c: Context): (AuthUser & { sessionId: string }) |
   return { id: row.user_id, username: row.username, sessionId: row.session_id };
 }
 
-export function verifyApiKey(rawKey: string, requiredScope?: string): { id: string; name: string; scopes: string[] } | null {
+export const API_KEY_SCOPES = [
+  'budget:read',
+  'budget:write',
+  'portfolio:read',
+  'portfolio:write',
+  'schedules:read',
+  'schedules:write',
+  'inbox:read',
+  'inbox:write',
+  'ingest:write',
+  '*',
+] as const;
+
+export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
+export function hasRequiredScope(granted: readonly string[], required?: string | readonly string[]): boolean {
+  if (!required) return true;
+  if (granted.includes('*')) return true;
+  const accepted = typeof required === 'string' ? [required] : required;
+  return accepted.some((scope) => granted.includes(scope));
+}
+
+export function verifyApiKey(
+  rawKey: string,
+  requiredScope?: string | readonly string[],
+): { id: string; name: string; scopes: string[] } | null {
   const trimmed = rawKey.trim();
   if (!trimmed) return null;
   const hash = sha256(trimmed);
@@ -151,7 +176,7 @@ export function verifyApiKey(rawKey: string, requiredScope?: string): { id: stri
 
   if (!row || row.revoked_at) return null;
   const scopes: string[] = JSON.parse(row.scopes || '[]');
-  if (requiredScope && !scopes.includes(requiredScope) && !scopes.includes('*')) {
+  if (!hasRequiredScope(scopes, requiredScope)) {
     return null;
   }
   db.query('UPDATE api_keys SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row.id);
@@ -176,7 +201,7 @@ export const requireSession: MiddlewareHandler = async (c, next) => {
   await next();
 };
 
-export function requireApiKeyOrSession(scope: string): MiddlewareHandler {
+export function requireApiKeyOrSession(scope: string | readonly string[]): MiddlewareHandler {
   return async (c, next) => {
     const authHeader = c.req.header('authorization') || '';
     const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';

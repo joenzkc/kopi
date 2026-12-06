@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { db, getAccountOrder, saveAccountOrder } from '../db';
-import { requireSession } from '../auth/service';
+import { requireApiKeyOrSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { fingerprintFor, refLabel } from '../ingest/extract';
 import { deleteLink, getAutoImportAccounts, listLinks, setAutoImport, upsertLink } from '../ingest/links';
@@ -12,7 +12,7 @@ export const accountRoutes = new Hono();
 
 /** All accounts, closed ones included, with balances and how many portfolio holdings sync into each. Accounts with
  *  synced holdings also carry their live value (`linkedPortfolioValue`, major units), the same figure Home shows. */
-accountRoutes.get('/', requireSession, async (c) => {
+accountRoutes.get('/', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   try {
     const [accounts, groups, portfolio] = await Promise.all([
       actual.getAccounts(true),
@@ -64,7 +64,7 @@ accountRoutes.get('/', requireSession, async (c) => {
   }
 });
 
-accountRoutes.post('/', requireSession, async (c) => {
+accountRoutes.post('/', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z
     .object({
@@ -96,7 +96,7 @@ accountRoutes.post('/', requireSession, async (c) => {
   return c.json({ ok: true, id }, 201);
 });
 
-accountRoutes.put('/order', requireSession, async (c) => {
+accountRoutes.put('/order', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z
     .object({
@@ -109,7 +109,7 @@ accountRoutes.put('/order', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-accountRoutes.patch('/:id', requireSession, async (c) => {
+accountRoutes.patch('/:id', requireApiKeyOrSession('budget:write'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => null);
   const parsed = z
@@ -133,7 +133,7 @@ accountRoutes.patch('/:id', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-accountRoutes.post('/:id/close', requireSession, async (c) => {
+accountRoutes.post('/:id/close', requireApiKeyOrSession('budget:write'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => ({}));
   const parsed = z
@@ -169,7 +169,7 @@ accountRoutes.post('/:id/close', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-accountRoutes.post('/:id/reopen', requireSession, async (c) => {
+accountRoutes.post('/:id/reopen', requireApiKeyOrSession('budget:write'), async (c) => {
   const id = c.req.param('id');
   await actual.reopenAccount(id);
   return c.json({ ok: true });
@@ -179,7 +179,7 @@ accountRoutes.post('/:id/reopen', requireSession, async (c) => {
 
 const groupNameSchema = z.object({ name: z.string().trim().min(1).max(60) });
 
-accountRoutes.post('/groups', requireSession, async (c) => {
+accountRoutes.post('/groups', requireApiKeyOrSession('budget:write'), async (c) => {
   const parsed = groupNameSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Give the group a name' }, 400);
   const groups = await actual.getAccountGroups();
@@ -190,21 +190,21 @@ accountRoutes.post('/groups', requireSession, async (c) => {
   return c.json({ ok: true, id }, 201);
 });
 
-accountRoutes.patch('/groups/:groupId', requireSession, async (c) => {
+accountRoutes.patch('/groups/:groupId', requireApiKeyOrSession('budget:write'), async (c) => {
   const parsed = groupNameSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: 'Give the group a name' }, 400);
   await actual.renameAccountGroup(c.req.param('groupId'), parsed.data.name);
   return c.json({ ok: true });
 });
 
-accountRoutes.delete('/groups/:groupId', requireSession, async (c) => {
+accountRoutes.delete('/groups/:groupId', requireApiKeyOrSession('budget:write'), async (c) => {
   await actual.deleteAccountGroup(c.req.param('groupId'));
   return c.json({ ok: true });
 });
 
 // --- Card / account links used by email import ---
 
-accountRoutes.patch('/:id/prefs', requireSession, async (c) => {
+accountRoutes.patch('/:id/prefs', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z.object({ autoImport: z.boolean() }).safeParse(body);
   if (!parsed.success) return c.json({ error: 'Invalid preferences' }, 400);
@@ -213,7 +213,7 @@ accountRoutes.patch('/:id/prefs', requireSession, async (c) => {
 });
 
 /** Manually link a card/account by its last 4 digits before any email has arrived. */
-accountRoutes.post('/:id/links', requireSession, async (c) => {
+accountRoutes.post('/:id/links', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z
     .object({
@@ -229,7 +229,7 @@ accountRoutes.post('/:id/links', requireSession, async (c) => {
   return c.json({ ok: true, fingerprint }, 201);
 });
 
-accountRoutes.delete('/links/:fingerprint', requireSession, (c) => {
+accountRoutes.delete('/links/:fingerprint', requireApiKeyOrSession('budget:write'), (c) => {
   const ok = deleteLink(decodeURIComponent(c.req.param('fingerprint')));
   return ok ? c.json({ ok: true }) : c.json({ error: 'Link not found' }, 404);
 });

@@ -114,7 +114,7 @@ export async function getEnrichedSchedules(): Promise<EnrichedSchedule[]> {
   return enriched;
 }
 
-scheduleRoutes.get('/', requireApiKeyOrSession('schedules:write'), async (c) => {
+scheduleRoutes.get('/', requireApiKeyOrSession(['schedules:read', 'schedules:write']), async (c) => {
   const schedules = await getEnrichedSchedules();
   let monthlyOutflowCents = 0;
   let monthlyInflowCents = 0;

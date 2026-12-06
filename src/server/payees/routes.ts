@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { requireSession } from '../auth/service';
+import { requireApiKeyOrSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { linkImportedPayee } from '../actual/payeeRules';
 import { previewPayeeHistory } from './history';
@@ -21,7 +21,7 @@ const linkSchema = z.object({
   .refine((d) => d.match !== 'contains' || Boolean(d.containsText), { message: 'Enter at least 2 characters to match on' })
   .refine((d) => !d.mergePayeeId, { message: 'Refresh Kopi to review matching previous transactions before saving.' });
 
-payeeRoutes.post('/link/preview', requireSession, async (c) => {
+payeeRoutes.post('/link/preview', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const parsed = linkSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Invalid request' }, 400);
   const d = parsed.data;
@@ -34,7 +34,7 @@ payeeRoutes.post('/link/preview', requireSession, async (c) => {
 });
 
 /** Save the future-import rule, then optionally update only the reviewed matching transactions. */
-payeeRoutes.post('/link', requireSession, async (c) => {
+payeeRoutes.post('/link', requireApiKeyOrSession('budget:write'), async (c) => {
   const parsed = linkSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Invalid request' }, 400);
   const d = parsed.data;

@@ -11,7 +11,7 @@ import {
   rsuTrancheUpdateSchema,
   rsuTransferSchema,
 } from '../../shared/types';
-import { requireApiKeyOrSession, requireSession } from '../auth/service';
+import { requireApiKeyOrSession } from '../auth/service';
 import { getEnrichedPortfolio, searchAssets } from './prices';
 import * as actual from '../actual/client';
 import type { HoldingRecord, PriceHistoryRange } from '../../shared/types';
@@ -21,13 +21,13 @@ import { RsuTransferError, transferVestedRsus } from './rsuTransfer';
 
 export const portfolioRoutes = new Hono();
 
-portfolioRoutes.get('/', requireApiKeyOrSession('portfolio:read'), async (c) => {
+portfolioRoutes.get('/', requireApiKeyOrSession(['portfolio:read', 'portfolio:write']), async (c) => {
   const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
   const portfolio = await getEnrichedPortfolio(refresh);
   return c.json(portfolio);
 });
 
-portfolioRoutes.get('/search', requireSession, async (c) => {
+portfolioRoutes.get('/search', requireApiKeyOrSession(['portfolio:read', 'portfolio:write']), async (c) => {
   const q = c.req.query('q') || '';
   const typeParam = c.req.query('type') || 'all';
   const type =
@@ -36,7 +36,7 @@ portfolioRoutes.get('/search', requireSession, async (c) => {
   return c.json({ results: hits });
 });
 
-portfolioRoutes.get('/holdings/:id/history', requireApiKeyOrSession('portfolio:read'), async (c) => {
+portfolioRoutes.get('/holdings/:id/history', requireApiKeyOrSession(['portfolio:read', 'portfolio:write']), async (c) => {
   const range = c.req.query('range') || '1M';
   if (!['1D', '1W', '1M', '1Y'].includes(range)) return c.json({ error: 'Choose a supported chart period.' }, 400);
   const holding = db.query<HoldingRecord, [string]>('SELECT * FROM holdings WHERE id = ?').get(c.req.param('id'));
@@ -46,7 +46,7 @@ portfolioRoutes.get('/holdings/:id/history', requireApiKeyOrSession('portfolio:r
   catch { return c.json({ error: 'Price history is unavailable. Your holdings are still shown below.' }, 502); }
 });
 
-portfolioRoutes.post('/holdings/purchase', requireSession, async (c) => {
+portfolioRoutes.post('/holdings/purchase', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const parsed = holdingPurchaseSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Check the purchase details.' }, 400);
   try { return c.json(recordPurchase(parsed.data)); }
@@ -56,7 +56,7 @@ portfolioRoutes.post('/holdings/purchase', requireSession, async (c) => {
   }
 });
 
-portfolioRoutes.post('/holdings', requireSession, async (c) => {
+portfolioRoutes.post('/holdings', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = holdingInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -94,7 +94,7 @@ portfolioRoutes.post('/holdings', requireSession, async (c) => {
   return c.json({ id, ok: true }, 201);
 });
 
-portfolioRoutes.patch('/holdings/:id', requireSession, async (c) => {
+portfolioRoutes.patch('/holdings/:id', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => null);
   const parsed = holdingUpdateSchema.safeParse(body);
@@ -174,14 +174,14 @@ portfolioRoutes.patch('/holdings/:id', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-portfolioRoutes.delete('/holdings/:id', requireSession, (c) => {
+portfolioRoutes.delete('/holdings/:id', requireApiKeyOrSession('portfolio:write'), (c) => {
   db.query('DELETE FROM holdings WHERE id = ?').run(c.req.param('id'));
   return c.json({ ok: true });
 });
 
 // --- RSU Grants & Vesting Tranches ---
 
-portfolioRoutes.post('/rsus', requireSession, async (c) => {
+portfolioRoutes.post('/rsus', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = rsuGrantInputSchema.safeParse(body);
   if (!parsed.success) {
@@ -236,7 +236,7 @@ portfolioRoutes.post('/rsus', requireSession, async (c) => {
   return c.json({ id: grantId, ok: true }, 201);
 });
 
-portfolioRoutes.patch('/rsus/:id', requireSession, async (c) => {
+portfolioRoutes.patch('/rsus/:id', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => null);
   const parsed = rsuGrantUpdateSchema.safeParse(body);
@@ -329,12 +329,12 @@ portfolioRoutes.patch('/rsus/:id', requireSession, async (c) => {
   return c.json({ ok: true });
 });
 
-portfolioRoutes.delete('/rsus/:id', requireSession, (c) => {
+portfolioRoutes.delete('/rsus/:id', requireApiKeyOrSession('portfolio:write'), (c) => {
   db.query('DELETE FROM rsu_grants WHERE id = ?').run(c.req.param('id'));
   return c.json({ ok: true });
 });
 
-portfolioRoutes.post('/rsus/:grantId/tranches', requireSession, async (c) => {
+portfolioRoutes.post('/rsus/:grantId/tranches', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const grantId = c.req.param('grantId');
   const grant = db.query<{ id: string }, [string]>('SELECT id FROM rsu_grants WHERE id = ?').get(grantId);
   if (!grant) return c.json({ error: 'RSU grant not found' }, 404);
@@ -365,7 +365,7 @@ portfolioRoutes.post('/rsus/:grantId/tranches', requireSession, async (c) => {
   return c.json({ id: trancheId, ok: true }, 201);
 });
 
-portfolioRoutes.patch('/rsus/:grantId/tranches/:trancheId', requireSession, async (c) => {
+portfolioRoutes.patch('/rsus/:grantId/tranches/:trancheId', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const grantId = c.req.param('grantId');
   const trancheId = c.req.param('trancheId');
   const existing = db
@@ -427,7 +427,7 @@ portfolioRoutes.patch('/rsus/:grantId/tranches/:trancheId', requireSession, asyn
   return c.json({ ok: true });
 });
 
-portfolioRoutes.post('/rsus/:grantId/transfer', requireSession, async (c) => {
+portfolioRoutes.post('/rsus/:grantId/transfer', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const grantId = c.req.param('grantId');
   const body = await c.req.json().catch(() => null);
   const parsed = rsuTransferSchema.safeParse(body);
@@ -442,7 +442,7 @@ portfolioRoutes.post('/rsus/:grantId/transfer', requireSession, async (c) => {
   }
 });
 
-portfolioRoutes.delete('/rsus/:grantId/tranches/:trancheId', requireSession, (c) => {
+portfolioRoutes.delete('/rsus/:grantId/tranches/:trancheId', requireApiKeyOrSession('portfolio:write'), (c) => {
   const grantId = c.req.param('grantId');
   const trancheId = c.req.param('trancheId');
   db.query('DELETE FROM rsu_tranches WHERE id = ? AND grant_id = ?').run(trancheId, grantId);
@@ -450,7 +450,7 @@ portfolioRoutes.delete('/rsus/:grantId/tranches/:trancheId', requireSession, (c)
   return c.json({ ok: true });
 });
 
-portfolioRoutes.post('/sync-actual', requireSession, async (c) => {
+portfolioRoutes.post('/sync-actual', requireApiKeyOrSession('portfolio:write'), async (c) => {
   const portfolio = await getEnrichedPortfolio(true);
   const byAccount = new Map<string, number>();
 

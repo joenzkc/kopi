@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { db, getAccountOrder, getAccountTxOrder, getSetting, saveAccountTxOrder, setSetting } from '../db';
-import { requireSession } from '../auth/service';
+import { requireApiKeyOrSession, requireSession } from '../auth/service';
 import * as actual from '../actual/client';
 import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
 import { localISODate } from '../dates';
@@ -37,7 +37,7 @@ function recordDailySnapshot(baseCurrency: string, investments: number, actualCa
   ).run(today, baseCurrency, investments, actualCash, netWorth, new Date().toISOString());
 }
 
-overviewRoutes.get('/overview', requireSession, async (c) => {
+overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
   const baseCurrency = (getSetting('base_currency') || 'SGD').toUpperCase();
 
@@ -151,7 +151,7 @@ overviewRoutes.get('/overview', requireSession, async (c) => {
   return c.json(payload);
 });
 
-overviewRoutes.get('/actual/meta', requireSession, async (c) => {
+overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   try {
     const [budgets, resolved, accounts, categories, categoryGroups, payees] = await Promise.all([
       actual.getBudgets(),
@@ -214,7 +214,7 @@ function enrichTransaction(
 
 /** One budget category's transactions for a month (any month, not just the recent window).
  *  Split transactions contribute only the parts in this category. */
-overviewRoutes.get('/budget/:month/categories/:categoryId/transactions', requireSession, async (c) => {
+overviewRoutes.get('/budget/:month/categories/:categoryId/transactions', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const month = c.req.param('month');
   const categoryId = c.req.param('categoryId');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return c.json({ error: 'Month must look like 2026-11' }, 400);
@@ -262,7 +262,7 @@ overviewRoutes.get('/budget/:month/categories/:categoryId/transactions', require
 
 /** One account's transactions from `since` through today, newest first (the Account page's history).
  *  Split transactions appear once, as the parent with its full amount. */
-overviewRoutes.get('/accounts/:accountId/transactions', requireSession, async (c) => {
+overviewRoutes.get('/accounts/:accountId/transactions', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const accountId = c.req.param('accountId');
   const since = c.req.query('since') || '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return c.json({ error: 'since must look like 2026-11-01' }, 400);
@@ -302,7 +302,7 @@ overviewRoutes.get('/accounts/:accountId/transactions', requireSession, async (c
   }
 });
 
-overviewRoutes.put('/accounts/:accountId/transactions/order', requireSession, async (c) => {
+overviewRoutes.put('/accounts/:accountId/transactions/order', requireApiKeyOrSession('budget:write'), async (c) => {
   const accountId = c.req.param('accountId');
   const body = await c.req.json().catch(() => null);
   const parsed = z
@@ -317,7 +317,7 @@ overviewRoutes.put('/accounts/:accountId/transactions/order', requireSession, as
   return c.json({ ok: true });
 });
 
-overviewRoutes.get('/transactions/recent', requireSession, async (c) => {
+overviewRoutes.get('/transactions/recent', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const days = Math.min(90, Math.max(7, Number(c.req.query('days') || 30)));
   const now = new Date();
   const since = localISODate(-days, now);
@@ -347,7 +347,7 @@ overviewRoutes.get('/transactions/recent', requireSession, async (c) => {
   return c.json({ transactions: merged });
 });
 
-overviewRoutes.post('/transactions', requireSession, async (c) => {
+overviewRoutes.post('/transactions', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const schema = z
     .object({
@@ -409,7 +409,7 @@ const transactionEditSchema = z.object({
   changes: transactionChangesSchema,
 });
 
-overviewRoutes.patch('/transactions/:id', requireSession, async (c) => {
+overviewRoutes.patch('/transactions/:id', requireApiKeyOrSession('budget:write'), async (c) => {
   const parsed = transactionEditSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || 'Invalid transaction edit' }, 400);
@@ -462,7 +462,7 @@ const transactionDeleteSchema = z.object({
   date: z.string().date(),
 });
 
-overviewRoutes.delete('/transactions/:id', requireSession, async (c) => {
+overviewRoutes.delete('/transactions/:id', requireApiKeyOrSession('budget:write'), async (c) => {
   const parsed = transactionDeleteSchema.safeParse(c.req.query());
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || 'Invalid transaction delete' }, 400);
@@ -622,7 +622,7 @@ function shiftMonthKey(month: string, delta: number): string {
 
 /** Expense categories' budgeted/spent for the `count` months ending at `month`, oldest first (Budget page history).
  *  Months Actual doesn't have are left out. */
-overviewRoutes.get('/budget/history', requireSession, async (c) => {
+overviewRoutes.get('/budget/history', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const end = c.req.query('month') || currentMonth();
   if (!/^\d{4}-\d{2}$/.test(end)) return c.json({ error: 'month must be YYYY-MM' }, 400);
   const count = Math.min(12, Math.max(1, Number(c.req.query('count')) || 6));
@@ -648,7 +648,7 @@ overviewRoutes.get('/budget/history', requireSession, async (c) => {
   }
 });
 
-overviewRoutes.get('/budget', requireSession, async (c) => {
+overviewRoutes.get('/budget', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const requested = c.req.query('month');
   if (requested && !/^\d{4}-\d{2}$/.test(requested)) {
     return c.json({ error: 'month must be YYYY-MM' }, 400);
@@ -682,7 +682,7 @@ async function expenseCategoriesForMonth(month: string) {
   return map;
 }
 
-overviewRoutes.patch('/budget/:month/categories/:categoryId', requireSession, async (c) => {
+overviewRoutes.patch('/budget/:month/categories/:categoryId', requireApiKeyOrSession('budget:write'), async (c) => {
   const month = c.req.param('month');
   const categoryId = c.req.param('categoryId');
   if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400);
@@ -720,7 +720,7 @@ const batchBudgetSchema = z.object({
 });
 
 /** Saves multiple category budget amounts for a month in one request (used by Plan month / Copy last month). */
-overviewRoutes.post('/budget/:month/batch', requireSession, async (c) => {
+overviewRoutes.post('/budget/:month/batch', requireApiKeyOrSession('budget:write'), async (c) => {
   const month = c.req.param('month');
   if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400);
 
@@ -765,7 +765,7 @@ overviewRoutes.post('/budget/:month/batch', requireSession, async (c) => {
  * Done as two awaited budget writes rather than actual-http-api's categorytransfers endpoint,
  * which doesn't await its writes and so can report success before (or despite) a failure.
  */
-overviewRoutes.post('/budget/:month/move', requireSession, async (c) => {
+overviewRoutes.post('/budget/:month/move', requireApiKeyOrSession('budget:write'), async (c) => {
   const month = c.req.param('month');
   if (!MONTH_RE.test(month)) return c.json({ error: 'month must be YYYY-MM' }, 400);
 
@@ -821,7 +821,7 @@ async function expenseGroups() {
   return groups.filter((g) => !g.is_income && !g.hidden);
 }
 
-overviewRoutes.post('/budget/categories', requireSession, async (c) => {
+overviewRoutes.post('/budget/categories', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z.object({ name: budgetNameSchema, groupId: z.string().min(1, 'Pick a group') }).safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Invalid category' }, 400);
@@ -840,7 +840,7 @@ overviewRoutes.post('/budget/categories', requireSession, async (c) => {
   }
 });
 
-overviewRoutes.patch('/budget/categories/:categoryId', requireSession, async (c) => {
+overviewRoutes.patch('/budget/categories/:categoryId', requireApiKeyOrSession('budget:write'), async (c) => {
   const categoryId = c.req.param('categoryId');
   const body = await c.req.json().catch(() => null);
   const parsed = z.object({ name: budgetNameSchema }).safeParse(body);
@@ -861,7 +861,7 @@ overviewRoutes.patch('/budget/categories/:categoryId', requireSession, async (c)
   }
 });
 
-overviewRoutes.post('/budget/category-groups', requireSession, async (c) => {
+overviewRoutes.post('/budget/category-groups', requireApiKeyOrSession('budget:write'), async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = z.object({ name: budgetNameSchema }).safeParse(body);
   if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message || 'Invalid group' }, 400);
@@ -877,7 +877,7 @@ overviewRoutes.post('/budget/category-groups', requireSession, async (c) => {
   }
 });
 
-overviewRoutes.patch('/budget/category-groups/:groupId', requireSession, async (c) => {
+overviewRoutes.patch('/budget/category-groups/:groupId', requireApiKeyOrSession('budget:write'), async (c) => {
   const groupId = c.req.param('groupId');
   const body = await c.req.json().catch(() => null);
   const parsed = z.object({ name: budgetNameSchema }).safeParse(body);

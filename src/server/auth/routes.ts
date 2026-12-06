@@ -10,6 +10,7 @@ import {
 import type { RegistrationResponseJSON, AuthenticationResponseJSON, AuthenticatorTransportFuture } from '@simplewebauthn/server';
 import { db } from '../db';
 import {
+  API_KEY_SCOPES,
   checkRateLimit,
   clearSession,
   createSession,
@@ -397,7 +398,7 @@ authRoutes.post('/api-keys', requireSession, async (c) => {
   const body = await c.req.json().catch(() => null);
   const schema = z.object({
     name: z.string().trim().min(1).max(80),
-    scopes: z.array(z.enum(['ingest:write', 'portfolio:read', 'schedules:write', '*'])).min(1),
+    scopes: z.array(z.enum(API_KEY_SCOPES)).min(1),
   });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
