@@ -13,6 +13,7 @@ import type { ActualAccount, ActualPayee, EnrichedSchedule, RecurConfig } from '
 import { apiFetch, formatDueBadge } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { friendlyDate, localISODate } from '../lib/recent';
+import { normalizePayeeName, uniquePayees } from '../lib/payees';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { ConfirmDialog, Sheet } from '../components/Sheet';
 import { SwipeRow } from '../components/SwipeRow';
@@ -207,7 +208,7 @@ export function SchedulesPage({
     setSaving(true);
     try {
       const signedAmount = direction === 'expense' ? -Math.abs(amtNum) : Math.abs(amtNum);
-      const matchedPayee = payees.find((p) => p.name.toLowerCase() === payeeName.trim().toLowerCase());
+      const matchedPayee = uniquePayees(payees).find((p) => normalizePayeeName(p.name) === normalizePayeeName(payeeName));
       const payload = {
         name: name.trim() || payeeName.trim() || 'Bill',
         account: accountId,

@@ -676,10 +676,6 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
         {groupCards}
         {addGroupButton}
         {incomeSection}
-
-        <p className="text-center text-caption" style={{ color: 'var(--text-muted)' }}>
-          Tap Plan to budget the whole month at once, or tap any category to adjust it. Changes save to Actual.
-        </p>
       </div>
 
       {editing && (

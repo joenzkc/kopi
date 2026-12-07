@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import type { ActualPayee, PayeeHistoryPreview } from '@shared/types';
 import { apiFetch } from '../lib/api';
+import { filterPayees, hasExactPayee, normalizePayeeName } from '../lib/payees';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { Sheet } from './Sheet';
 import { Tile } from './Tile';
@@ -92,13 +93,14 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, baseCurrency, onLin
   }, [open, settingsOpen, containsError, containsFocusRequests, containsErrorId]);
 
   const candidates = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return payees
-      .filter((p) => !p.transfer_acct && p.name.toLowerCase() !== raw.toLowerCase())
-      .filter((p) => !q || p.name.toLowerCase().includes(q))
-      .slice(0, 8);
+    const rawKey = normalizePayeeName(raw);
+    return filterPayees(
+      payees.filter((p) => normalizePayeeName(p.name) !== rawKey),
+      query,
+      8,
+    );
   }, [payees, query, raw]);
-  const exact = payees.some((p) => p.name.toLowerCase() === query.trim().toLowerCase());
+  const exact = hasExactPayee(payees, query);
   const target = payees.find((p) => p.id === targetId);
   const targetLabel = target?.name || newName;
   const previewKey = targetLabel && (match === 'exact' || containsText.trim().length >= 2)

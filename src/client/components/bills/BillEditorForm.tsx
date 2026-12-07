@@ -6,6 +6,7 @@ import { Card } from '@client/components/ui/card';
 import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
+import { PayeeSelect } from '@client/components/ui/payee-select';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
@@ -227,21 +228,18 @@ export function BillEditorForm({
             )}
           </div>
           <div className="min-w-0">
-            <Label htmlFor="bill-payee" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
+            <Label id="bill-payee-label" htmlFor="bill-payee" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Payee
             </Label>
-            <Input
+            <PayeeSelect
               id="bill-payee"
-              list="bill-payees-list"
+              disabled={saving}
+              aria-labelledby="bill-payee-label"
               value={payeeName}
-              onChange={(e) => onPayeeNameChange(e.target.value)}
-              placeholder="Type or pick payee"
+              onValueChange={onPayeeNameChange}
+              payees={payees}
+              placeholder="Select payee…"
             />
-            <datalist id="bill-payees-list">
-              {payees.map((p) => (
-                <option key={p.id} value={p.name} />
-              ))}
-            </datalist>
           </div>
         </div>
 

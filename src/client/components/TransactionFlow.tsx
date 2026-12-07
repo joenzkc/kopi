@@ -14,6 +14,7 @@ import { useMediaQuery } from '../lib/useMediaQuery';
 import { useOverlayHistory } from '../lib/overlayHistory';
 import { HIDDEN_VALUE, financialFormats, useFinancialValues } from '../lib/valueVisibility';
 import { fetchRecent, friendlyDate, invalidateRecent, localISODate, senderLabel, shiftDays } from '../lib/recent';
+import { filterPayees, hasExactPayee, normalizePayeeName, uniquePayees } from '../lib/payees';
 import { Tile } from './Tile';
 import { LinkPayeeSheet } from './LinkPayeeSheet';
 import { ConfirmDialog } from './Sheet';
@@ -289,9 +290,10 @@ export function TransactionFlow({
   const sym = currencySymbol(baseCurrency);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name || 'Account';
   const catMap = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  const dedupedPayees = useMemo(() => uniquePayees(payees), [payees]);
   const catName = categoryId ? catMap.get(categoryId)?.name || 'Category' : 'Uncategorized';
   const payeeKey = payeeName.trim().toLowerCase();
-  const linkedCategoryId = savedCategoryLinks.get(payeeKey) || payees.find((p) => !p.transfer_acct && p.name.toLowerCase() === payeeKey)?.defaultCategoryId;
+  const linkedCategoryId = savedCategoryLinks.get(payeeKey) || dedupedPayees.find((p) => normalizePayeeName(p.name) === payeeKey)?.defaultCategoryId;
   const linkedCategory = linkedCategoryId ? catMap.get(linkedCategoryId) : null;
   const categoryAlreadyLinked = Boolean(linkedCategory && linkedCategoryId === categoryId);
   const categoryLinkKey = !isTransfer && categoryId && payeeName.trim()
@@ -403,42 +405,40 @@ export function TransactionFlow({
   // --- payee suggestions ---
   const lastCategoryFor = useCallback(
     (name: string): string => {
-      const p = payees.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const normalized = normalizePayeeName(name);
+      const p = dedupedPayees.find((x) => normalizePayeeName(x.name) === normalized);
       if (p?.category && catMap.has(p.category)) return p.category;
-      const hit = recent.find((t) => !t.isTransfer && t.payeeName.toLowerCase() === name.toLowerCase() && t.category);
+      const hit = recent.find((t) => !t.isTransfer && normalizePayeeName(t.payeeName) === normalized && t.category);
       if (hit?.category) return hit.category;
       return '';
     },
-    [recent, payees, catMap],
+    [recent, dedupedPayees, catMap],
   );
 
   const payeeOptions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
       const seen = new Set<string>();
-      const out: Array<{ name: string; sub: string; colorKey: string | null }> = [];
+      const out: Array<{ key: string; name: string; sub: string; colorKey: string | null }> = [];
       for (const t of recent) {
         if (t.isTransfer) continue;
         if (kind === 'income' ? t.amount <= 0 : t.amount >= 0) continue;
-        const key = t.payeeName.toLowerCase();
-        if (seen.has(key) || t.payeeName === 'Unknown') continue;
+        const key = normalizePayeeName(t.payeeName);
+        if (!key || seen.has(key) || t.payeeName === 'Unknown') continue;
         seen.add(key);
-        out.push({ name: t.payeeName, sub: t.categoryName ? `Usually ${t.categoryName}` : 'Recent', colorKey: t.categoryName });
+        out.push({ key, name: t.payeeName.trim(), sub: t.categoryName ? `Usually ${t.categoryName}` : 'Recent', colorKey: t.categoryName });
         if (out.length >= 8) break;
       }
       return out;
     }
-    return payees
-      .filter((p) => !p.transfer_acct && p.name.toLowerCase().includes(q))
-      .slice(0, 20)
-      .map((p) => {
-        const cid = lastCategoryFor(p.name);
-        const cname = cid ? catMap.get(cid)?.name : null;
-        return { name: p.name, sub: cname ? `Usually ${cname}` : 'Payee', colorKey: cname || null };
-      });
-  }, [query, recent, payees, kind, lastCategoryFor, catMap]);
+    return filterPayees(dedupedPayees, q, 20).map((p) => {
+      const cid = lastCategoryFor(p.name);
+      const cname = cid ? catMap.get(cid)?.name : null;
+      return { key: normalizePayeeName(p.name), name: p.name, sub: cname ? `Usually ${cname}` : 'Payee', colorKey: cname || null };
+    });
+  }, [query, recent, dedupedPayees, kind, lastCategoryFor, catMap]);
 
-  const exactPayee = payees.some((p) => p.name.toLowerCase() === query.trim().toLowerCase());
+  const exactPayee = hasExactPayee(dedupedPayees, query);
 
   function pickPayee(name: string) {
     const cid = lastCategoryFor(name);
@@ -879,7 +879,7 @@ export function TransactionFlow({
                       e.preventDefault();
                       const q = query.trim();
                       if (!q) return;
-                      const match = payees.find((p) => !p.transfer_acct && p.name.toLowerCase() === q.toLowerCase());
+                      const match = dedupedPayees.find((p) => normalizePayeeName(p.name) === normalizePayeeName(q));
                       pickPayee(match ? match.name : q);
                     }}
                     placeholder="Search or type a new payee"
@@ -894,6 +894,7 @@ export function TransactionFlow({
               <div className="no-scrollbar -mx-1 flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1">
                 {!pickingTransferAccount && query.trim() && !exactPayee && (
                   <Button
+                    key="__create-payee__"
                     type="button"
                     onClick={() => pickPayee(query.trim())}
                     className="press flex w-full items-center gap-3 rounded-2xl border border-dashed p-3 text-left text-body"
@@ -928,7 +929,7 @@ export function TransactionFlow({
                     ))
                   : payeeOptions.map((p) => (
                       <Button
-                        key={p.name}
+                        key={p.key}
                         type="button"
                         onClick={() => pickPayee(p.name)}
                         className="press flex w-full items-center gap-3 rounded-2xl border p-2.5 text-left"
@@ -1239,7 +1240,7 @@ export function TransactionFlow({
                             key={d}
                             pressed={on}
                             onPressedChange={() => setDate(d)}
-                            className="press h-9 rounded-xl border px-3 text-label"
+                            className="press inline-flex h-9 items-center justify-center rounded-xl border px-3 text-label"
                             style={chip(on)}
                           >
                             {friendlyDate(d)}

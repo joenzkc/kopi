@@ -3,6 +3,7 @@ import { GripVertical } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { friendlyDate, localISODate } from '../lib/recent';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { Tile } from '../components/Tile';
 import { EditTransactionSheet } from '../components/EditTransactionSheet';
@@ -44,6 +45,7 @@ interface AccountPageProps {
 /** One account's balance and transaction history, newest first. Rows open the transaction editor and can be rearranged within each day. */
 export function AccountPage({ account, accounts, categories, payees, baseCurrency, dataVersion, onChanged }: AccountPageProps) {
   const { formatMoney, formatSignedMoney } = useFinancialValues();
+  const finePointer = useMediaQuery('(pointer: fine)');
   const [months, setMonths] = useState(CHUNK_MONTHS);
   const [txs, setTxs] = useState<RecentTransaction[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +137,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
     for (const t of txs ?? []) map.set(t.date, [...(map.get(t.date) ?? []), t]);
     return [...map.entries()].map(([date, items]) => ({ date, items, total: items.reduce((s, t) => s + t.amount, 0) / 100 }));
   }, [txs]);
+  const hasReorderableDay = finePointer && days.some((d) => d.items.length > 1);
 
   const thisMonth = useMemo(() => {
     const prefix = localISODate().slice(0, 7);
@@ -205,7 +208,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
         )}
 
         {days.map((d) => {
-          const canReorderDay = d.items.length > 1;
+          const canReorderDay = finePointer && d.items.length > 1;
           return (
             <div key={d.date} className="flex flex-col">
               <div className="mb-1 flex items-baseline justify-between">
@@ -268,7 +271,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
                         style={{ backgroundColor: 'var(--accent)' }}
                       />
                     )}
-                    {canReorderDay && (
+                    {canReorderDay ? (
                       <Button
                         type="button"
                         aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
@@ -287,14 +290,16 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
                       >
                         <GripVertical className="h-4 w-4" />
                       </Button>
-                    )}
+                    ) : hasReorderableDay ? (
+                      <span aria-hidden="true" className="w-6 shrink-0" />
+                    ) : null}
                     <Button
                       type="button"
                       onClick={(event) => {
                         editTrigger.current = event.currentTarget;
                         setEditTx(t);
                       }}
-                      className={`press flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left ${canReorderDay ? 'pl-1' : 'pl-2'}`}
+                      className={`press flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left ${hasReorderableDay ? 'pl-1' : 'pl-2'}`}
                       title="Edit transaction"
                     >
                       <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />

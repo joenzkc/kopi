@@ -235,7 +235,7 @@ export function DatePicker({
         className={cn(
           variant === 'field'
             ? 'select-field flex w-full min-w-0 items-center justify-between gap-2 text-left disabled:cursor-not-allowed disabled:opacity-50'
-            : 'press inline-flex h-9 min-h-0 min-w-0 items-center justify-center rounded-xl border px-3 text-label transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+            : 'press inline-flex h-9 min-w-0 items-center justify-center rounded-xl border px-3 text-label transition-colors disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
         style={
