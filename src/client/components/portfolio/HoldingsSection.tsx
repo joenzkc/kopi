@@ -10,7 +10,7 @@ import {
   HOLDING_SORT_OPTIONS,
   TYPE_META,
   changeColor,
-  tileVars,
+  seriesVar,
   visibleUnits,
   type ChangeMode,
   type HoldingSort,
@@ -36,7 +36,7 @@ export function AddMenu({
   return (
     <Menu
       trigger={
-        <Button type="button" variant="secondary" className="flex h-9 items-center gap-1.5 rounded-full pl-3 pr-3.5 text-label">
+        <Button type="button" variant="secondary" className="flex h-11 items-center gap-1.5 rounded-full pl-3.5 pr-4 text-label">
           <Plus className="h-4 w-4" />
           Add
         </Button>
@@ -82,7 +82,7 @@ export function SortMenu({ value, onChange }: { value: HoldingSort; onChange: (s
           type="button"
           variant="secondary"
           aria-label={`Sort holdings: ${current.label}`}
-          className="flex h-9 items-center gap-1.5 rounded-full px-3 text-label"
+          className="flex h-11 items-center gap-1.5 rounded-full px-3.5 text-label"
         >
           <ArrowUpDown className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
           <span>{current.short}</span>
@@ -171,13 +171,13 @@ export function HoldingGroups({
                 <CollapsibleTrigger asChild>
                   <Button
                     type="button"
-                    className="group flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-1 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                    className="group flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-1 text-left transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <span
                         aria-hidden="true"
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: tileVars(TYPE_META[g.type].tile).backgroundColor }}
+                        style={{ backgroundColor: seriesVar(TYPE_META[g.type].tile) }}
                       />
                       <h2 className="text-heading">{TYPE_META[g.type].label}</h2>
                       <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -203,7 +203,7 @@ export function HoldingGroups({
                     <span
                       aria-hidden="true"
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: tileVars(TYPE_META[g.type].tile).backgroundColor }}
+                      style={{ backgroundColor: seriesVar(TYPE_META[g.type].tile) }}
                     />
                     <h2 className="text-heading">{TYPE_META[g.type].label}</h2>
                     <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -248,8 +248,8 @@ export function HoldingGroups({
                         <th scope="col" className="w-[15%] py-4 text-right font-medium">{mode === 'today' ? 'Today' : 'Total return'}</th>
                       </tr>
                     </thead>
-                    <tbody>{shownRows.map((h, index) => <tr key={h.id} onClick={() => onOpen(h)} className="cursor-pointer transition-colors hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]" style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
-                      <th scope="row" className="py-2 pr-4 font-normal">
+                    <tbody>{shownRows.map((h, index) => <tr key={h.id} onClick={() => onOpen(h)} className="cursor-pointer transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)] focus-within:bg-[var(--bg-hover)]" style={{ borderTop: index === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
+                      <th scope="row" className="py-2 pr-4 font-medium">
                         <Button type="button" onClick={(event) => { event.stopPropagation(); onOpen(h); }} className="flex min-h-16 w-full items-center gap-3 rounded-lg text-left">
                           <SymbolTile symbol={h.asset_type === 'cash' ? h.currency : h.symbol} tile={TYPE_META[h.asset_type].tile} />
                           <span className="flex min-w-0 flex-col"><span className="truncate text-body font-semibold">{h.name || h.symbol}</span><span className="text-caption" style={{ color: 'var(--text-muted)' }}>{h.symbol}{h.stale ? ' · Cached' : ''}</span></span>

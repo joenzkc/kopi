@@ -454,7 +454,7 @@ export function PlanMonthSheet({
             <Button
               type="button"
               onClick={() => revealAndFocusInvalid(firstInvalidId)}
-              className="min-h-0 min-w-0 shrink-0 rounded-md px-1.5 py-0.5 text-caption font-semibold underline"
+              className="min-h-11 shrink-0 rounded-md px-2 text-caption font-semibold underline"
               style={{ color: 'var(--negative)' }}
             >
               Show

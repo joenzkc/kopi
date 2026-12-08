@@ -30,7 +30,7 @@ export function SectionHeader({ title, right, id }: { title: string; right?: Rea
   );
 }
 
-/** Form field: muted label above the control, optional helper text below. */
+/** Form field: secondary label above the control, optional helper text below. */
 export function Field({
   label,
   htmlFor,
@@ -49,9 +49,15 @@ export function Field({
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <div className="flex items-center justify-between gap-2">
-        <Label htmlFor={htmlFor} className="text-label" style={{ color: 'var(--text-muted)' }}>
-          {label}
-        </Label>
+        {htmlFor ? (
+          <Label htmlFor={htmlFor} className="text-label" style={{ color: 'var(--text-secondary)' }}>
+            {label}
+          </Label>
+        ) : (
+          <span className="text-label" style={{ color: 'var(--text-secondary)' }}>
+            {label}
+          </span>
+        )}
         {aside}
       </div>
       {children}

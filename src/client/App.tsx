@@ -23,6 +23,7 @@ import { PullToRefresh } from './components/PullToRefresh';
 import { Button } from '@client/components/ui/button';
 import { Toggle } from '@client/components/ui/toggle';
 import { Badge } from '@client/components/ui/badge';
+import { Skeleton } from '@client/components/ui/skeleton';
 import { Spinner } from '@client/components/ui/spinner';
 import { Toaster, type ToastMessage, type ToastAction } from '@client/components/ui/toast';
 
@@ -518,7 +519,7 @@ export function App() {
                 type="button"
                 onClick={() => navigate(item.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-3 rounded-2xl px-3.5 py-3 text-body font-bold transition ${item.id === 'settings' ? 'mt-auto' : ''}`}
+                className={`flex items-center gap-3 rounded-2xl px-3.5 py-3 text-body font-bold transition ${active ? '' : '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]'} ${item.id === 'settings' ? 'mt-auto' : ''}`}
                 style={{
                   backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
                   color: active ? 'var(--accent-text)' : 'var(--text-muted)',
@@ -556,7 +557,7 @@ export function App() {
             {/* Keyed so a new page's title settles in with its content (the same rise as .tab-panel). */}
             {/* Manrope's descenders extend past the tight line box. Padding protects them from
                 truncate's overflow clipping; negative margins keep the header spacing intact. */}
-            <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-[1.5rem] font-extrabold leading-tight tracking-[-0.02em] sm:text-title">{heading}</h1>
+            <h1 key={`${tab}:${heading}`} className="view-in -my-1 truncate py-1 text-title">{heading}</h1>
             {warn && <p aria-hidden="true" className="mt-1 flex items-center gap-1.5 text-caption" style={{ color: 'var(--warning)' }}><span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: 'var(--warning)' }} />Offline</p>}
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -694,9 +695,14 @@ export function App() {
                 dataVersion={dataVersion}
                 onChanged={handleChanged}
               />
+            ) : syncedAt === null ? (
+              <div className="flex flex-col gap-4" aria-busy="true">
+                <Skeleton className="h-44 rounded-3xl" />
+                <Skeleton className="h-56 rounded-3xl" />
+              </div>
             ) : (
               <p className="py-6 text-center text-body" style={{ color: 'var(--text-muted)' }}>
-                {syncedAt === null ? 'Loading…' : 'This account is closed or no longer in Actual.'}
+                This account is closed or no longer in Actual.
               </p>
             )}
           </TabPanel>

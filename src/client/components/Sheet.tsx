@@ -1,10 +1,9 @@
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Drawer } from '@base-ui/react/drawer';
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import type { SnapshotPoint } from '@shared/types';
 import { Button } from '@client/components/ui/button';
-import { Alert } from '@client/components/ui/alert';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { useOverlayHistory } from '../lib/overlayHistory';
 
@@ -100,32 +99,6 @@ export function ConfirmDialog({
   );
 }
 
-/** Shared inline confirmation; keep the form mounted so keeping edits preserves its state. */
-export function DiscardChangesPrompt({ onDiscard, onKeepEditing }: { onDiscard: () => void; onKeepEditing: () => void }) {
-  const titleId = useId();
-  const keepRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previous = document.activeElement;
-    keepRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-    };
-  }, []);
-  return (
-    <Alert role="alertdialog" aria-labelledby={titleId} className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--negative-soft)' }}>
-      <h3 id={titleId} className="text-heading">Discard changes?</h3>
-      <div className="flex gap-2">
-        <Button ref={keepRef} type="button" variant="secondary" className="min-h-11 flex-1 rounded-xl px-3 text-label" onClick={onKeepEditing}>
-          Keep editing
-        </Button>
-        <Button type="button" className="min-h-11 flex-1 rounded-xl px-3 text-label" style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }} onClick={onDiscard}>
-          Discard
-        </Button>
-      </div>
-    </Alert>
-  );
-}
-
 function HiddenForm({ children }: { children: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
   if (revealed) return children;
@@ -159,8 +132,6 @@ export function Sheet({
   const popupRef = useRef<HTMLDivElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const KeyboardProvider = layout === 'tall' ? Drawer.VirtualKeyboardProvider : Fragment;
-  const floatingDiscard = layout === 'tall' && !inline;
-  const replaceForm = confirmDiscard && !floatingDiscard;
 
   // Pages often mount a sheet already open (`{x && <Sheet open …/>}`) and unmount it on close.
   // The drawer only animates a closed→open change, so open one frame after mount, and on dismiss
@@ -169,6 +140,10 @@ export function Sheet({
   const [closing, setClosing] = useState(false);
   const openRef = useRef(open);
   openRef.current = open;
+  const dismissRef = useRef({ dismissible, dirty });
+  dismissRef.current = { dismissible, dirty };
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const dismissing = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -187,6 +162,25 @@ export function Sheet({
     const id = requestAnimationFrame(() => setShown(true));
     return () => cancelAnimationFrame(id);
   }, [open]);
+
+  // Escape closes inline desktop panels (respecting dirty/dismissible and ignoring open popovers/inputs).
+  useEffect(() => {
+    if (!inline || !open || confirmDiscard) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [data-popup-open]')) return;
+      if (!dismissRef.current.dismissible) return;
+      if (dismissRef.current.dirty) {
+        setConfirmDiscard(true);
+      } else {
+        onCloseRef.current();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inline, open, confirmDiscard]);
 
   function dismiss() {
     setConfirmDiscard(false);
@@ -231,53 +225,61 @@ export function Sheet({
     return true;
   });
 
-  useOverlayHistory(open && floatingDiscard && confirmDiscard && !closing, () => {
+  useOverlayHistory(open && !inline && confirmDiscard && !closing, () => {
     setConfirmDiscard(false);
     return true;
   });
 
   const resolvedFooter = typeof footer === 'function' ? footer({ requestClose }) : footer;
-
-  const body = (
-    <>
-      {replaceForm && <DiscardChangesPrompt onDiscard={dismiss} onKeepEditing={() => setConfirmDiscard(false)} />}
-      <div hidden={replaceForm}>{financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children}</div>
-    </>
+  const body = financialForm && valuesHidden ? <HiddenForm>{children}</HiddenForm> : children;
+  const discardDialog = (
+    <ConfirmDialog
+      open={confirmDiscard}
+      onOpenChange={setConfirmDiscard}
+      title="Discard changes?"
+      description="Your changes haven’t been saved."
+      cancelLabel="Keep editing"
+      confirmLabel="Discard"
+      onConfirm={dismiss}
+    />
   );
 
   if (inline) {
     if (!open) return null;
     // Same header and body as the sheet, laid out in the page; the body scrolls within the viewport.
     return (
-      <section
-        aria-label={title}
-        className="view-in flex max-h-[calc(100dvh-3rem)] flex-col overflow-hidden rounded-3xl border"
-        style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-      >
-        <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4" style={{ borderBottom: headerContent ? undefined : '1px solid var(--border-subtle)' }}>
-          <div className="min-w-0 pt-1.5">
-            <h2 className="text-heading">{title}</h2>
-            {subtitle && (
-              <p className="mt-0.5 break-words text-caption" style={{ color: 'var(--text-muted)' }}>
-                {subtitle}
-              </p>
-            )}
+      <>
+        <section
+          aria-label={title}
+          className="view-in flex max-h-[calc(100dvh-3rem)] flex-col overflow-hidden rounded-3xl border"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+        >
+          <div className="flex items-start justify-between gap-3 px-5 pb-3 pt-4" style={{ borderBottom: headerContent ? undefined : '1px solid var(--border-subtle)' }}>
+            <div className="min-w-0 pt-1.5">
+              <h2 className="text-heading">{title}</h2>
+              {subtitle && (
+                <p className="mt-0.5 break-words text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {subtitle}
+                </p>
+              )}
+            </div>
+            <Button
+              type="button"
+              disabled={!dismissible}
+              onClick={requestClose}
+              className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+              aria-label="Close"
+            >
+              <X className="h-4 w-4" />
+            </Button>
           </div>
-          <Button
-            type="button"
-            disabled={!dismissible}
-            onClick={requestClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-            style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
-            aria-label="Close"
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-        {headerContent && <div hidden={replaceForm} className="sheet-header-content">{headerContent}</div>}
-        <div className="sheet-body">{body}</div>
-        {resolvedFooter && <div hidden={replaceForm} className="sheet-footer">{resolvedFooter}</div>}
-      </section>
+          {headerContent && <div className="sheet-header-content">{headerContent}</div>}
+          <div className="sheet-body">{body}</div>
+          {resolvedFooter && <div className="sheet-footer">{resolvedFooter}</div>}
+        </section>
+        {discardDialog}
+      </>
     );
   }
 
@@ -318,7 +320,7 @@ export function Sheet({
                     {title}
                   </Drawer.Title>
                   {subtitle && (
-                    <Drawer.Description className="mt-0.5 break-words text-caption" style={{ color: 'var(--text-muted)' }}>
+                    <Drawer.Description className="mt-0.5 break-words text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {subtitle}
                     </Drawer.Description>
                   )}
@@ -328,7 +330,7 @@ export function Sheet({
                   render={
                     <Button
                       type="button"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
+                      className="press flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)] disabled:opacity-40"
                       style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
                       aria-label="Close"
                     >
@@ -337,26 +339,16 @@ export function Sheet({
                   }
                 />
               </div>
-              {headerContent && <div hidden={replaceForm} className="sheet-header-content">{headerContent}</div>}
+              {headerContent && <div className="sheet-header-content">{headerContent}</div>}
               <Drawer.Content className="sheet-body">
                 {body}
               </Drawer.Content>
-              {resolvedFooter && <div hidden={replaceForm} className="sheet-footer">{resolvedFooter}</div>}
+              {resolvedFooter && <div className="sheet-footer">{resolvedFooter}</div>}
             </Drawer.Popup>
           </Drawer.Viewport>
         </Drawer.Portal>
       </KeyboardProvider>
-      {floatingDiscard && (
-        <ConfirmDialog
-          open={confirmDiscard}
-          onOpenChange={setConfirmDiscard}
-          title="Discard changes?"
-          description="Your changes haven’t been saved."
-          cancelLabel="Keep editing"
-          confirmLabel="Discard"
-          onConfirm={dismiss}
-        />
-      )}
+      {discardDialog}
     </Drawer.Root>
   );
 }

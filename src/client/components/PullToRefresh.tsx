@@ -42,14 +42,17 @@ export function PullToRefresh({ onRefresh, disabled, children }: { onRefresh: ()
       const indicator = indicatorRef.current;
       const icon = iconRef.current;
       if (!content || !indicator || !icon) return;
-      const t = animate ? 'transform 320ms var(--ease-out), opacity 200ms ease' : 'none';
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      const t = animate ? (reduced ? 'opacity 140ms ease' : 'transform 320ms var(--ease-out), opacity 200ms ease') : 'none';
       content.style.transition = t;
       indicator.style.transition = t;
-      content.style.transform = d ? `translate3d(0, ${d}px, 0)` : '';
+      content.style.transform = d && !reduced ? `translate3d(0, ${d}px, 0)` : '';
       const progress = Math.min(1, d / THRESHOLD);
       indicator.style.opacity = String(progress);
-      indicator.style.transform = `translate3d(-50%, ${d - 44}px, 0) scale(${0.7 + 0.3 * progress})`;
-      if (!refreshingRef.current) icon.style.transform = `rotate(${d * 2.6}deg)`;
+      indicator.style.transform = reduced
+        ? `translate3d(-50%, ${d ? 8 : -44}px, 0)`
+        : `translate3d(-50%, ${d - 44}px, 0) scale(${0.7 + 0.3 * progress})`;
+      if (!refreshingRef.current) icon.style.transform = reduced ? '' : `rotate(${d * 2.6}deg)`;
     };
 
     const blocked = () =>
@@ -144,7 +147,7 @@ export function PullToRefresh({ onRefresh, disabled, children }: { onRefresh: ()
         }}
       >
         <span ref={iconRef} className="flex">
-          <RefreshCw className={`h-[18px] w-[18px] ${refreshing ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-[18px] w-[18px] ${refreshing ? 'sync-spin' : ''}`} />
         </span>
       </div>
       {/* No permanent transform/will-change here: it would turn this into the containing block for the

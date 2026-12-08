@@ -20,8 +20,7 @@ import { LinkPayeeSheet } from './LinkPayeeSheet';
 import { ConfirmDialog } from './Sheet';
 import { Button } from '@client/components/ui/button';
 import { Checkbox } from '@client/components/ui/checkbox';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Segmented } from '@client/components/ui/segmented';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Toggle } from '@client/components/ui/toggle';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
@@ -649,9 +648,9 @@ export function TransactionFlow({
       {onBack && (
         <Dialog.Close
           render={
-            <Button type="button" aria-label="Close" className={iconBtn} style={{ color: 'var(--text-muted)' }}>
-            <X className="h-5 w-5" />
-          </Button>
+            <Button type="button" aria-label="Close" className={iconBtn} style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}>
+              <X className="h-5 w-5" />
+            </Button>
           }
         />
       )}
@@ -666,34 +665,14 @@ export function TransactionFlow({
 
   /** Segmented type control, shared by the keypad and the review screen. */
   const kindControl = (options: Array<{ id: FlowKind; label: string }>) => (
-    <RadioGroup
+    <Segmented<FlowKind>
+      ariaLabel="Transaction type"
+      surface="surface"
       value={kind}
-      onValueChange={(value) => chooseKind(value as FlowKind)}
-      aria-label="Transaction type"
-      className="relative grid shrink-0 gap-1 rounded-2xl p-1"
-      style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, backgroundColor: 'var(--bg-surface)' }}
-    >
-      <SegmentThumb index={options.findIndex((k) => k.id === kind)} />
-      {options.map((k) => {
-        const on = kind === k.id;
-        return (
-          <RadioGroupItem
-            key={k.id}
-            value={k.id}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.altKey && !event.ctrlKey && !event.metaKey) {
-                event.preventDefault();
-                event.currentTarget.click();
-              }
-            }}
-            className="relative h-10 rounded-xl text-label transition-colors duration-150"
-            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-          >
-            {k.label}
-          </RadioGroupItem>
-        );
-      })}
-    </RadioGroup>
+      onChange={chooseKind}
+      className="shrink-0"
+      options={options.map((k) => ({ value: k.id, label: k.label }))}
+    />
   );
   // Review: an email is either a payment in one direction or a move between your own accounts.
   const reviewKinds: Array<{ id: FlowKind; label: string }> = [
@@ -845,7 +824,7 @@ export function TransactionFlow({
                 type="button"
                 onClick={goFromAmount}
                 disabled={n <= 0}
-                variant="default" className="h-14 shrink-0 rounded-2xl text-body disabled:opacity-40"
+                variant="default" className="h-12 shrink-0 rounded-2xl text-body"
               >
                 Continue
               </Button>
@@ -921,7 +900,7 @@ export function TransactionFlow({
                         <span className="flex min-w-0 flex-1 flex-col">
                           <span className="truncate text-body">{a.name}</span>
                           <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                            {a.offbudget ? 'Off budget' : 'Budget account'} · {formatMoney((a.workingBalance ?? 0) / 100, baseCurrency)}
+                            {a.offbudget ? 'Off budget' : 'On budget'} · {formatMoney((a.workingBalance ?? 0) / 100, baseCurrency)}
                           </span>
                         </span>
                         <ChevronRight className="h-4 w-4" style={{ color: 'var(--text-muted)' }} />
@@ -993,7 +972,7 @@ export function TransactionFlow({
                         {summary}
                         <span className="sr-only">{showEmail ? 'Hide email' : 'Show email'}</span>
                         <ChevronDown
-                          className="h-4 w-4 shrink-0 transition-transform duration-200"
+                          className="h-4 w-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none"
                           style={{ color: 'var(--text-muted)', transform: showEmail ? 'rotate(180deg)' : 'none', transitionTimingFunction: 'var(--ease-out)' }}
                         />
                       </CollapsibleTrigger>
@@ -1021,9 +1000,9 @@ export function TransactionFlow({
                     </span>
                   )}
                   {review.error && (
-                    <p className="text-caption font-semibold" style={{ color: 'var(--negative)' }}>
+                    <Alert as="p" variant="field" className="font-semibold">
                       {review.error}
-                    </p>
+                    </Alert>
                   )}
                   {review.body_text && (
                     <CollapsibleContent
@@ -1362,7 +1341,7 @@ export function TransactionFlow({
                             setSuggested(false);
                             setStep('details');
                           }}
-                          className="flex min-h-[50px] items-center gap-3 px-3 text-left text-body transition hover:opacity-90"
+                          className="flex min-h-[50px] items-center gap-3 px-3 text-left text-body transition [@media(hover:hover)]:hover:opacity-90"
                           style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}
                         >
                           <Tile colorKey={c.name} label={c.name} size={30} />
@@ -1402,15 +1381,15 @@ export function TransactionFlow({
             </div>
             <div className="done-item mt-3 flex w-full gap-2" style={{ '--delay': '300ms' } as React.CSSProperties}>
               {!review && (
-                <Button type="button" onClick={addAnother} variant="secondary" className="h-14 flex-1 rounded-2xl text-body">
+                <Button type="button" onClick={addAnother} variant="secondary" className="h-12 flex-1 rounded-2xl text-body">
                   Add another
                 </Button>
               )}
               <Dialog.Close
                 render={
-                  <Button type="button" variant="default" className="h-14 flex-1 rounded-2xl text-body">
-                  Done
-                </Button>
+                  <Button type="button" variant="default" className="h-12 flex-1 rounded-2xl text-body">
+                    Done
+                  </Button>
                 }
               />
             </div>

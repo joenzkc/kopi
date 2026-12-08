@@ -1,12 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction, TransactionChanges } from '@shared/types';
 import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
-import { Card } from '@client/components/ui/card';
 import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
+import { PayeeSelect } from '@client/components/ui/payee-select';
 import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
@@ -139,29 +138,33 @@ function EditTransactionForm({
     <form noValidate onSubmit={save} className="min-w-0">
       <fieldset disabled={busy} className={`min-w-0 ${fieldGap}`}>
         <div>
-          <Label htmlFor="edit-tx-payee" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+          <Label id="edit-tx-payee-label" htmlFor="edit-tx-payee" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
             Payee
           </Label>
-          <Input
-            id="edit-tx-payee"
-            value={payeeName}
-            onChange={(e) => setPayeeName(e.target.value)}
-            readOnly={transaction.isTransfer}
-            list={transaction.isTransfer ? undefined : 'edit-tx-payees'}
-            placeholder="No payee"
-            maxLength={120}
-          />
-          {!transaction.isTransfer && (
-            <datalist id="edit-tx-payees">
-              {payees.map((p) => (
-                <option key={p.id} value={p.name} />
-              ))}
-            </datalist>
+          {transaction.isTransfer ? (
+            <Input
+              id="edit-tx-payee"
+              value={payeeName}
+              readOnly
+              placeholder="No payee"
+              maxLength={120}
+            />
+          ) : (
+            <PayeeSelect
+              id="edit-tx-payee"
+              disabled={busy}
+              aria-labelledby="edit-tx-payee-label"
+              value={payeeName}
+              onValueChange={setPayeeName}
+              payees={payees}
+              placeholder="No payee"
+              emptyLabel="No payee"
+            />
           )}
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
           <div className="min-w-0">
-            <Label htmlFor="edit-tx-amount" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+            <Label htmlFor="edit-tx-amount" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Amount ({baseCurrency})
             </Label>
             <Input
@@ -178,33 +181,35 @@ function EditTransactionForm({
                 if (amountInvalid) setAmountInvalid(false);
               }}
               aria-invalid={amountInvalid || undefined}
+              aria-describedby={amountInvalid && error ? 'edit-tx-error' : undefined}
+              className="h-12 tabular-nums"
             />
           </div>
           <div className="min-w-0">
-            <span id="edit-tx-direction" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+            <span id="edit-tx-direction" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Direction
             </span>
             <Segmented
               ariaLabel="Direction"
               value={direction}
+              disabled={split}
               onChange={(next) => { if (!split) setDirection(next); }}
               options={[
                 { value: 'out', label: 'Out' },
                 { value: 'in', label: 'In' },
               ]}
-              className={split ? 'pointer-events-none opacity-50' : undefined}
             />
           </div>
         </div>
         <div>
-          <Label htmlFor="edit-tx-date" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+          <Label htmlFor="edit-tx-date" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
             Date
           </Label>
           <DatePicker id="edit-tx-date" value={date} onValueChange={setDate} align="start" />
         </div>
         {canEditCategory && (
           <div>
-            <Label htmlFor="edit-tx-category" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+            <Label htmlFor="edit-tx-category" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
               Category
             </Label>
             <Select
@@ -228,7 +233,7 @@ function EditTransactionForm({
           </p>
         )}
         <div>
-          <Label htmlFor="edit-tx-notes" className="mb-1 block text-label" style={{ color: 'var(--text-muted)' }}>
+          <Label htmlFor="edit-tx-notes" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
             Notes
           </Label>
           <Textarea id="edit-tx-notes" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} />
@@ -248,7 +253,7 @@ function EditTransactionForm({
             <SwitchThumb />
           </Switch>
         </div>
-        {error && <Alert variant="destructive">{error}</Alert>}
+        {error && <Alert id="edit-tx-error" variant="destructive">{error}</Alert>}
         <Button type="submit" variant="default" disabled={!hasChanges || busy} className={`${compact ? 'h-11 rounded-xl' : 'h-12 rounded-2xl'} w-full text-body`}>
           {busy ? 'Saving…' : 'Save changes'}
         </Button>
@@ -268,10 +273,10 @@ function EditTransactionForm({
             <div className="flex gap-2">
               <Button
                 type="button"
+                variant={confirmDelete ? 'destructive' : 'destructive-soft'}
                 onClick={() => void remove()}
                 disabled={busy}
-                className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} flex-1 px-3 text-label font-semibold`}
-                style={{ color: 'var(--negative)', background: 'var(--negative-soft)' }}
+                className={`${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} flex-1 px-3 text-label`}
               >
                 {confirmDelete ? 'Confirm delete' : transaction.isTransfer ? 'Delete transfer' : 'Delete transaction'}
               </Button>
@@ -333,26 +338,18 @@ export function EditTransactionPanel(props: EditTransactionSheetProps) {
   const [formState, setFormState] = useState({ busy: false, dirty: false });
 
   return (
-    <Card as="section" variant="flat" aria-label="Edit transaction" className="flex flex-col gap-4 rounded-3xl p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-heading">Edit transaction</h2>
-          <p className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-            {props.transaction.accountName}
-          </p>
-        </div>
-        <Button
-          type="button"
-          onClick={() => {
-            if (!formState.busy) props.onClose();
-          }}
-          aria-label="Close inspector"
-          className="press -mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
+    <Sheet
+      inline
+      open
+      financialForm
+      dirty={formState.dirty}
+      dismissible={!formState.busy}
+      onClose={() => {
+        if (!formState.busy) props.onClose();
+      }}
+      title="Edit transaction"
+      subtitle={props.transaction.accountName}
+    >
       <EditTransactionForm
         transaction={props.transaction}
         accounts={props.accounts}
@@ -365,6 +362,6 @@ export function EditTransactionPanel(props: EditTransactionSheetProps) {
         onStateChange={setFormState}
         compact
       />
-    </Card>
+    </Sheet>
   );
 }

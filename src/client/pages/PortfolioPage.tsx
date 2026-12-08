@@ -343,7 +343,7 @@ export function PortfolioPage({ accounts, onToast, refreshTrigger }: PortfolioPa
                     searchRef.current?.focus();
                   }}
                   aria-label="Clear filter"
-                  className="absolute right-0.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full"
+                  className="absolute right-0.5 top-1/2 flex h-10 min-h-0 w-10 min-w-0 -translate-y-1/2 items-center justify-center rounded-full"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <X className="h-4 w-4" />

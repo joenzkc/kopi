@@ -160,7 +160,7 @@ export function SymbolSearch({
         <div ref={listRef} id={listId} role="listbox" aria-label={label} className="divider-list relative max-h-56 overflow-y-auto rounded-2xl" style={{ backgroundColor: 'var(--bg-subtle)' }}>
           {results.map((hit, index) => (
             <Button
-              key={`${hit.asset_type}:${hit.provider_id}`}
+              key={`${hit.asset_type}:${hit.provider_id}:${hit.exchange || ''}:${index}`}
               id={`${listId}-${index}`}
               type="button"
               role="option"
@@ -168,7 +168,7 @@ export function SymbolSearch({
               tabIndex={-1}
               disabled={disabled}
               onClick={() => pick(hit)}
-              className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+              className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors duration-150 [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
               style={{ backgroundColor: activeIndex === index ? 'var(--bg-hover)' : undefined }}
             >
               <span className="flex min-w-0 flex-col">

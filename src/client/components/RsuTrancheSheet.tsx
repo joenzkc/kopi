@@ -378,7 +378,7 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onTran
                     setVestedPrice(String(Number(grant.price!.toFixed(2))));
                     clearError('vestedPrice');
                   }}
-                  className="text-caption font-semibold"
+                  className="min-h-0 min-w-0 py-1 text-caption font-semibold tabular-nums"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   Use live ({formatPrice(grant.price, grant.currency)})
@@ -423,7 +423,7 @@ export function RsuTrancheSheet({ open, onClose, grant, tranche, onSaved, onTran
                       setWithheldUnits(String(Math.round(unitsNum * (grant.tax_withhold_pct / 100) * 1000) / 1000));
                       clearError('withheldUnits');
                     }}
-                    className="text-caption font-semibold"
+                    className="min-h-0 min-w-0 py-1 text-caption font-semibold tabular-nums"
                     style={{ color: 'var(--accent-text)' }}
                   >
                     Use {grant.tax_withhold_pct}%

@@ -8,7 +8,7 @@ import { Sheet } from './Sheet';
 import { Tile } from './Tile';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Segmented } from '@client/components/ui/segmented';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { Alert } from '@client/components/ui/alert';
@@ -167,10 +167,6 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, baseCurrency, onLin
     }
   }
 
-  const chip = (on: boolean): React.CSSProperties => ({
-    color: on ? 'var(--accent-fg)' : 'var(--text-muted)',
-  });
-
   return (
     <Sheet
       open={open}
@@ -220,7 +216,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, baseCurrency, onLin
       footer={
         <div className="flex flex-col gap-3">
           {error && <Alert as="p" variant="destructive" role="alert">{error}</Alert>}
-          <Button type="button" disabled={busy || !targetLabel} onClick={() => void save()} variant="default" className="min-h-12 w-full rounded-2xl px-3 py-3 text-body disabled:opacity-40">
+          <Button type="button" disabled={busy || !targetLabel} onClick={() => void save()} variant="default" className="min-h-12 w-full rounded-2xl px-3 py-3 text-body">
             {busy ? 'Saving…' : !targetLabel ? 'Choose a payee' : updatePast ? `Save rule & update ${pastCount} ${pastCount === 1 ? 'transaction' : 'transactions'}` : 'Save rule'}
           </Button>
         </div>
@@ -229,7 +225,7 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, baseCurrency, onLin
       <div className="flex flex-col gap-4">
         <Collapsible open={settingsOpen} onOpenChange={setSettingsOpen}>
           <CollapsibleTrigger asChild>
-            <Button type="button" disabled={busy} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-label hover:bg-[var(--bg-hover)]">
+            <Button type="button" disabled={busy} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-2 text-left text-label [@media(hover:hover)]:hover:bg-[var(--bg-hover)]">
               <span className="shrink-0">Match settings</span>
               <span className="ml-auto min-w-0 truncate font-medium" style={{ color: 'var(--text-muted)' }}>
                 {match === 'exact' ? 'Exactly this' : `Contains “${containsText}”`}
@@ -239,18 +235,19 @@ export function LinkPayeeSheet({ open, onClose, raw, payees, baseCurrency, onLin
           </CollapsibleTrigger>
           <CollapsibleContent>
             <div className="flex flex-col gap-3 pb-3 pt-2">
-              <RadioGroup disabled={busy} value={match} onValueChange={(value) => { setMatch(value as typeof match); setContainsError(null); }} aria-label="Match type" className="relative grid grid-cols-2 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                <SegmentThumb index={match === 'exact' ? 0 : 1} />
-                <RadioGroupItem value="exact" className="relative min-h-11 rounded-xl text-label transition-colors duration-150" style={chip(match === 'exact')}>
-                  Exactly this
-                </RadioGroupItem>
-                <RadioGroupItem value="contains" className="relative min-h-11 rounded-xl text-label transition-colors duration-150" style={chip(match === 'contains')}>
-                  Contains…
-                </RadioGroupItem>
-              </RadioGroup>
+              <Segmented<'exact' | 'contains'>
+                ariaLabel="Match type"
+                disabled={busy}
+                value={match}
+                onChange={(value) => { setMatch(value); setContainsError(null); }}
+                options={[
+                  { value: 'exact', label: 'Exactly this' },
+                  { value: 'contains', label: 'Contains…' },
+                ]}
+              />
               {match === 'contains' ? (
                 <>
-                  <Label htmlFor={containsId} className="text-label" style={{ color: 'var(--text-muted)' }}>Payee contains</Label>
+                  <Label htmlFor={containsId} className="text-label" style={{ color: 'var(--text-secondary)' }}>Payee contains</Label>
                   <Input
                     ref={containsRef}
                     id={containsId}

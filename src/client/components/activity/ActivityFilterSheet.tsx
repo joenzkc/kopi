@@ -51,7 +51,7 @@ export function useActivityFilterOptions({
 
   const categoryOptions = useMemo(() => {
     const byId = new Map(categories.map((c) => [c.id, c]));
-    const groups: SelectGroup[] = [{ label: 'Any', options: [{ value: ANY_FILTER, label: 'All categories' }] }];
+    const groups: SelectGroup[] = [{ key: '__any__', label: 'Any', options: [{ value: ANY_FILTER, label: 'All categories' }] }];
     const seen = new Set<string>();
     for (const g of categoryGroups) {
       const opts: SelectOption[] = categories
@@ -60,13 +60,13 @@ export function useActivityFilterOptions({
           seen.add(c.id);
           return { value: c.id, label: c.name, hint: categoryCounts.get(c.id) };
         });
-      if (opts.length) groups.push({ label: g.name, options: opts });
+      if (opts.length) groups.push({ key: g.id, label: g.name, options: opts });
     }
     const rest: SelectOption[] = [...categoryCounts.keys()]
       .filter((id) => !seen.has(id))
       .map((id) => ({ value: id, label: byId.get(id)?.name || 'Unknown category', hint: categoryCounts.get(id) }));
     if (uncategorized) rest.push({ value: '', label: 'Uncategorized', hint: uncategorized });
-    if (rest.length) groups.push({ label: 'Other', options: rest });
+    if (rest.length) groups.push({ key: '__other__', label: 'Other', options: rest });
     return groups;
   }, [categories, categoryGroups, categoryCounts, uncategorized]);
 

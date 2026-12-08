@@ -9,6 +9,7 @@ const alertVariants = cva('', {
       info: 'rounded-xl bg-[var(--bg-subtle)] px-3.5 py-2.5 text-caption text-[var(--text-secondary)]',
       warning: 'rounded-xl bg-[var(--warning-soft)] px-3.5 py-2.5 text-label text-[var(--warning)]',
       destructive: 'text-label text-destructive',
+      field: 'text-caption text-destructive',
       'destructive-banner': 'rounded-xl bg-[var(--negative-soft)] px-3.5 py-2.5 text-label text-[var(--negative)]',
     },
   },

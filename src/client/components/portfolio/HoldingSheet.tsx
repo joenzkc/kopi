@@ -420,7 +420,7 @@ function HoldingSummary({ holding: h, baseCurrency: cur }: { holding: EnrichedHo
           color: changeColor(h.change24hPct),
         },
         {
-          label: 'Total P&L',
+          label: 'Total return',
           value: h.unrealizedPnlBase !== null && h.avg_cost > 0 ? `${signedWhole(h.unrealizedPnlBase)} · ${formatPct(h.unrealizedPnlPct)}` : '—',
           color: h.avg_cost > 0 ? changeColor(h.unrealizedPnlBase) : undefined,
         },

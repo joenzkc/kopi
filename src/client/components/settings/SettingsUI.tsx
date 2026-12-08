@@ -71,7 +71,7 @@ export function Disclosure({ title, description, children }: { title: string; de
             </span>
           )}
         </span>
-        <ChevronDown className="h-4 w-4 shrink-0 transition-transform" style={{ transform: open ? 'rotate(180deg)' : 'none', color: 'var(--text-muted)' }} />
+        <ChevronDown className="h-4 w-4 shrink-0 transition-transform motion-reduce:transition-none" style={{ transform: open ? 'rotate(180deg)' : 'none', color: 'var(--text-muted)' }} />
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-4 border-t px-4 pb-4 pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
         {children}
@@ -121,13 +121,13 @@ export function ConfirmAction({
         </Button>
         <Button
           type="button"
+          variant="destructive"
           disabled={busy}
           onClick={async () => {
             await onConfirm();
             setAsking(false);
           }}
-          className="h-10 flex-1 rounded-xl text-label disabled:opacity-50"
-          style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}
+          className="h-10 flex-1 rounded-xl text-label"
         >
           {confirmLabel}
         </Button>
@@ -187,7 +187,7 @@ export function CopyField({
           className="flex min-h-11 items-center gap-1 self-start text-label"
           style={{ color: 'var(--accent-text)' }}
         >
-          <ChevronDown className="h-3.5 w-3.5 transition-transform" style={{ transform: expanded ? 'rotate(180deg)' : 'none' }} />
+          <ChevronDown className="h-3.5 w-3.5 transition-transform motion-reduce:transition-none" style={{ transform: expanded ? 'rotate(180deg)' : 'none' }} />
           {expanded ? 'Show less' : 'Show all'}
         </Button>
       )}

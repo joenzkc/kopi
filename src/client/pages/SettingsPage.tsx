@@ -96,7 +96,7 @@ export function SettingsPage({
       <SettingsGroup title="General">
         <AppearanceSection appearance={appearance} onChange={onAppearanceChange} />
 
-        <SettingsCard icon={<Wallet className="h-[18px] w-[18px]" />} title="Budget" description="Changes save straight away.">
+        <SettingsCard icon={<Wallet className="h-[18px] w-[18px]" />} title="Budget">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="base-currency" className="text-label" style={{ color: 'var(--text-secondary)' }}>
@@ -128,8 +128,8 @@ export function SettingsPage({
             </div>
           </div>
           {pendingBudget && (
-            <Alert className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--warning-soft)' }}>
-              <p className="flex gap-2 text-caption leading-relaxed" style={{ color: 'var(--warning)' }}>
+            <Alert variant="warning" className="flex flex-col gap-3 rounded-2xl p-3.5">
+              <p className="flex gap-2 text-caption leading-relaxed">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                 <span>
                   Kopi will show <strong>{budgets.find((b) => b.groupId === pendingBudget)?.name}</strong> everywhere. Linked cards, Home account
@@ -140,7 +140,7 @@ export function SettingsPage({
                 <Button type="button" onClick={() => setPendingBudget(null)} variant="secondary" className="h-10 flex-1 rounded-xl text-label">
                   Keep current
                 </Button>
-                <Button type="button" disabled={saving} onClick={() => void switchBudget()} variant="default" className="h-10 flex-1 rounded-xl text-label disabled:opacity-50">
+                <Button type="button" disabled={saving} onClick={() => void switchBudget()} variant="default" className="h-10 flex-1 rounded-xl text-label">
                   Switch budget
                 </Button>
               </div>

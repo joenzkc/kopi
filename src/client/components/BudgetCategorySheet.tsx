@@ -134,8 +134,8 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
     : view === 'cover' ? Boolean(coverSource) || coverInput !== initialCover.current
     : view === 'move' ? Boolean(moveInput || moveOther) : false;
   const moveOptions: SelectGroup[] = [
-    { label: 'Unassigned money', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
-    ...otherGroups.map((g) => ({ label: g.name, options: g.categories.map((c) => ({ value: c.id, label: c.name, hint: money(c.balance) })) })),
+    { key: '__to-budget__', label: 'Unassigned money', options: [{ value: '', label: 'To budget', hint: money(data.toBudget) }] },
+    ...otherGroups.map((g) => ({ key: g.id, label: g.name, options: g.categories.map((c) => ({ value: c.id, label: c.name, hint: money(c.balance) })) })),
   ];
 
   function openView(next: View) {
@@ -222,7 +222,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
     <div className="flex gap-3">
       <Button type="button" variant="secondary" disabled={busy} onClick={() => openView('overview')} className="min-h-12 rounded-2xl px-5 text-body">Cancel</Button>
       <Button type="submit" form={formId} variant="default" disabled={busy || (view === 'cover' && !coverValid)}
-        className="min-h-12 min-w-0 flex-1 rounded-2xl px-3 text-body disabled:opacity-50">
+        className="min-h-12 min-w-0 flex-1 rounded-2xl px-3 text-body tabular-nums disabled:opacity-50">
         {busy ? (view === 'cover' || view === 'move' ? 'Moving…' : 'Saving…') : view === 'budget' ? 'Save budget' : view === 'settings' ? 'Save settings' : 'Move ' + (view === 'cover' ? coverAmount && coverAmount > 0 ? money(coverAmount) : 'money' : moveAmount && moveAmount > 0 ? money(moveAmount) : 'money')}
       </Button>
     </div>
@@ -240,7 +240,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
         <Button type="button" variant={isEmptyCategory ? 'default' : 'secondary'} onClick={() => openView('budget')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><PencilLine className="h-4 w-4 shrink-0" />{isEmptyCategory ? 'Set budget' : 'Change budget'}</Button>
         <Button type="button" variant="secondary" onClick={() => openView('move')} className="flex min-h-11 items-center justify-center gap-2 rounded-2xl px-2 text-label"><ArrowLeftRight className="h-4 w-4 shrink-0" />Move money</Button>
       </div>
-      {over && <Button type="button" onClick={() => openView('cover')} className="press -mt-3 flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label" style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}><span>Cover {money(shortage)} overspending</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
+      {over && <Button type="button" variant="destructive-soft" onClick={() => openView('cover')} className="-mt-3 flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label tabular-nums"><span>Cover {money(shortage)} overspending</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
       <Button type="button" onClick={() => openView('settings')} className="-mt-3 flex min-h-11 items-center gap-2 self-start rounded-lg px-1 text-label" style={muted}><Settings2 className="h-4 w-4" />Category settings</Button>
       {history && history.months.length > 1 && <CategoryHistory months={history.months} points={history.points} baseCurrency={baseCurrency} />}
       <CategoryTransactions key={budgetId + ':' + data.month + ':' + category.id} budgetId={budgetId} month={data.month} monthName={monthName} categoryId={category.id} categoryName={category.name} baseCurrency={baseCurrency} reloadKey={data} onSelect={(transaction, trigger) => { txTrigger.current = trigger; setEditTx(transaction); }} />
@@ -250,7 +250,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <dl><BalanceRow label="Current budget" value={money(category.budgeted)} /></dl>
         <div className="flex flex-col gap-2">
-          <Label htmlFor="budget-amount" className="text-label" style={muted}>New budget</Label>
+          <Label htmlFor="budget-amount" className="text-label" style={{ color: 'var(--text-secondary)' }}>New budget</Label>
           <AmountInput id="budget-amount" value={budgetInput} onChange={(value) => { setBudgetInput(value); setError(null); }} currency={baseCurrency} />
           {(budgetSuggestions.length > 0 || category.budgeted !== 0) && (
             <div className="flex flex-wrap gap-2 pt-1">
@@ -277,7 +277,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
                 <Button
                   type="button"
                   onClick={() => { setBudgetInput(''); setError(null); }}
-                  className="flex min-h-9 items-center rounded-xl px-3 text-caption font-semibold"
+                  className="flex min-h-11 items-center rounded-xl px-3 text-caption font-semibold"
                   style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
                 >
                   Clear
@@ -287,11 +287,11 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
           )}
         </div>
         {newBudgeted !== null && <section aria-label="Budget change" className="flex flex-col gap-3">
-          <p className="text-body">{budgetDelta > 0 ? 'Add ' + money(budgetDelta) + ' to ' + category.name + '.' : budgetDelta < 0 ? 'Return ' + money(-budgetDelta) + ' to To budget.' : 'Enter the total you want budgeted for this month.'}</p>
+          <p className="text-body tabular-nums">{budgetDelta > 0 ? 'Add ' + money(budgetDelta) + ' to ' + category.name + '.' : budgetDelta < 0 ? 'Return ' + money(-budgetDelta) + ' to To budget.' : 'Enter the total you want budgeted for this month.'}</p>
           <dl className="flex flex-col gap-3"><BalanceRow label="To budget after saving" value={money(toBudgetAfter)} negative={toBudgetAfter < 0} /></dl>
-          {toBudgetAfter < 0 && <p className="text-label" style={{ color: 'var(--negative)' }}>{data.toBudget >= 0 ? 'You have ' + money(data.toBudget) + ' available. Find another ' + money(-toBudgetAfter) + ' or choose a lower amount.' : 'This leaves the month overbudgeted by ' + money(-toBudgetAfter) + '.'}</p>}
+          {toBudgetAfter < 0 && <Alert as="p" variant="destructive" className="tabular-nums">{data.toBudget >= 0 ? 'You have ' + money(data.toBudget) + ' available. Find another ' + money(-toBudgetAfter) + ' or choose a lower amount.' : 'This leaves the month overbudgeted by ' + money(-toBudgetAfter) + '.'}</Alert>}
         </section>}
-        {over && <Button type="button" onClick={() => openView('cover')} className="flex min-h-12 items-center justify-between gap-3 rounded-xl border p-3 text-left text-label" style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}><span>Choose where to cover {money(shortage)} from</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
+        {over && <Button type="button" onClick={() => openView('cover')} className="flex min-h-12 items-center justify-between gap-3 rounded-xl border p-3 text-left text-label tabular-nums" style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}><span>Choose where to cover {money(shortage)} from</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
       </fieldset>
     </form>}
 
@@ -299,9 +299,9 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
         <p className="text-body">{category.name} needs <strong className="tabular-nums">{money(shortage)}</strong> to cover overspending.</p>
         {choosingSource || !source ? <section aria-label="Cover from" className="flex flex-col gap-2">
-          <h3 className="text-label" style={muted}>Cover from</h3>
+          <h3 className="text-label" style={{ color: 'var(--text-secondary)' }}>Cover from</h3>
           <RadioGroup aria-label="Cover from" value={coverSource} onValueChange={chooseSource} className="flex flex-col gap-2">
-            {[{ label: '', items: [{ value: 'to-budget', name: 'To budget', balance: data.toBudget }] }, ...availableGroups.map((g) => ({ label: g.name, items: g.categories.map((c) => ({ value: 'category:' + c.id, name: c.name, balance: c.balance })) }))].map((group, index) => <div key={index} className="flex flex-col gap-2">
+            {[{ key: '__to-budget__', label: '', items: [{ value: 'to-budget', name: 'To budget', balance: data.toBudget }] }, ...availableGroups.map((g) => ({ key: g.id, label: g.name, items: g.categories.map((c) => ({ value: 'category:' + c.id, name: c.name, balance: c.balance })) }))].map((group) => <div key={group.key} className="flex flex-col gap-2">
               {group.label && <p className="mt-2 text-caption" style={muted}>{group.label}</p>}
               {group.items.map((item) => <RadioGroupItem key={item.value} value={item.value} disabled={item.balance <= 0 || busy} className="flex min-h-16 w-full items-center gap-3 rounded-2xl border p-3 text-left disabled:opacity-50" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--border-subtle)', backgroundColor: coverSource === item.value ? 'var(--accent-soft)' : undefined }}>
                 <span aria-hidden="true" className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border" style={{ borderColor: coverSource === item.value ? 'var(--accent)' : 'var(--text-muted)' }}>{coverSource === item.value && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--accent)' }} />}</span>
@@ -310,7 +310,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
             </div>)}
           </RadioGroup>
         </section> : <div className="flex flex-col gap-2">
-          <p className="text-label" style={muted}>Cover from</p>
+          <p className="text-label" style={{ color: 'var(--text-secondary)' }}>Cover from</p>
           <div className="flex items-center justify-between gap-3 rounded-2xl border p-3" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="min-w-0"><p className="break-words text-body font-semibold">{source.name}</p><p className="text-caption tabular-nums" style={muted}>{money(source.balance)} available</p></div>
             <Button ref={sourceButton} type="button" disabled={busy} onClick={() => setChoosingSource(true)} className="min-h-11 shrink-0 rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Change source</Button>
@@ -318,13 +318,13 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
         </div>}
         {choosingSource && availableGroups.length === 0 && <p className="text-caption" style={muted}>No other categories have money available this month.</p>}
         {source && !choosingSource && <>
-          <div className="flex flex-col gap-2"><Label htmlFor="cover-amount" className="text-label" style={muted}>Amount to move</Label><AmountInput id="cover-amount" value={coverInput} onChange={(value) => { setCoverInput(value); setError(null); }} currency={baseCurrency} /></div>
-          {coverInput.trim() && (coverAmount === null || coverAmount <= 0) && <p className="text-label" style={{ color: 'var(--negative)' }}>Enter an amount above zero.</p>}
-          {coverAmount !== null && coverAmount > source.balance && <div className="flex flex-col gap-2"><p className="text-label" style={{ color: 'var(--negative)' }}>{source.name} has {money(Math.max(0, source.balance))}. Choose another category or lower the amount.</p>{source.balance > 0 && <Button type="button" onClick={() => setCoverInput(centsToInput(source.balance))} className="min-h-11 self-start rounded-lg px-2 text-label" style={{ color: 'var(--accent-text)' }}>Use available {money(source.balance)}</Button>}</div>}
+          <div className="flex flex-col gap-2"><Label htmlFor="cover-amount" className="text-label" style={{ color: 'var(--text-secondary)' }}>Amount to move</Label><AmountInput id="cover-amount" value={coverInput} onChange={(value) => { setCoverInput(value); setError(null); }} currency={baseCurrency} /></div>
+          {coverInput.trim() && (coverAmount === null || coverAmount <= 0) && <Alert as="p" variant="destructive">Enter an amount above zero.</Alert>}
+          {coverAmount !== null && coverAmount > source.balance && <div className="flex flex-col gap-2"><Alert as="p" variant="destructive" className="tabular-nums">{source.name} has {money(Math.max(0, source.balance))}. Choose another category or lower the amount.</Alert>{source.balance > 0 && <Button type="button" onClick={() => setCoverInput(centsToInput(source.balance))} className="min-h-11 self-start rounded-lg px-2 text-label tabular-nums" style={{ color: 'var(--accent-text)' }}>Use available {money(source.balance)}</Button>}</div>}
           {coverValid && <section aria-label="Transfer preview" className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <p className="break-words text-body font-semibold">Move {money(coverAmount!)} from {source.name} to {category.name}</p>
+            <p className="break-words text-body font-semibold tabular-nums">Move {money(coverAmount!)} from {source.name} to {category.name}</p>
             <dl className="flex flex-col gap-3"><BalanceRow label={source.name + ' after'} value={money(source.balance - coverAmount!)} /><BalanceRow label={category.name + ' after'} value={money(category.balance + coverAmount!)} negative={category.balance + coverAmount! < 0} /></dl>
-            <p className="text-caption" style={{ color: category.balance + coverAmount! < 0 ? 'var(--warning)' : 'var(--positive)' }}>{category.balance + coverAmount! < 0 ? category.name + ' will still need ' + money(-(category.balance + coverAmount!)) + '.' : 'Overspending will be covered.'}</p>
+            <p className="text-caption tabular-nums" style={{ color: category.balance + coverAmount! < 0 ? 'var(--warning)' : 'var(--positive)' }}>{category.balance + coverAmount! < 0 ? category.name + ' will still need ' + money(-(category.balance + coverAmount!)) + '.' : 'Overspending will be covered.'}</p>
           </section>}
         </>}
       </fieldset>
@@ -332,20 +332,20 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
 
     {view === 'move' && <form id={formId} noValidate onSubmit={(event) => void moveMoney(event, false)}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-5">
-        <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>Direction</Label><Select aria-label="Move direction" value={moveDir} disabled={busy} onValueChange={setMoveDir} options={[{ value: 'in', label: 'Into ' + category.name }, { value: 'out', label: 'Out of ' + category.name }]} /></div>
-        <div className="flex flex-col gap-2"><Label className="text-label" style={muted}>{moveDir === 'in' ? 'From' : 'To'}</Label><Select aria-label={moveDir === 'in' ? 'Move from' : 'Move to'} value={moveOther} disabled={busy} onValueChange={setMoveOther} options={moveOptions} /></div>
-        <div className="flex flex-col gap-2"><Label htmlFor="move-amount" className="text-label" style={muted}>Amount to move</Label><AmountInput id="move-amount" value={moveInput} onChange={setMoveInput} currency={baseCurrency} /></div>
+        <div className="flex flex-col gap-2"><Label htmlFor="move-direction" className="text-label" style={{ color: 'var(--text-secondary)' }}>Direction</Label><Select id="move-direction" aria-label="Move direction" value={moveDir} disabled={busy} onValueChange={setMoveDir} options={[{ value: 'in', label: 'Into ' + category.name }, { value: 'out', label: 'Out of ' + category.name }]} /></div>
+        <div className="flex flex-col gap-2"><Label htmlFor="move-other" className="text-label" style={{ color: 'var(--text-secondary)' }}>{moveDir === 'in' ? 'From' : 'To'}</Label><Select id="move-other" aria-label={moveDir === 'in' ? 'Move from' : 'Move to'} value={moveOther} disabled={busy} onValueChange={setMoveOther} options={moveOptions} /></div>
+        <div className="flex flex-col gap-2"><Label htmlFor="move-amount" className="text-label" style={{ color: 'var(--text-secondary)' }}>Amount to move</Label><AmountInput id="move-amount" value={moveInput} onChange={setMoveInput} currency={baseCurrency} /></div>
         {moveAmount !== null && moveAmount > 0 && <section aria-label="Transfer preview" className="flex flex-col gap-3 rounded-2xl p-4" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-          <p className="break-words text-body font-semibold">Move {money(moveAmount)} from {moveFrom} to {moveTo}</p>
+          <p className="break-words text-body font-semibold tabular-nums">Move {money(moveAmount)} from {moveFrom} to {moveTo}</p>
           <dl className="flex flex-col gap-3"><BalanceRow label={moveFrom + ' after'} value={money(moveSourceBalance - moveAmount)} negative={moveSourceBalance - moveAmount < 0} /><BalanceRow label={moveTo + ' after'} value={money(moveTargetBalance + moveAmount)} negative={moveTargetBalance + moveAmount < 0} /></dl>
-          {moveAmount > moveSourceBalance && <p className="text-caption" style={{ color: 'var(--warning)' }}>This leaves {moveFrom} short by {money(moveAmount - moveSourceBalance)}.</p>}
+          {moveAmount > moveSourceBalance && <p className="text-caption tabular-nums" style={{ color: 'var(--warning)' }}>This leaves {moveFrom} short by {money(moveAmount - moveSourceBalance)}.</p>}
         </section>}
       </fieldset>
     </form>}
 
     {view === 'settings' && <form id={formId} noValidate onSubmit={saveSettings}>
       <fieldset disabled={busy} className="flex min-w-0 flex-col gap-6">
-        <div className="flex flex-col gap-2"><Label htmlFor="budget-category-name" className="text-label" style={muted}>Name</Label><Input id="budget-category-name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} autoComplete="off" maxLength={100} /></div>
+        <div className="flex flex-col gap-2"><Label htmlFor="budget-category-name" className="text-label" style={{ color: 'var(--text-secondary)' }}>Name</Label><Input id="budget-category-name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} autoComplete="off" maxLength={100} /></div>
         <Switch checked={carryover} disabled={busy} onCheckedChange={setCarryover} className="flex min-h-11 items-center justify-between gap-3 text-left">
           <span className="flex min-w-0 flex-col gap-1"><span className="text-body">Roll over overspending</span><span className="text-caption" style={muted}>Carry a negative balance into next month instead of taking it from To budget.</span></span><SwitchThumb className="shrink-0" />
         </Switch>

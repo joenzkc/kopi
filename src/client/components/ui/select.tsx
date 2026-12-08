@@ -14,6 +14,8 @@ export interface SelectOption<V extends string = string> {
 }
 
 export interface SelectGroup<V extends string = string> {
+  /** Optional unique key when group labels may collide with user-created names. */
+  key?: string;
   label: string;
   options: SelectOption<V>[];
 }
@@ -95,7 +97,7 @@ export function Select<V extends string = string>({
         aria-labelledby={rest['aria-labelledby']}
         className={cn(
           'group flex min-w-0 select-none items-center gap-2 text-left transition-[background-color,border-color,box-shadow] duration-150 ease-out',
-          'data-disabled:cursor-not-allowed data-disabled:opacity-50',
+          'disabled:cursor-not-allowed disabled:opacity-50 data-disabled:cursor-not-allowed data-disabled:opacity-50',
           variant === 'field'
             ? 'select-field w-full justify-between'
             : 'select-inline -mx-2 justify-end rounded-lg px-2 py-1 text-body font-semibold',
@@ -116,8 +118,8 @@ export function Select<V extends string = string>({
           <BaseSelect.Popup className="popover-surface min-w-[max(var(--anchor-width),12rem)] max-w-[calc(100vw-2rem)]">
             <BaseSelect.List className="max-h-[min(var(--available-height),22rem)] overflow-y-auto overscroll-contain p-1.5">
               {isGrouped(options)
-                ? options.map((g) => (
-                    <BaseSelect.Group key={g.label} className="[&+&]:mt-1.5">
+                ? options.map((g, idx) => (
+                    <BaseSelect.Group key={g.key ?? `${g.label}-${idx}`} className="[&+&]:mt-1.5">
                       <BaseSelect.GroupLabel className="px-3 pb-1 pt-2 text-caption" style={{ color: 'var(--text-muted)' }}>
                         {g.label}
                       </BaseSelect.GroupLabel>

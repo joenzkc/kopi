@@ -60,7 +60,7 @@ export function CategoryHistory({ months, points, baseCurrency }: { months: stri
           const p = points[i];
           return (
             <div key={m} className="flex h-full min-w-0 flex-1 flex-col items-center gap-1.5">
-              <span className="text-[11px] font-medium tabular-nums" style={{ color: p && p.balance < 0 ? 'var(--negative)' : 'var(--text-secondary)' }}>
+              <span className="text-caption tabular-nums" style={{ color: p && p.balance < 0 ? 'var(--negative)' : 'var(--text-secondary)' }}>
                 {p ? compactAmount(p.spent) : '—'}
               </span>
               <div className="relative w-full max-w-[3rem] flex-1">

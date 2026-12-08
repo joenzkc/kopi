@@ -3,6 +3,7 @@ import { Button } from './ui/button';
 
 type SwipeAction = {
   label: string;
+  ariaLabel?: string;
   icon: ReactNode;
   tone: 'accent' | 'muted' | 'negative';
   mode: 'return' | 'remove' | 'reveal';
@@ -217,7 +218,7 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
           <div inert={!open || working} aria-hidden={!open || undefined} className="swipe-delete" style={{ width: REVEAL_WIDTH, visibility: open ? 'visible' : 'hidden' }}>
             {/* Same look as the label shown while dragging, so nothing changes when it snaps open. */}
             <Button type="button" className="swipe-action-content h-full" style={{ background: 'var(--negative)', color: 'var(--bg-canvas)' }}
-              onClick={() => void perform.current(left, -1)} aria-label="Delete transaction">
+              onClick={() => void perform.current(left, -1)} aria-label={left.ariaLabel ?? left.label}>
               <span className="swipe-action-icon">{left.icon}</span>{left.label}
             </Button>
           </div>

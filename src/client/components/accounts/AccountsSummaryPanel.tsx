@@ -47,7 +47,7 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-caption" style={muted}>
+            <span className="text-caption tabular-nums" style={muted}>
               On budget · {stats.onBudgetCount}
             </span>
             <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.onBudgetCents) }}>
@@ -55,7 +55,7 @@ export function AccountsSummaryPanel({ stats, baseCurrency, openCount, compact =
             </span>
           </div>
           <div className="flex min-w-0 flex-col gap-0.5">
-            <span className="text-caption" style={muted}>
+            <span className="text-caption tabular-nums" style={muted}>
               Off budget · {stats.offBudgetCount}
             </span>
             <span className="text-body font-semibold tabular-nums" style={{ color: negColor(stats.offBudgetCents) }}>

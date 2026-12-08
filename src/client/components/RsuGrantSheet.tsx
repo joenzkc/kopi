@@ -25,7 +25,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/com
 import { Segmented } from '@client/components/ui/segmented';
 import { DeleteButton, Field, SubmitButton, SymbolTile } from './portfolio/parts';
 import { SymbolSearch, type SearchHit } from './portfolio/SymbolSearch';
-import { TYPE_META, accountOptions, currencyOptions, formatShortDate, tileVars, todayLocalIso, visibleUnits } from './portfolio/format';
+import { TYPE_META, accountOptions, currencyOptions, formatShortDate, seriesVar, todayLocalIso, visibleUnits } from './portfolio/format';
 
 interface DraftTranche {
   key: string;
@@ -655,7 +655,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
   const firstVestOptions = useMemo(() => firstVestOptionsFor(frequency), [frequency]);
   const patternInfo = VESTING_PATTERNS.find((p) => p.id === pattern);
   const onSurface = 'bg-[var(--bg-surface)]';
-  const accentBar = tileVars(RSU_TILE).backgroundColor;
+  const accentBar = seriesVar(RSU_TILE);
   const maxBarUnits = Math.max(1, ...summaryBars.map((b) => b.units));
 
   const linkedAccountName = actualAccountId ? accounts.find((a) => a.id === actualAccountId)?.name : null;
@@ -909,7 +909,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                 <Button
                   type="button"
                   onClick={() => setRebuildOpen((v) => !v)}
-                  className="flex items-center gap-1.5 text-label"
+                  className="flex min-h-0 min-w-0 items-center gap-1.5 py-1 text-label"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
@@ -921,13 +921,14 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
             {showBuilder && (
               <div className="flex flex-col gap-3.5">
                 {editing && (
-                  <Alert variant="info">
+                  <Alert variant="info" className="bg-[var(--bg-surface)]">
                     Rebuilding replaces upcoming unrecorded vests. Past vests and any recorded vest price, tax, or notes stay untouched.
                   </Alert>
                 )}
 
-                <Field label="Schedule pattern" help={patternInfo?.description}>
+                <Field label="Schedule pattern" htmlFor={`${formId}-pattern`} help={patternInfo?.description}>
                   <Select
+                    id={`${formId}-pattern`}
                     aria-label="Vesting schedule pattern"
                     value={pattern}
                     onValueChange={(v) => handlePatternChange(v as VestingPattern)}
@@ -1111,7 +1112,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                         <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                           {b.label}
                         </span>
-                        <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                        <div className="h-1.5 overflow-hidden rounded-full" style={{ backgroundColor: 'var(--bg-surface)' }}>
                           <div
                             className="h-full rounded-full"
                             style={{ width: `${(b.units / maxBarUnits) * 100}%`, backgroundColor: accentBar }}
@@ -1131,7 +1132,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                     <span
                       key={t.key}
                       className="rounded-xl px-2.5 py-1 text-caption tabular-nums"
-                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                      style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
                     >
                       {formatShortDate(t.vest_date)} · <strong style={{ color: 'var(--text-primary)' }}>{t.units || 0} sh</strong>
                     </span>
@@ -1145,10 +1146,9 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
 
                 {/* Mismatch guardrail */}
                 {hasTotalDrift && (
-                  <div
-                    role="status"
-                    className="flex flex-col gap-1.5 rounded-xl p-2.5 text-caption"
-                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                  <Alert
+                    variant="info"
+                    className="flex flex-col gap-1.5 rounded-xl bg-[var(--bg-surface)] p-2.5 text-caption tabular-nums"
                   >
                     <span>
                       Vests add up to <strong>{visibleUnits(sumTrancheUnits)} sh</strong> (total shares is {visibleUnits(totalUnitsNum)}).
@@ -1157,7 +1157,7 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                       <Button
                         type="button"
                         onClick={() => setTotalUnits(String(sumTrancheUnits))}
-                        className="text-caption font-semibold"
+                        className="min-h-0 min-w-0 py-1 text-caption font-semibold tabular-nums"
                         style={{ color: 'var(--accent-text)' }}
                       >
                         Update total to {visibleUnits(sumTrancheUnits)}
@@ -1166,14 +1166,14 @@ export function RsuGrantSheet({ open, onClose, editing, accounts, onSaved }: Rsu
                         <Button
                           type="button"
                           onClick={() => setManualOverride(false)}
-                          className="text-caption"
+                          className="min-h-0 min-w-0 py-1 text-caption"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           Reset to schedule
                         </Button>
                       )}
                     </div>
-                  </div>
+                  </Alert>
                 )}
               </div>
             )}

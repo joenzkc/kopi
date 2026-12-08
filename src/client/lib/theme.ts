@@ -183,6 +183,9 @@ export function computeTokens(a: Appearance, base: BaseDef): Tokens {
     '--info': status.info,
     '--info-soft': soft(status.info),
     '--card-shadow': base.dark ? 'none' : '0 1px 2px rgba(13,14,17,0.04), 0 6px 18px rgba(13,14,17,0.05)',
+    '--overlay-shadow': base.dark
+      ? '0 20px 56px -16px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.25)'
+      : '0 16px 40px -14px rgb(13 14 17 / 0.16), 0 2px 6px rgb(13 14 17 / 0.06)',
     '--color-scheme': base.dark ? 'dark' : 'light',
   };
 
@@ -201,6 +204,8 @@ export function computeTokens(a: Appearance, base: BaseDef): Tokens {
     }
     t[`--tile-bg-${i}`] = bg;
     t[`--tile-fg-${i}`] = fg;
+    // Chart/bar series colours stay distinct and contrast-checked even in Mono tile mode or Day theme.
+    t[`--series-${i}`] = base.dark ? PASTELS[i] : ensureContrast(PASTELS[i], base.subtle, 3.2);
   }
   return t;
 }
@@ -257,4 +262,9 @@ export function tileIndex(label: string | null | undefined): number {
 export function tileStyle(label: string | null | undefined): { backgroundColor: string; color: string } {
   const i = tileIndex(label);
   return { backgroundColor: `var(--tile-bg-${i})`, color: `var(--tile-fg-${i})` };
+}
+
+/** Contrast-safe chart/bar series colour for a label (stays visible in Mono tile mode and Day theme). */
+export function seriesColor(label: string | null | undefined): string {
+  return `var(--series-${tileIndex(label)})`;
 }

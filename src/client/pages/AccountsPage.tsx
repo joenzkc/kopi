@@ -65,6 +65,7 @@ export function AccountsPage({
 }: AccountsPageProps) {
   const { formatMoney, valuesHidden } = useFinancialValues();
   const wide = useMediaQuery(WIDE_QUERY);
+  const finePointer = useMediaQuery('(pointer: fine)');
 
   // After a cold start, open on what was shown last time; load() replaces it moments later.
   const [launch] = useState(() => peekLaunchCache<{ accounts: ManagedAccount[]; groups?: AccountGroup[] }>('/api/accounts'));
@@ -352,7 +353,8 @@ export function AccountsPage({
       ? `Invest ${formatMoney(investCents / 100, baseCurrency, !wide && Math.abs(investCents) >= 1_000_000)}`
       : null;
 
-    const canDrag = wide && !a.closed && !editing && !busy && !trimmedQuery && (list.length > 1 || groups.length > 0);
+    const dragEnabled = wide && finePointer && !editing && !trimmedQuery && (open.length > 1 || groups.length > 0);
+    const canDrag = dragEnabled && !a.closed && !busy && (list.length > 1 || groups.length > 0);
     const showBefore = dropSlot?.accountId === a.id && dropSlot.position === 'before' && draggingId !== a.id;
     const showAfter = dropSlot?.accountId === a.id && dropSlot.position === 'after' && draggingId !== a.id;
 
@@ -409,7 +411,7 @@ export function AccountsPage({
           setDropTarget(null);
           setDropSlot(null);
         }}
-        className={`group relative flex items-center px-4 transition-colors duration-150 ${isSelected ? '' : 'hover:bg-[var(--bg-hover)]'}`}
+        className={`group relative flex items-center px-4 transition-colors duration-150 ${isSelected ? '' : '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]'}`}
         style={{
           borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)',
           opacity: draggingId === a.id ? 0.45 : a.closed ? 0.72 : 1,
@@ -423,7 +425,7 @@ export function AccountsPage({
             style={{ backgroundColor: 'var(--accent)' }}
           />
         )}
-        {canDrag && (
+        {canDrag ? (
           <Button
             type="button"
             aria-label={`Reorder ${a.name} (use Up or Down arrows)`}
@@ -442,7 +444,9 @@ export function AccountsPage({
           >
             <GripVertical className="h-4 w-4" />
           </Button>
-        )}
+        ) : dragEnabled ? (
+          <span aria-hidden="true" className="-ml-1.5 mr-1.5 w-6 shrink-0" />
+        ) : null}
         {!a.closed && (
           <div
             inert={!editing}
@@ -504,7 +508,7 @@ export function AccountsPage({
             {!a.closed && !editing && (
               <div
                 className={`flex items-center gap-0.5 transition-opacity duration-150 ${
-                  isSelected ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100'
+                  isSelected ? 'opacity-100' : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
                 }`}
               >
                 <Button
@@ -512,7 +516,7 @@ export function AccountsPage({
                   onClick={() => onToggleHome(a.id, !onHome)}
                   aria-label={onHome ? `Hide ${a.name} from Home` : `Show ${a.name} on Home`}
                   title={onHome ? 'Hide from Home' : 'Show on Home'}
-                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-subtle)]"
+                  className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-full transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
                   style={onHome ? muted : { color: 'var(--text-secondary)' }}
                 >
                   {onHome ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
@@ -522,7 +526,7 @@ export function AccountsPage({
                   onClick={() => setSelectedId(isSelected ? null : a.id)}
                   aria-label={`Manage ${a.name}`}
                   title="Manage account"
-                  className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-subtle)]"
+                  className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-full transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
                   style={isSelected ? { color: 'var(--accent-text)' } : muted}
                 >
                   <SlidersHorizontal className="h-4 w-4" />
@@ -611,11 +615,11 @@ export function AccountsPage({
                 onClick={() => openGroupSheet(group)}
                 aria-label={`Rename or delete ${group.name}`}
                 title="Rename or delete group"
-                className={`-my-2 flex shrink-0 items-center justify-center rounded-full hover:bg-[var(--bg-hover)] ${EDIT_MOTION} ${
+                className={`-my-2 flex shrink-0 items-center justify-center rounded-full [@media(hover:hover)]:hover:bg-[var(--bg-hover)] ${EDIT_MOTION} ${
                   editing
                     ? 'h-11 w-11 opacity-100'
                     : wide
-                      ? 'h-9 w-9 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100'
+                      ? 'h-9 min-h-0 w-9 min-w-0 opacity-0 group-focus-within/header:opacity-100 group-hover/header:opacity-100 [@media(hover:none)]:opacity-100'
                       : 'h-0 min-h-0 w-0 min-w-0 overflow-hidden opacity-0'
                 }`}
                 style={muted}
@@ -688,7 +692,7 @@ export function AccountsPage({
                 searchRef.current?.focus();
               }}
               aria-label="Clear filter"
-              className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full"
+              className="absolute right-1 top-1/2 flex h-9 min-h-0 w-9 min-w-0 -translate-y-1/2 items-center justify-center rounded-full"
               style={muted}
             >
               <X className="h-4 w-4" />
@@ -767,9 +771,22 @@ export function AccountsPage({
             })}
 
           {trimmedQuery && visibleGroups.length === 0 && ungrouped.length === 0 && filteredClosed.length === 0 && (
-            <p className="py-8 text-center text-body" style={muted}>
-              No accounts match “{query.trim()}”.
-            </p>
+            <div className="flex flex-col items-center gap-3 py-8 text-center">
+              <p className="text-body" style={muted}>
+                No accounts match “{query.trim()}”.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  setQuery('');
+                  searchRef.current?.focus();
+                }}
+                className="min-h-11 rounded-xl px-4 text-label"
+              >
+                Clear filter
+              </Button>
+            </div>
           )}
 
           {!wide && (
@@ -800,7 +817,7 @@ export function AccountsPage({
           {filteredClosed.length > 0 && (
             <>
               <CollapsibleTrigger
-                className="inline-flex min-h-11 items-center self-center rounded-xl px-4 text-label transition-colors hover:bg-[var(--bg-hover)]"
+                className="inline-flex min-h-11 items-center self-center rounded-xl px-4 text-label transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
                 style={{ color: 'var(--accent-text)' }}
               >
                 {showClosed
@@ -824,6 +841,7 @@ export function AccountsPage({
         financialForm
         open={addOpen}
         dirty={newName !== '' || newBalance !== '' || newOff || newGroup !== ''}
+        dismissible={!busy}
         onClose={() => setAddOpen(false)}
         title="Add account"
         subtitle="Creates the account in Actual"
@@ -846,9 +864,9 @@ export function AccountsPage({
               maxLength={100}
             />
             {addFieldError?.field === 'name' && (
-              <p id="acc-name-err" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+              <Alert as="p" id="acc-name-err" variant="field" className="mt-1">
                 {addFieldError.text}
-              </p>
+              </Alert>
             )}
           </div>
           <div className="flex flex-col gap-2">
@@ -892,9 +910,9 @@ export function AccountsPage({
               className="tabular-nums"
             />
             {addFieldError?.field === 'balance' ? (
-              <p id="acc-balance-err" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+              <Alert as="p" id="acc-balance-err" variant="field" className="mt-1">
                 {addFieldError.text}
-              </p>
+              </Alert>
             ) : (
               <p className="mt-1 text-caption" style={muted}>
                 Use a negative number for a credit card or loan you owe on.
@@ -906,7 +924,7 @@ export function AccountsPage({
               {sheetError}
             </Alert>
           )}
-          <Button type="submit" disabled={busy} variant="default" className="h-12 rounded-2xl text-body disabled:opacity-50">
+          <Button type="submit" disabled={busy} variant="default" className="h-12 rounded-2xl text-body">
             {busy ? 'Adding…' : 'Add account'}
           </Button>
         </form>
@@ -916,6 +934,7 @@ export function AccountsPage({
       <Sheet
         open={Boolean(groupSheet)}
         dirty={groupName !== (groupSheet?.mode === 'edit' ? groupSheet.group.name : '')}
+        dismissible={!busy}
         onClose={() => setGroupSheet(null)}
         title={groupSheet?.mode === 'edit' ? 'Edit group' : 'New group'}
         subtitle="Groups are shared with the sidebar in Actual"
@@ -939,7 +958,7 @@ export function AccountsPage({
                 {sheetError}
               </Alert>
             )}
-            <Button type="submit" disabled={busy} variant="default" className="h-12 rounded-2xl text-body disabled:opacity-50">
+            <Button type="submit" disabled={busy} variant="default" className="h-12 rounded-2xl text-body">
               {busy ? 'Saving…' : groupSheet.mode === 'edit' ? 'Save' : 'Create group'}
             </Button>
             {groupSheet.mode === 'edit' && (
@@ -947,9 +966,9 @@ export function AccountsPage({
                 {!confirmDeleteGroup ? (
                   <Button
                     type="button"
+                    variant="destructive-soft"
                     onClick={() => setConfirmDeleteGroup(true)}
                     className="h-12 rounded-2xl text-body"
-                    style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
                   >
                     Delete group…
                   </Button>
@@ -964,10 +983,10 @@ export function AccountsPage({
                       </Button>
                       <Button
                         type="button"
+                        variant="destructive"
                         disabled={busy}
                         onClick={deleteGroup}
-                        className="h-12 flex-1 rounded-2xl text-body disabled:opacity-40"
-                        style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}
+                        className="h-12 flex-1 rounded-2xl text-body"
                       >
                         {busy ? 'Deleting…' : 'Delete group'}
                       </Button>
@@ -1035,6 +1054,8 @@ export function AccountsPage({
                 onSaved={handlePanelSaved}
                 onToast={onToast}
               />
+            ) : loading && accounts.length === 0 ? (
+              <Skeleton className="h-56 rounded-3xl" aria-busy="true" />
             ) : (
               <AccountsSummaryPanel stats={stats} baseCurrency={baseCurrency} openCount={open.length} />
             )}

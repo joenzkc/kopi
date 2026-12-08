@@ -1,8 +1,8 @@
 import React, { type RefObject } from 'react';
-import { CheckCircle2, Play, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Play, Trash2 } from 'lucide-react';
 import type { ActualAccount, ActualPayee, EnrichedSchedule } from '@shared/types';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
-import { Card } from '@client/components/ui/card';
 import { DatePicker } from '@client/components/ui/date-picker';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -11,6 +11,7 @@ import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Segmented } from '@client/components/ui/segmented';
 import { Select } from '@client/components/ui/select';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
+import { Sheet } from '../Sheet';
 
 export type BillPreset = 'monthly' | 'biweekly' | 'weekly' | 'yearly' | 'once';
 
@@ -121,9 +122,9 @@ export function BillEditorForm({
               placeholder="Rent, Spotify, Salary…"
             />
             {fieldErrors.name && (
-              <p id="bill-name-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+              <Alert as="p" id="bill-name-error" variant="field" className="mt-1">
                 {fieldErrors.name}
-              </p>
+              </Alert>
             )}
           </div>
 
@@ -144,11 +145,12 @@ export function BillEditorForm({
                 value={amount}
                 onChange={(e) => onAmountChange(e.target.value)}
                 placeholder="0.00"
+                className="tabular-nums"
               />
               {fieldErrors.amount && (
-                <p id="bill-amount-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                <Alert as="p" id="bill-amount-error" variant="field" className="mt-1">
                   {fieldErrors.amount}
-                </p>
+                </Alert>
               )}
             </div>
             <div className="min-w-0">
@@ -166,9 +168,9 @@ export function BillEditorForm({
                 align="end"
               />
               {fieldErrors.date && (
-                <p id="bill-date-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+                <Alert as="p" id="bill-date-error" variant="field" className="mt-1">
                   {fieldErrors.date}
-                </p>
+                </Alert>
               )}
             </div>
           </div>
@@ -222,9 +224,9 @@ export function BillEditorForm({
               options={accounts.map((a) => ({ value: a.id, label: a.name }))}
             />
             {fieldErrors.account && (
-              <p id="bill-account-error" role="alert" className="mt-1 text-caption" style={{ color: 'var(--negative)' }}>
+              <Alert as="p" id="bill-account-error" variant="field" className="mt-1">
                 {fieldErrors.account}
-              </p>
+              </Alert>
             )}
           </div>
           <div className="min-w-0">
@@ -290,9 +292,9 @@ export function BillEditorForm({
             {editing && onDelete && (
               <Button
                 type="button"
+                variant="destructive-soft"
                 onClick={onDelete}
-                className={`flex flex-1 items-center justify-center gap-1.5 ${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} px-3 text-label font-semibold`}
-                style={{ color: 'var(--negative)', backgroundColor: 'var(--negative-soft)' }}
+                className={`flex flex-1 items-center justify-center gap-1.5 ${compact ? 'h-10 rounded-xl' : 'min-h-11 rounded-2xl'} px-3 text-label`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 Delete bill
@@ -306,31 +308,23 @@ export function BillEditorForm({
 }
 
 interface BillEditorPanelProps extends BillEditorFormProps {
+  dirty?: boolean;
   onClose: () => void;
 }
 
 /** Inline desktop right-rail panel for creating or editing a bill without a modal backdrop. */
-export function BillEditorPanel({ onClose, ...formProps }: BillEditorPanelProps) {
+export function BillEditorPanel({ dirty = false, onClose, ...formProps }: BillEditorPanelProps) {
   return (
-    <Card as="section" variant="flat" aria-label={formProps.editing ? 'Edit bill' : 'New bill'} className="flex flex-col gap-4 rounded-3xl p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-heading">{formProps.editing ? 'Edit bill' : 'New bill'}</h2>
-          <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-            Saved directly to Actual Budget
-          </p>
-        </div>
-        <Button
-          type="button"
-          onClick={onClose}
-          aria-label="Close bill editor"
-          className="press -mr-1 -mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
-          style={{ color: 'var(--text-muted)' }}
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
+    <Sheet
+      inline
+      open
+      financialForm
+      dirty={dirty}
+      dismissible={!formProps.saving}
+      onClose={onClose}
+      title={formProps.editing ? 'Edit bill' : 'New bill'}
+    >
       <BillEditorForm {...formProps} compact />
-    </Card>
+    </Sheet>
   );
 }

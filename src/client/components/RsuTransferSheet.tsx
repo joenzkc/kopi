@@ -269,7 +269,7 @@ export function RsuTransferSheet({
                     setCostPerShare(String(Number(grant.price!.toFixed(2))));
                     setError(null);
                   }}
-                  className="text-caption font-semibold"
+                  className="min-h-0 min-w-0 py-1 text-caption font-semibold tabular-nums"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   Use live ({formatPrice(grant.price, grant.currency)})

@@ -154,7 +154,7 @@ export function ActivityPage({
     requestAnimationFrame(() => trigger?.focus({ preventScroll: true }));
   }, []);
 
-  // Desktop keyboard shortcuts: '/' focuses search, Escape closes inline inspector.
+  // Desktop keyboard shortcut: '/' focuses search (Escape is handled by inline Sheet with dirty guard).
   useEffect(() => {
     if (!active || !wide) return;
     function onKey(e: KeyboardEvent) {
@@ -164,13 +164,11 @@ export function ActivityPage({
       if (e.key === '/' && !inField) {
         e.preventDefault();
         searchRef.current?.focus();
-      } else if (e.key === 'Escape' && editTxId && !inField && !linkTx && !reviewBillId && !testOpen) {
-        closeTransactionSheet();
       }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, wide, editTxId, linkTx, reviewBillId, testOpen, closeTransactionSheet]);
+  }, [active, wide]);
 
   async function decideBill(ev: EmailEventRecord, action: 'link' | 'reject' | 'restore', transactionId?: string, remember = false) {
     setBusyId(ev.id);
@@ -609,7 +607,7 @@ export function ActivityPage({
               />
             </Label>
             {query && (
-              <Button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-full">
+              <Button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="flex h-11 min-h-0 w-9 min-w-0 shrink-0 items-center justify-center rounded-full">
                 <X className="h-4 w-4" />
               </Button>
             )}
@@ -658,7 +656,7 @@ export function ActivityPage({
         <div className="hidden xl:flex xl:flex-col xl:gap-2.5">
           <div className="flex items-center gap-2.5">
             <div
-              className="focus-ring-within flex h-11 min-w-0 flex-1 items-center gap-1 rounded-2xl border pl-3.5 pr-1.5"
+              className="focus-ring-within flex h-12 min-w-0 flex-1 items-center gap-1 rounded-2xl border pl-3.5 pr-1.5"
               style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
             >
               <Label className="flex h-full min-w-0 flex-1 items-center gap-2">
@@ -675,7 +673,7 @@ export function ActivityPage({
                 />
               </Label>
               {query && (
-                <Button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full">
+                <Button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="flex h-8 min-h-0 w-8 min-w-0 shrink-0 items-center justify-center rounded-full">
                   <X className="h-3.5 w-3.5" />
                 </Button>
               )}
@@ -697,7 +695,7 @@ export function ActivityPage({
                 value={filters.categoryId ?? ANY_FILTER}
                 options={categoryOptions}
                 onValueChange={(v) => setFilters((f) => ({ ...f, categoryId: v === ANY_FILTER ? null : v }))}
-                className="h-10 rounded-xl text-label"
+                className="h-10 min-h-0 rounded-xl text-label"
               />
             </div>
             <div className="w-52">
@@ -706,7 +704,7 @@ export function ActivityPage({
                 value={filters.accountId ?? ANY_FILTER}
                 options={accountOptions}
                 onValueChange={(v) => setFilters((f) => ({ ...f, accountId: v === ANY_FILTER ? null : v }))}
-                className="h-10 rounded-xl text-label"
+                className="h-10 min-h-0 rounded-xl text-label"
               />
             </div>
             {(filterCount > 0 || query) && (
@@ -717,7 +715,7 @@ export function ActivityPage({
                   setFilters(NO_FILTERS);
                   setQuery('');
                 }}
-                className="h-10 rounded-xl px-3 text-label"
+                className="h-10 min-h-0 rounded-xl px-3 text-label"
               >
                 Reset
               </Button>
@@ -733,7 +731,7 @@ export function ActivityPage({
           <div className="flex min-h-11 items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-heading">
               To review
-              <span className="text-body font-normal tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-body tabular-nums" style={{ color: 'var(--text-muted)' }}>
                 · {toReview.length}
               </span>
               {rescanning && <Spinner />}
@@ -833,8 +831,16 @@ export function ActivityPage({
 
         {/* Transactions */}
         {txError && (
-          <Alert variant="destructive-banner" className="rounded-2xl p-4 text-body font-semibold">
-            Couldn't load transactions from Actual: {txError}
+          <Alert variant="destructive-banner" className="flex items-center justify-between gap-3 rounded-2xl p-4">
+            <span className="min-w-0 text-body font-semibold">Couldn't load transactions from Actual: {txError}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void load(true)}
+              className="min-h-10 shrink-0 rounded-xl px-4 text-label"
+            >
+              Retry
+            </Button>
           </Alert>
         )}
         {loading && txs.length === 0 && !txError && (
@@ -853,21 +859,21 @@ export function ActivityPage({
         {groups.map((g) => (
           <section key={g.date} className="flex flex-col">
             <div className="mb-1.5 flex items-baseline justify-between px-0.5">
-              <h2 className="text-heading">{friendlyDate(g.date)}</h2>
+              <h2 className="text-heading tabular-nums">{friendlyDate(g.date)}</h2>
               <span className="text-body tabular-nums" style={{ color: 'var(--text-muted)' }}>
                 {formatSignedMoney(g.total, baseCurrency)}
               </span>
             </div>
 
             {wide ? (
-              <Card variant="flat" className="divider-list overflow-hidden rounded-2xl">
+              <Card variant="flat" className="divider-list overflow-hidden rounded-3xl">
                 {g.items.map((t) => {
                   const selected = editTx?.id === t.id;
                   const meta = [t.isTransfer ? null : t.categoryName || 'Uncategorized', t.accountName, t.notes || null].filter(Boolean).join(' · ');
                   return (
                     <div
                       key={t.id}
-                      className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
+                      className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
                       style={{
                         backgroundColor: selected ? 'var(--accent-soft)' : undefined,
                       }}
@@ -902,7 +908,7 @@ export function ActivityPage({
 
                       <div
                         className={`flex shrink-0 items-center gap-1 transition-opacity ${
-                          selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                          selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
                         }`}
                       >
                         {!t.reconciled && (
@@ -911,7 +917,7 @@ export function ActivityPage({
                             onClick={() => void toggleCleared(t)}
                             aria-label={t.cleared ? `Mark ${t.payeeName} uncleared` : `Mark ${t.payeeName} cleared`}
                             title={t.cleared ? 'Mark uncleared' : 'Mark cleared'}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-subtle)]"
+                            className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
                             style={{ color: t.cleared ? 'var(--accent-text)' : 'var(--text-muted)' }}
                           >
                             <Check className="h-4 w-4" />
@@ -923,7 +929,7 @@ export function ActivityPage({
                             onClick={() => deleteWithUndo(t)}
                             aria-label={`Delete ${t.payeeName}`}
                             title={t.isTransfer ? 'Delete transfer' : 'Delete transaction'}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--negative-soft)]"
+                            className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--negative-soft)]"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1025,6 +1031,8 @@ export function ActivityPage({
                   : undefined
               }
             />
+          ) : loading && txs.length === 0 && !txError ? (
+            <Skeleton className="h-60 rounded-3xl" aria-busy="true" />
           ) : (
             <>
               <Card as="section" variant="flat" aria-label="Monthly summary" className="rounded-3xl p-5">
@@ -1047,7 +1055,7 @@ export function ActivityPage({
                     type="button"
                     aria-pressed={filters.kind === 'in'}
                     onClick={() => toggleKind('in')}
-                    className="-mx-2 flex items-baseline justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                    className="-mx-2 flex items-baseline justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
                     style={{ backgroundColor: filters.kind === 'in' ? 'var(--positive-soft)' : undefined }}
                   >
                     <span className="text-body" style={{ color: 'var(--text-muted)' }}>
@@ -1061,14 +1069,14 @@ export function ActivityPage({
                     type="button"
                     aria-pressed={filters.kind === 'out'}
                     onClick={() => toggleKind('out')}
-                    className="-mx-2 flex items-baseline justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                    className="-mx-2 flex items-baseline justify-between gap-3 rounded-xl px-2 py-2 text-left transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
                     style={{ backgroundColor: filters.kind === 'out' ? 'var(--bg-subtle)' : undefined }}
                   >
                     <span className="text-body" style={{ color: 'var(--text-muted)' }}>
                       Money out
                     </span>
                     <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                      {month.out > 0 ? `-${formatMoney(month.out, baseCurrency)}` : formatMoney(0, baseCurrency)}
+                      {month.out > 0 ? `−${formatMoney(month.out, baseCurrency)}` : formatMoney(0, baseCurrency)}
                     </span>
                   </Button>
                 </div>
@@ -1086,7 +1094,7 @@ export function ActivityPage({
                         {toReview.length}
                       </Badge>
                     ) : (
-                      <span className="text-body font-normal tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      <span className="text-body tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         · 0
                       </span>
                     )}
@@ -1227,27 +1235,27 @@ export function ActivityPage({
         }
       />
 
-      <Sheet financialForm open={testOpen} onClose={() => setTestOpen(false)} title="Test email parser" subtitle="Simulates an incoming bank alert email">
+      <Sheet financialForm open={testOpen} dismissible={!testBusy} onClose={() => setTestOpen(false)} title="Test email parser" subtitle="Simulates an incoming bank alert email">
         <form onSubmit={runTest} className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="test-from" className="text-label" style={{ color: 'var(--text-muted)' }}>
+            <Label htmlFor="test-from" className="text-label" style={{ color: 'var(--text-secondary)' }}>
               From
             </Label>
             <Input id="test-from" value={testFrom} onChange={(e) => setTestFrom(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="test-subject" className="text-label" style={{ color: 'var(--text-muted)' }}>
+            <Label htmlFor="test-subject" className="text-label" style={{ color: 'var(--text-secondary)' }}>
               Subject
             </Label>
             <Input id="test-subject" value={testSubject} onChange={(e) => setTestSubject(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="test-body" className="text-label" style={{ color: 'var(--text-muted)' }}>
+            <Label htmlFor="test-body" className="text-label" style={{ color: 'var(--text-secondary)' }}>
               Email body
             </Label>
             <Textarea id="test-body" rows={4} value={testBody} onChange={(e) => setTestBody(e.target.value)} />
           </div>
-          <Button type="submit" disabled={testBusy} variant="default" className="h-12 w-full rounded-2xl text-body disabled:opacity-50">
+          <Button type="submit" disabled={testBusy} variant="default" className="h-12 w-full rounded-2xl text-body">
             {testBusy ? 'Parsing…' : 'Queue & parse test email'}
           </Button>
         </form>

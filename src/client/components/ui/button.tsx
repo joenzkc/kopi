@@ -9,6 +9,8 @@ const buttonVariants = cva('', {
       unstyled: '',
       default: 'btn-primary',
       secondary: 'btn-secondary',
+      destructive: 'btn-destructive',
+      'destructive-soft': 'btn-destructive-soft',
     },
   },
   defaultVariants: { variant: 'unstyled' },

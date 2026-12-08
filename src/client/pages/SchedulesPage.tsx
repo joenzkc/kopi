@@ -102,22 +102,6 @@ export function SchedulesPage({
     void load();
   }, [load, refreshTrigger, dataVersion]);
 
-  // Escape closes inline desktop editor when no confirmation dialog is open.
-  useEffect(() => {
-    if (!active || !wide || !editorOpen) return;
-    function onKey(e: KeyboardEvent) {
-      if (e.key !== 'Escape' || deleteCandidate || postCandidate || saving) return;
-      const target = e.target as HTMLElement | null;
-      const inField = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
-      if (!inField) {
-        setEditorOpen(false);
-        setEditing(null);
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [active, wide, editorOpen, deleteCandidate, postCandidate, saving]);
-
   const handledRequest = useRef<number | null>(null);
   useEffect(() => {
     if (!openRequest || !data || handledRequest.current === openRequest.nonce) return;
@@ -421,7 +405,7 @@ export function SchedulesPage({
             type="button"
             onClick={openCreate}
             variant="default"
-            className="hidden h-10 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-label xl:inline-flex"
+            className="hidden h-12 shrink-0 items-center gap-1.5 rounded-2xl px-4 text-label xl:inline-flex"
           >
             <Plus className="h-4 w-4" />
             New bill
@@ -429,7 +413,7 @@ export function SchedulesPage({
         </div>
 
         {error && (
-          <Card variant="flat" className="rounded-2xl p-6 text-center" role="alert">
+          <Card variant="flat" className="rounded-3xl p-6 text-center" role="alert">
             <p className="text-body font-semibold" style={{ color: 'var(--negative)' }}>{error}</p>
             <Button type="button" onClick={() => void load()} variant="secondary" className="mt-3 rounded-xl px-4 py-2 text-label">
               Retry
@@ -453,12 +437,12 @@ export function SchedulesPage({
               {tab === 'upcoming'
                 ? 'Nothing due in the next 30 days.'
                 : tab === 'completed'
-                  ? 'Completed schedules appear here.'
-                  : 'Add recurring bills, subscriptions, or salary schedules.'}
+                  ? 'Completed bills appear here.'
+                  : 'Add recurring bills, subscriptions, or salary.'}
             </p>
           </Card>
         ) : (
-          <Card variant="flat" className="divider-list overflow-hidden rounded-2xl">
+          <Card variant="flat" className="divider-list overflow-hidden rounded-3xl">
             {list.map((s) => {
               const title = s.name || s.payeeName || 'Untitled bill';
               const due = getDueBadgeStyle(s);
@@ -474,7 +458,7 @@ export function SchedulesPage({
                 return (
                   <div
                     key={s.id}
-                    className="group flex items-center gap-3 px-4 py-3 transition-colors"
+                    className="group flex items-center gap-3 px-4 py-3 transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
                     style={{ backgroundColor: selected ? 'var(--accent-soft)' : undefined }}
                   >
                     <Button
@@ -490,7 +474,7 @@ export function SchedulesPage({
                             {title}
                           </span>
                           {!s.completed && (
-                            <Badge className="px-2 py-0.5 text-caption font-semibold" style={due.style}>
+                            <Badge className="px-2 py-0.5 text-caption font-semibold tabular-nums" style={due.style}>
                               {due.text}
                             </Badge>
                           )}
@@ -504,7 +488,7 @@ export function SchedulesPage({
                             </Badge>
                           )}
                         </span>
-                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                           <span className="inline-flex items-center gap-1">
                             <Repeat className="h-3 w-3 shrink-0" />
                             {s.recurrenceLabel}
@@ -518,7 +502,7 @@ export function SchedulesPage({
 
                     <div
                       className={`flex shrink-0 items-center gap-1 transition-opacity ${
-                        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+                        selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
                       }`}
                     >
                       {canPost && (
@@ -526,7 +510,7 @@ export function SchedulesPage({
                           type="button"
                           variant="secondary"
                           onClick={() => setPostCandidate(s)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-caption font-semibold"
+                          className="inline-flex h-8 min-h-0 min-w-0 items-center gap-1 rounded-lg px-2.5 text-caption font-semibold"
                         >
                           <Play className="h-3 w-3" style={{ color: 'var(--accent-text)' }} />
                           Post now
@@ -537,7 +521,7 @@ export function SchedulesPage({
                         onClick={() => setDeleteCandidate(s)}
                         aria-label={`Delete ${title}`}
                         title="Delete bill"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--negative-soft)]"
+                        className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--negative-soft)]"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -598,7 +582,7 @@ export function SchedulesPage({
                           <Zap className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-text)' }} aria-label="Auto-post enabled" />
                         )}
                       </span>
-                      <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                      <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         {[s.recurrenceLabel, compactDate, s.accountName].filter(Boolean).join(' · ')}
                       </span>
                     </span>
@@ -610,7 +594,7 @@ export function SchedulesPage({
                         {formatSignedMoney(s.amountCents / 100, baseCurrency)}
                       </span>
                       {!s.completed && (
-                        <Badge className="px-2 py-0.5 text-[11px] font-semibold leading-none" style={due.style}>
+                        <Badge className="px-2 py-0.5 text-caption font-semibold leading-none tabular-nums" style={due.style}>
                           {due.text}
                         </Badge>
                       )}
@@ -628,7 +612,7 @@ export function SchedulesPage({
       {wide && (
         <aside className="xl:sticky xl:top-8 xl:col-start-2 xl:row-start-1">
           {editorOpen ? (
-            <BillEditorPanel {...formProps} onClose={closeEditor} />
+            <BillEditorPanel {...formProps} dirty={formState !== initialForm} onClose={closeEditor} />
           ) : (
             <BillsSummaryPanel summary={data?.summary ?? null} baseCurrency={baseCurrency} />
           )}
@@ -680,7 +664,6 @@ export function SchedulesPage({
           dismissible={!saving}
           onClose={closeEditor}
           title={editing ? 'Edit bill' : 'New bill'}
-          subtitle="Saved directly to Actual Budget"
         >
           <BillEditorForm {...formProps} />
         </Sheet>

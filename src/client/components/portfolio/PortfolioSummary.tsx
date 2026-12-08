@@ -3,7 +3,7 @@ import type { PortfolioResponse, RsuSummary } from '@shared/types';
 import { HIDDEN_VALUE, useFinancialValues } from '../../lib/valueVisibility';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { FILTER_ORDER, TYPE_META, formatShortDate, formatVestCountdown, tileVars, visibleUnits, type AllocationKey, type PortfolioFilter } from './format';
+import { FILTER_ORDER, TYPE_META, formatShortDate, formatVestCountdown, seriesVar, visibleUnits, type AllocationKey, type PortfolioFilter } from './format';
 
 /** Borderless hero like Home: label, display total with muted cents, one change pill. */
 export function PortfolioHero({
@@ -93,6 +93,11 @@ export function PortfolioFilterRail({
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
   const barSlices = [...visible].filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
 
+  const scrollChipIntoView = (el: HTMLElement) => {
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
+  };
+
   return (
     <div
       className="sticky top-0 z-10 -mx-5 flex flex-col gap-2.5 px-5 py-2.5 backdrop-blur-md md:-mx-10 md:px-10"
@@ -110,7 +115,7 @@ export function PortfolioFilterRail({
               className="h-full transition-opacity duration-200"
               style={{
                 width: `${(s.value / total) * 100}%`,
-                backgroundColor: tileVars(TYPE_META[s.key].tile).backgroundColor,
+                backgroundColor: seriesVar(TYPE_META[s.key].tile),
                 opacity: filter === 'all' || filter === s.key ? 1 : 0.22,
               }}
             />
@@ -126,7 +131,7 @@ export function PortfolioFilterRail({
       >
         <RadioGroupItem
           value="all"
-          onClick={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })}
+          onClick={(e) => scrollChipIntoView(e.currentTarget)}
           className="flex h-10 min-h-0 min-w-[3.25rem] shrink-0 items-center justify-center rounded-full px-4 text-label transition-colors duration-150"
           style={{
             backgroundColor: filter === 'all' ? 'var(--accent)' : 'var(--bg-surface)',
@@ -145,7 +150,7 @@ export function PortfolioFilterRail({
             <RadioGroupItem
               key={s.key}
               value={s.key}
-              onClick={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })}
+              onClick={(e) => scrollChipIntoView(e.currentTarget)}
               className="flex h-10 min-h-0 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-label transition-colors duration-150"
               style={{
                 backgroundColor: on ? 'var(--accent)' : 'var(--bg-surface)',
@@ -156,7 +161,7 @@ export function PortfolioFilterRail({
                 aria-hidden="true"
                 className="h-2 w-2 shrink-0 rounded-full"
                 style={{
-                  backgroundColor: on ? 'var(--accent-fg)' : tileVars(TYPE_META[s.key].tile).backgroundColor,
+                  backgroundColor: on ? 'var(--accent-fg)' : seriesVar(TYPE_META[s.key].tile),
                   opacity: on ? 0.7 : 1,
                 }}
               />
@@ -200,7 +205,7 @@ export function RsuOverviewCard({
     <section className="flex flex-col gap-2">
       <div className="flex min-h-11 items-center justify-between gap-3 px-1">
         <div className="flex items-center gap-2">
-          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: tileVars(TYPE_META.rsu.tile).backgroundColor }} />
+          <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: seriesVar(TYPE_META.rsu.tile) }} />
           <h2 className="text-heading">RSUs</h2>
         </div>
         <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -212,7 +217,7 @@ export function RsuOverviewCard({
       <Button
         type="button"
         onClick={onOpen}
-        className="press flex w-full items-center justify-between gap-3 rounded-3xl p-4 text-left transition-colors hover:bg-[var(--bg-hover)]"
+        className="press flex w-full items-center justify-between gap-3 rounded-3xl p-4 text-left transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
         style={{ backgroundColor: 'var(--bg-surface)' }}
       >
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">

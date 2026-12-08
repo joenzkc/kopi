@@ -45,6 +45,11 @@ export function tileVars(index: number): { backgroundColor: string; color: strin
   return { backgroundColor: `var(--tile-bg-${index})`, color: `var(--tile-fg-${index})` };
 }
 
+/** Contrast-safe series colour for bars, allocation slices, and dots (stays distinct in Mono mode and Day theme). */
+export function seriesVar(index: number): string {
+  return `var(--series-${index})`;
+}
+
 export function visibleUnits(n: number): string {
   if (!Number.isFinite(n)) return '0';
   return new Intl.NumberFormat('en-SG', { maximumSignificantDigits: 12 }).format(n);

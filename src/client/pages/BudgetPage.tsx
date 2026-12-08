@@ -15,10 +15,9 @@ import { DesktopPlanWorkspace } from '../components/budget/DesktopPlanWorkspace'
 import { useMonthPlan, type MonthPlanState } from '../components/budget/useMonthPlan';
 import { historyBarColor } from '../components/budget/CategoryHistory';
 import { Button } from '@client/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
 import { Card } from '@client/components/ui/card';
+import { Segmented } from '@client/components/ui/segmented';
 import { Skeleton } from '@client/components/ui/skeleton';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
 
 export { ProgressBar, spentRatio };
 
@@ -384,11 +383,22 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
 
   if (!data) {
     return renderPage(
-      <div className="flex flex-col gap-5" aria-busy="true">
-        {monthNav}
-        <Skeleton className="h-44 rounded-3xl" />
-        <Skeleton className="h-64 rounded-3xl" />
-      </div>
+      wide ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_23rem] items-start gap-8" aria-busy="true">
+          <div className="flex min-w-0 flex-col gap-5">
+            {monthNav}
+            <Skeleton className="h-44 rounded-3xl" />
+            <Skeleton className="h-64 rounded-3xl" />
+          </div>
+          <Skeleton className="h-56 rounded-3xl" />
+        </div>
+      ) : (
+        <div className="flex flex-col gap-5" aria-busy="true">
+          {monthNav}
+          <Skeleton className="h-44 rounded-3xl" />
+          <Skeleton className="h-64 rounded-3xl" />
+        </div>
+      ),
     );
   }
 
@@ -481,7 +491,7 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
           style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
         >
           <AlertTriangle className="h-5 w-5 shrink-0" />
-          <span className="flex-1 text-body font-semibold">
+          <span className="flex-1 text-body font-semibold tabular-nums">
             {data.overspentCount} categor{data.overspentCount === 1 ? 'y is' : 'ies are'} overspent
           </span>
           <span className="shrink-0 text-label">{filter === 'overspent' ? 'Show all' : 'Show'}</span>
@@ -491,30 +501,24 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   );
 
   const filterControl = (
-    <>
-      <RadioGroup value={filter} onValueChange={(value) => setFilter(value as Filter)} aria-label="Filter categories" className="relative grid grid-cols-3 gap-1 rounded-2xl p-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
-        <SegmentThumb index={(['all', 'overspent', 'available'] as const).indexOf(filter)} />
-        {(
-          [
-            ['all', 'All'],
-            ['overspent', `Overspent${data.overspentCount ? ` · ${data.overspentCount}` : ''}`],
-            ['available', 'Money left'],
-          ] as const
-        ).map(([id, label]) => {
-          const on = filter === id;
-          return (
-            <RadioGroupItem
-              key={id}
-              value={id}
-              className="relative h-10 rounded-xl text-label transition-colors duration-150"
-              style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-            >
-              {label}
-            </RadioGroupItem>
-          );
-        })}
-      </RadioGroup>
-    </>
+    <Segmented<Filter>
+      ariaLabel="Filter categories"
+      surface="surface"
+      value={filter}
+      onChange={setFilter}
+      options={[
+        { value: 'all', label: 'All' },
+        {
+          value: 'overspent',
+          label: (
+            <span className="tabular-nums">
+              Overspent{data.overspentCount ? ` · ${data.overspentCount}` : ''}
+            </span>
+          ),
+        },
+        { value: 'available', label: 'Money left' },
+      ]}
+    />
   );
 
   const emptyMessage = (
@@ -623,27 +627,47 @@ export function BudgetPage({ budgetId, baseCurrency, accounts, categories, payee
   const incomeSection = (
     <>
       {filter === 'all' && incomeGroups.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-between px-1">
-            <h2 className="text-heading">Income</h2>
-            <span className="text-body font-semibold tabular-nums" style={{ color: data.totalIncome > 0 ? 'var(--positive)' : 'var(--text-muted)' }}>
-              {money(data.totalIncome)} received
-            </span>
-          </div>
-          {incomeRows.length > 0 && (
-            <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
-              {incomeRows.map((c, i) => (
-                <div key={c.id} className="flex items-center gap-3 py-3" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
-                  <Tile colorKey={c.name} label={c.name} size={38} />
-                  <span className="flex-1 truncate text-body">{c.name}</span>
-                  <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--positive)' }}>
-                    {money(c.spent)}
-                  </span>
-                </div>
-              ))}
+        wide ? (
+          <section aria-label="Income" className="flex flex-col overflow-hidden rounded-3xl" style={{ backgroundColor: 'var(--bg-surface)' }}>
+            <div className="flex items-baseline justify-between px-4 py-3">
+              <h2 className="text-heading">Income</h2>
+              <span className="text-label font-semibold tabular-nums" style={{ color: data.totalIncome > 0 ? 'var(--positive)' : 'var(--text-muted)' }}>
+                {money(data.totalIncome)} received
+              </span>
             </div>
-          )}
-        </section>
+            {incomeRows.map((c) => (
+              <div key={c.id} className="flex items-center gap-2.5 px-4 py-2.5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+                <Tile colorKey={c.name} label={c.name} size={30} />
+                <span className="flex-1 truncate text-body">{c.name}</span>
+                <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--positive)' }}>
+                  {money(c.spent)}
+                </span>
+              </div>
+            ))}
+          </section>
+        ) : (
+          <section className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between px-1">
+              <h2 className="text-heading">Income</h2>
+              <span className="text-body font-semibold tabular-nums" style={{ color: data.totalIncome > 0 ? 'var(--positive)' : 'var(--text-muted)' }}>
+                {money(data.totalIncome)} received
+              </span>
+            </div>
+            {incomeRows.length > 0 && (
+              <div className="flex flex-col rounded-3xl px-4" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                {incomeRows.map((c, i) => (
+                  <div key={c.id} className="flex items-center gap-3 py-3" style={{ borderTop: i === 0 ? 'none' : '1px solid var(--border-subtle)' }}>
+                    <Tile colorKey={c.name} label={c.name} size={38} />
+                    <span className="flex-1 truncate text-body">{c.name}</span>
+                    <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--positive)' }}>
+                      {money(c.spent)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )
       )}
     </>
   );

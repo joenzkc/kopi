@@ -6,8 +6,7 @@ import { useFinancialValues } from '../../lib/valueVisibility';
 import { accountActualCents, accountInvestCents, cleanLinkLabel, type AccountGroup, type ManagedAccount } from '../../lib/accountsSummary';
 import { Sheet } from '../Sheet';
 import { Button } from '@client/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Segmented } from '@client/components/ui/segmented';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
@@ -31,31 +30,15 @@ export function AccountKindSegmented({
   label: string;
 }) {
   return (
-    <RadioGroup
+    <Segmented<'on-budget' | 'off-budget'>
+      ariaLabel={label}
       value={value ? 'off-budget' : 'on-budget'}
-      onValueChange={(kind) => onChange(kind === 'off-budget')}
-      aria-label={label}
-      className="relative grid grid-cols-2 gap-1 rounded-2xl p-1"
-      style={{ backgroundColor: 'var(--bg-subtle)' }}
-    >
-      <SegmentThumb index={value ? 1 : 0} />
-      {[
-        { off: false, text: 'On budget' },
-        { off: true, text: 'Off budget' },
-      ].map((o) => {
-        const on = value === o.off;
-        return (
-          <RadioGroupItem
-            key={o.text}
-            value={o.off ? 'off-budget' : 'on-budget'}
-            className="relative h-10 rounded-xl text-label transition-colors duration-150"
-            style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-          >
-            {o.text}
-          </RadioGroupItem>
-        );
-      })}
-    </RadioGroup>
+      onChange={(kind) => onChange(kind === 'off-budget')}
+      options={[
+        { value: 'on-budget', label: 'On budget' },
+        { value: 'off-budget', label: 'Off budget' },
+      ]}
+    />
   );
 }
 
@@ -285,39 +268,22 @@ export function AccountManagePanel({
   const headerContent = !account.closed ? (
     <div className="flex flex-col gap-2.5 pt-2">
       <div className="flex items-center justify-between gap-2">
-        <RadioGroup
+        <Segmented<ManageTab>
+          ariaLabel="Account sections"
           value={tab}
-          onValueChange={(v) => setTab(v as ManageTab)}
-          aria-label="Account sections"
-          className="relative grid flex-1 grid-cols-2 gap-1 rounded-2xl p-1"
-          style={{ backgroundColor: 'var(--bg-subtle)' }}
-        >
-          <SegmentThumb index={tab === 'email' ? 1 : 0} />
-          {(
-            [
-              ['details', 'Details'],
-              ['email', linkCount > 0 ? `Email · ${linkCount}` : 'Email'],
-            ] as const
-          ).map(([id, label]) => {
-            const on = tab === id;
-            return (
-              <RadioGroupItem
-                key={id}
-                value={id}
-                className="relative h-9 rounded-xl text-label transition-colors duration-150"
-                style={{ color: on ? 'var(--accent-fg)' : 'var(--text-muted)' }}
-              >
-                {label}
-              </RadioGroupItem>
-            );
-          })}
-        </RadioGroup>
+          onChange={setTab}
+          className="flex-1"
+          options={[
+            { value: 'details', label: 'Details' },
+            { value: 'email', label: linkCount > 0 ? `Email · ${linkCount}` : 'Email' },
+          ]}
+        />
         {inline && (
           <Button
             type="button"
             variant="secondary"
             onClick={() => onOpenTransactions(account.id)}
-            className="flex h-11 shrink-0 items-center gap-1 rounded-2xl px-3 text-label"
+            className="flex h-12 shrink-0 items-center gap-1 rounded-2xl px-3.5 text-label"
             title="View transactions"
           >
             <span>History</span>
@@ -370,9 +336,9 @@ export function AccountManagePanel({
                   maxLength={100}
                 />
                 {nameError && (
-                  <p id="acc-edit-name-err" className="text-caption" style={{ color: 'var(--negative)' }}>
+                  <Alert as="p" id="acc-edit-name-err" variant="field">
                     {nameError}
-                  </p>
+                  </Alert>
                 )}
               </div>
 
@@ -446,8 +412,8 @@ export function AccountManagePanel({
                 {editOff ? KIND_HELP.tracking : KIND_HELP.budget}
               </p>
               {confirmKind && (
-                <div className="flex flex-col gap-3 rounded-2xl p-3.5" style={{ backgroundColor: 'var(--warning-soft)' }}>
-                  <p className="flex gap-2 text-caption leading-relaxed" style={{ color: 'var(--warning)' }}>
+                <Alert variant="warning" className="flex flex-col gap-3 rounded-2xl p-3.5">
+                  <p className="flex gap-2 text-caption leading-relaxed">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                     <span>
                       <strong>
@@ -466,15 +432,15 @@ export function AccountManagePanel({
                         setConfirmKind(false);
                       }}
                       variant="secondary"
-                      className="h-10 flex-1 rounded-xl text-label"
+                      className="h-11 flex-1 rounded-xl text-label"
                     >
                       Cancel
                     </Button>
-                    <Button type="button" disabled={busy} onClick={handleSaveKind} variant="default" className="h-10 flex-1 rounded-xl text-label disabled:opacity-50">
+                    <Button type="button" disabled={busy} onClick={handleSaveKind} variant="default" className="h-11 flex-1 rounded-xl text-label">
                       {busy ? 'Switching…' : `Make it ${editOff ? 'off budget' : 'on budget'}`}
                     </Button>
                   </div>
-                </div>
+                </Alert>
               )}
             </div>
 
@@ -483,9 +449,9 @@ export function AccountManagePanel({
               {!closing ? (
                 <Button
                   type="button"
+                  variant="destructive-soft"
                   onClick={() => setClosing(true)}
                   className="h-11 rounded-2xl text-label"
-                  style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}
                 >
                   Close account…
                 </Button>
@@ -496,14 +462,14 @@ export function AccountManagePanel({
                     Closed accounts keep their history and can be reopened later.
                   </p>
                   {account.linkedHoldings > 0 && (
-                    <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+                    <Alert as="p" variant="warning" className="text-caption">
                       {account.linkedHoldings} portfolio holding{account.linkedHoldings === 1 ? ' syncs' : 's sync'} into this account. Unlink {account.linkedHoldings === 1 ? 'it' : 'them'} in Invest so syncing doesn’t fail.
-                    </p>
+                    </Alert>
                   )}
                   {actualBalance !== 0 && (
                     <>
                       <div>
-                        <Label htmlFor="acc-transfer" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
+                        <Label htmlFor="acc-transfer" className="mb-1 block text-label tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                           Move the remaining {money(actualBalance)} to
                         </Label>
                         <Select
@@ -533,15 +499,15 @@ export function AccountManagePanel({
                     </>
                   )}
                   <div className="flex gap-2">
-                    <Button type="button" onClick={() => setClosing(false)} variant="secondary" className="h-11 flex-1 rounded-2xl text-label">
+                    <Button type="button" onClick={() => setClosing(false)} variant="secondary" className="h-11 flex-1 rounded-xl text-label">
                       Keep open
                     </Button>
                     <Button
                       type="button"
+                      variant="destructive"
                       disabled={busy || !canClose}
                       onClick={handleCloseAccount}
-                      className="h-11 flex-1 rounded-2xl text-label disabled:opacity-40"
-                      style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}
+                      className="h-11 flex-1 rounded-xl text-label"
                     >
                       {busy ? 'Closing…' : 'Close account'}
                     </Button>
@@ -582,7 +548,7 @@ export function AccountManagePanel({
                       onClick={() => setUnlinking(l)}
                       disabled={busy}
                       aria-label={`Unlink ${cleanLinkLabel(l.label)}`}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--bg-hover)]"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
                       style={muted}
                     >
                       <X className="h-4 w-4" />
@@ -603,10 +569,10 @@ export function AccountManagePanel({
                   </Button>
                   <Button
                     type="button"
+                    variant="destructive"
                     disabled={busy}
                     onClick={() => handleUnlink(unlinking)}
                     className="h-11 flex-1 rounded-xl text-label"
-                    style={{ backgroundColor: 'var(--negative)', color: 'var(--bg-canvas)' }}
                   >
                     Unlink
                   </Button>
@@ -620,7 +586,7 @@ export function AccountManagePanel({
               </span>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto_5.75rem]">
                 <div className="flex min-w-0 flex-col gap-1">
-                  <Label htmlFor="link-issuer" className="text-caption" style={muted}>
+                  <Label htmlFor="link-issuer" className="text-label" style={{ color: 'var(--text-secondary)' }}>
                     Bank
                   </Label>
                   <Input
@@ -643,7 +609,7 @@ export function AccountManagePanel({
                   </datalist>
                 </div>
                 <div className="flex flex-col gap-1">
-                  <Label htmlFor="link-kind" className="text-caption" style={muted}>
+                  <Label htmlFor="link-kind" className="text-label" style={{ color: 'var(--text-secondary)' }}>
                     Kind
                   </Label>
                   <Select
@@ -660,7 +626,7 @@ export function AccountManagePanel({
                   />
                 </div>
                 <div className="flex flex-col gap-1">
-                  <Label htmlFor="link-last4" className="text-caption" style={muted}>
+                  <Label htmlFor="link-last4" className="text-label" style={{ color: 'var(--text-secondary)' }}>
                     Last 4
                   </Label>
                   <Input
@@ -681,9 +647,9 @@ export function AccountManagePanel({
                 </div>
               </div>
               {linkErrorText && (
-                <p id="link-form-err" className="text-caption" style={{ color: 'var(--negative)' }}>
+                <Alert as="p" id="link-form-err" variant="field">
                   {linkErrorText}
-                </p>
+                </Alert>
               )}
               <Button type="submit" disabled={busy} variant="secondary" className="h-11 rounded-xl text-label disabled:opacity-50">
                 {busy ? 'Linking…' : 'Link card or account'}

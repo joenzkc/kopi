@@ -10,9 +10,9 @@ import { apiFetch } from '../lib/api';
 import { getServiceWorkerRegistration, setPushWanted, urlBase64ToUint8Array } from '../lib/push';
 import { friendlyDate } from '../lib/recent';
 import { ConfirmAction } from './settings/SettingsUI';
+import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
-import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
-import { SegmentThumb } from '@client/components/ui/segment-thumb';
+import { Segmented } from '@client/components/ui/segmented';
 import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
@@ -332,21 +332,21 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
         </div>
 
         {!isSecure ? (
-          <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+          <Alert as="p" variant="warning" className="text-caption">
             Web Push requires HTTPS (your Cloudflare Tunnel domain) or localhost.
-          </p>
+          </Alert>
         ) : iosNonStandalone ? (
-          <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+          <Alert as="p" variant="warning" className="text-caption">
             On iPhone &amp; iPad, tap Share → <strong>Add to Home Screen</strong>, then open Kopi from your Home Screen to enable push notifications.
-          </p>
+          </Alert>
         ) : !pushSupported ? (
-          <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' }}>
+          <Alert as="p" variant="warning" className="text-caption">
             This browser does not support Web Push notifications.
-          </p>
+          </Alert>
         ) : permission === 'denied' ? (
-          <p className="rounded-xl px-3 py-2 text-caption" style={{ backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }}>
+          <Alert as="p" variant="destructive-banner" className="text-caption">
             Notifications are blocked for this site. Re-enable them in your browser or device settings, then reload Kopi.
-          </p>
+          </Alert>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
             {isThisDeviceRegistered ? (
@@ -404,38 +404,19 @@ export function NotificationsSection({ onToast }: NotificationsSectionProps) {
         />
 
         {prefs.emailTransactions && (
-          <div className={`pb-3.5 ${!prefs.enabled ? 'opacity-45' : ''}`}>
-            <RadioGroup
-              value={prefs.emailMode}
-              onValueChange={(value) => void updatePrefs({ emailMode: value as NotificationPrefs['emailMode'] })}
-              aria-label="Email notification filter"
+          <div className="pb-3.5">
+            <Segmented<NotificationPrefs['emailMode']>
+              ariaLabel="Email notification filter"
+              surface="surface"
               disabled={!prefs.enabled}
-              className="relative grid grid-cols-3 gap-1 rounded-xl p-1"
-              style={{ backgroundColor: 'var(--bg-surface)' }}
-            >
-              <SegmentThumb index={(['all', 'review_only', 'imported_only'] as const).indexOf(prefs.emailMode)} />
-              {(
-                [
-                  ['all', 'All'],
-                  ['review_only', 'Needs review'],
-                  ['imported_only', 'Auto-imported'],
-                ] as const
-              ).map(([mode, label]) => {
-                const on = prefs.emailMode === mode;
-                return (
-                  <RadioGroupItem
-                    key={mode}
-                    value={mode}
-                    className="relative h-8 rounded-lg text-label transition-colors duration-150"
-                    style={{
-                      color: on ? 'var(--accent-fg)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {label}
-                  </RadioGroupItem>
-                );
-              })}
-            </RadioGroup>
+              value={prefs.emailMode}
+              onChange={(value) => void updatePrefs({ emailMode: value })}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'review_only', label: 'Needs review' },
+                { value: 'imported_only', label: 'Auto-imported' },
+              ]}
+            />
           </div>
         )}
 

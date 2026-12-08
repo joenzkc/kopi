@@ -106,7 +106,7 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
                 value={a.id}
                 aria-label={a.label}
                 onClick={on ? () => set({ accent: a.id }) : undefined}
-                className="flex min-h-11 min-w-0 flex-col items-center gap-1.5 py-0.5 text-[11px] sm:text-caption"
+                className="flex min-h-11 min-w-0 flex-col items-center gap-1.5 py-0.5 text-caption"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full sm:h-10 sm:w-10" style={{ backgroundColor: a.hex, boxShadow: swatchRing(on), color: readableOn(a.hex) }}>
@@ -180,9 +180,6 @@ export function AppearanceSection({ appearance, onChange }: AppearanceSectionPro
           Reset to Midnight + Lime
         </Button>
       </div>
-      <p className="text-caption text-pretty" style={{ color: 'var(--text-muted)' }}>
-        Saved on your server so all your devices stay in sync.
-      </p>
     </Card>
   );
 }

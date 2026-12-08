@@ -130,12 +130,19 @@
   --info: #8EC5FF;
   --info-soft: #23303F;
   --card-shadow: none;
+  --overlay-shadow: 0 20px 56px -16px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.25);
   --tile-bg-0: #FFC78A; --tile-fg-0: #0D0E11;
   --tile-bg-1: #8FE3B0; --tile-fg-1: #0D0E11;
   --tile-bg-2: #8EC5FF; --tile-fg-2: #0D0E11;
   --tile-bg-3: #FFB3C7; --tile-fg-3: #0D0E11;
   --tile-bg-4: #B9A6FF; --tile-fg-4: #0D0E11;
   --tile-bg-5: #FFE08A; --tile-fg-5: #0D0E11;
+  --series-0: #FFC78A;
+  --series-1: #8FE3B0;
+  --series-2: #8EC5FF;
+  --series-3: #FFB3C7;
+  --series-4: #B9A6FF;
+  --series-5: #FFE08A;
   color-scheme: dark;
 }
 
@@ -221,10 +228,6 @@ html {
   text-size-adjust: 100%;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
 .safe-pb {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
@@ -270,14 +273,37 @@ html {
     transition: background-color 150ms ease, opacity 150ms ease, transform 100ms ease;
   }
 
-  .btn-primary:hover:not(:disabled) {
-    background-color: var(--accent-hover);
+  @media (hover: hover) {
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--accent-hover);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background-color: var(--bg-hover);
+    }
+
+    .btn-destructive:hover:not(:disabled),
+    .btn-destructive-soft:hover:not(:disabled) {
+      opacity: 0.9;
+    }
   }
 
   .btn-primary:active:not(:disabled),
   .btn-secondary:active:not(:disabled),
+  .btn-destructive:active:not(:disabled),
+  .btn-destructive-soft:active:not(:disabled),
   .press:active:not(:disabled) {
     transform: scale(0.97);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .btn-primary:active:not(:disabled),
+    .btn-secondary:active:not(:disabled),
+    .btn-destructive:active:not(:disabled),
+    .btn-destructive-soft:active:not(:disabled),
+    .press:active:not(:disabled) {
+      transform: none;
+    }
   }
 
   .btn-secondary {
@@ -289,12 +315,26 @@ html {
     transition: background-color 150ms ease, border-color 150ms ease, transform 100ms ease;
   }
 
-  .btn-secondary:hover:not(:disabled) {
-    background-color: var(--bg-hover);
+  .btn-destructive {
+    background-color: var(--negative);
+    color: var(--bg-canvas);
+    font-weight: 700;
+    --tw-font-weight: 700; /* see .btn-primary */
+    transition: opacity 150ms ease, transform 100ms ease;
+  }
+
+  .btn-destructive-soft {
+    background-color: var(--negative-soft);
+    color: var(--negative);
+    font-weight: 700;
+    --tw-font-weight: 700; /* see .btn-primary */
+    transition: opacity 150ms ease, transform 100ms ease;
   }
 
   .btn-primary:disabled,
-  .btn-secondary:disabled {
+  .btn-secondary:disabled,
+  .btn-destructive:disabled,
+  .btn-destructive-soft:disabled {
     opacity: 0.5;
     cursor: not-allowed;
     transform: none;
@@ -401,7 +441,7 @@ html {
     border: 1px solid var(--border-strong);
     background-color: var(--bg-surface);
     color: var(--text-primary);
-    box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.2);
+    box-shadow: var(--overlay-shadow);
     transform-origin: var(--transform-origin);
     outline: none;
     transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
@@ -595,7 +635,7 @@ html {
   border-radius: 1.5rem;
   background-color: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: 0 20px 60px -16px rgb(0 0 0 / 0.6);
+  box-shadow: var(--overlay-shadow);
   outline: none;
 }
 
@@ -610,7 +650,7 @@ html {
     max-height: min(88dvh, 780px);
     border-radius: 1.5rem;
     border-bottom: 1px solid var(--border-subtle);
-    box-shadow: 0 24px 64px -24px rgb(0 0 0 / 0.6);
+    box-shadow: var(--overlay-shadow);
     transition: transform 220ms var(--ease-out), opacity 220ms var(--ease-out);
   }
 
@@ -647,8 +687,14 @@ html {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet-popup {
+  .sheet-popup,
+  .sheet-backdrop {
     transition: opacity 160ms ease;
+  }
+
+  .sheet-popup[data-ending-style],
+  .sheet-backdrop[data-ending-style] {
+    transition-duration: 140ms;
   }
 
   .sheet-popup[data-starting-style],
@@ -872,7 +918,7 @@ html {
 .swipe-background { position: absolute; inset-block: 0; display: flex; align-items: center; overflow: hidden; pointer-events: none; transition: width 260ms var(--ease-out); }
 .swipe-row[data-swiping] .swipe-background { transition: none; }
 /* 88px matches REVEAL_WIDTH in SwipeRow.tsx, so the dragged label and the revealed Delete button line up. */
-.swipe-action-content { flex: none; width: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 600; }
+.swipe-action-content { flex: none; width: 88px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: var(--text-caption); font-weight: 600; }
 .swipe-action-icon { display: flex; transform: scale(.9); transition: transform 140ms var(--ease-out); }
 .swipe-action-icon svg, .swipe-delete svg { width: 20px; height: 20px; }
 .swipe-action-icon[data-armed] { transform: scale(1.2); }

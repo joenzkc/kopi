@@ -7,7 +7,7 @@ import { Card } from '@client/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
 import { Progress } from '@client/components/ui/progress';
 import { SectionHeader, Segmented, SymbolTile } from './portfolio/parts';
-import { TYPE_META, dateParts, formatShortDate, formatVestCountdown, tileVars, visibleUnits } from './portfolio/format';
+import { TYPE_META, dateParts, formatShortDate, formatVestCountdown, seriesVar, visibleUnits } from './portfolio/format';
 
 interface RsuSectionProps {
   grants: EnrichedRsuGrant[];
@@ -353,11 +353,11 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
             right={
               <span className="flex items-center gap-3 text-caption" style={{ color: 'var(--text-muted)' }}>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: tileVars(RSU_TILE).backgroundColor }} />
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: seriesVar(RSU_TILE) }} />
                   Vested
                 </span>
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: tileVars(RSU_TILE).backgroundColor, opacity: 0.4 }} />
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: seriesVar(RSU_TILE), opacity: 0.4 }} />
                   Upcoming
                 </span>
               </span>
@@ -382,10 +382,10 @@ export function RsuSection({ grants, summary, baseCurrency: cur, accountMap, onA
                     style={{ backgroundColor: 'var(--bg-subtle)' }}
                   >
                     {vestedWidth > 0 && (
-                      <div style={{ width: `${vestedWidth}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor }} />
+                      <div style={{ width: `${vestedWidth}%`, backgroundColor: seriesVar(RSU_TILE) }} />
                     )}
                     {unvestedWidth > 0 && (
-                      <div style={{ width: `${unvestedWidth}%`, backgroundColor: tileVars(RSU_TILE).backgroundColor, opacity: 0.4 }} />
+                      <div style={{ width: `${unvestedWidth}%`, backgroundColor: seriesVar(RSU_TILE), opacity: 0.4 }} />
                     )}
                   </div>
                   <span className="text-caption tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -508,7 +508,7 @@ function GrantRow({
           </span>
           <ChevronDown
             aria-hidden="true"
-            className="h-4 w-4 shrink-0 transition-transform duration-200"
+            className="h-4 w-4 shrink-0 transition-transform duration-200 motion-reduce:transition-none"
             style={{ color: 'var(--text-muted)', transform: open ? 'rotate(180deg)' : 'none', transitionTimingFunction: 'var(--ease-out)' }}
           />
         </Button>
@@ -520,7 +520,7 @@ function GrantRow({
               value={vestedPct}
               aria-label={`${vestedPct}% vested`}
               className="bg-[var(--bg-subtle)]"
-              indicatorStyle={{ backgroundColor: tileVars(RSU_TILE).backgroundColor }}
+              indicatorStyle={{ backgroundColor: seriesVar(RSU_TILE) }}
             />
             <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {units(g.heldUnits)} held
@@ -543,7 +543,7 @@ function GrantRow({
           <Button
             type="button"
             onClick={() => onTransferGrant(g)}
-            className="press flex h-11 w-full items-center justify-center gap-2 rounded-2xl text-label"
+            className="press flex h-11 w-full items-center justify-center gap-2 rounded-2xl text-label tabular-nums"
             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
           >
             <ArrowRightLeft className="h-4 w-4 shrink-0" />

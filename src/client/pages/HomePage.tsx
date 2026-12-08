@@ -228,9 +228,9 @@ export function HomePage({
         ].map((s) => {
           const inner = (
             <>
-              <span className="whitespace-nowrap text-label" style={{ color: s.onClick ? 'var(--accent-text)' : 'var(--text-muted)' }}>
-                {s.label}
-                {s.onClick ? ' ›' : ''}
+              <span className="inline-flex items-center gap-0.5 whitespace-nowrap text-label" style={{ color: s.onClick ? 'var(--accent-text)' : 'var(--text-muted)' }}>
+                <span>{s.label}</span>
+                {s.onClick && <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
               </span>
               <span className="text-body font-semibold tabular-nums">{formatMoney(s.value, cur, true)}</span>
             </>
@@ -264,7 +264,7 @@ export function HomePage({
         <Mail className="h-[18px] w-[18px]" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="text-body font-semibold">
+        <span className="text-body font-semibold tabular-nums">
           {pendingCount} {pendingCount === 1 ? 'email' : 'emails'} to review
         </span>
         <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
@@ -283,7 +283,7 @@ export function HomePage({
       <Button
         type="button"
         onClick={() => onNavigate('budget')}
-        className="press flex flex-col gap-3 rounded-[26px] p-4 text-left"
+        className="press flex flex-col gap-3 rounded-3xl p-4 text-left"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="text-heading">This month&apos;s budget</span>
@@ -342,9 +342,9 @@ export function HomePage({
 
   const accountsSection = data.accounts.length > 0 && (
     <section className="@container flex flex-col gap-3">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-center justify-between">
         <h2 className="text-heading">Accounts</h2>
-        <Button type="button" onClick={() => onNavigate('accounts')} className="min-h-11 min-w-11 text-label" style={{ color: 'var(--accent-text)' }}>
+        <Button type="button" onClick={() => onNavigate('accounts')} className="inline-flex min-h-11 min-w-11 items-center justify-end text-label" style={{ color: 'var(--accent-text)' }}>
           Manage
         </Button>
       </div>
@@ -397,7 +397,7 @@ export function HomePage({
               key={acc.id}
               onClick={() => onOpenAccount(acc.id)}
               title={`${acc.name} transactions`}
-              className="press flex h-28 w-[168px] shrink-0 snap-start flex-col justify-between rounded-[22px] p-3.5 text-left md:w-auto"
+              className="press flex h-28 w-[168px] shrink-0 snap-start flex-col justify-between rounded-3xl p-3.5 text-left md:w-auto"
               style={style}
             >
               <div className="flex items-center justify-between gap-2">
@@ -408,7 +408,7 @@ export function HomePage({
                 <span className="text-stat tabular-nums" style={value < 0 ? { color: 'var(--negative)' } : undefined}>
                   {formatWhole(value, cur)}
                 </span>
-                <span className="truncate text-caption opacity-75">{sub}</span>
+                <span className="truncate text-caption tabular-nums opacity-75">{sub}</span>
               </div>
             </Button>
           );
@@ -419,9 +419,9 @@ export function HomePage({
 
   const comingUpSection = (
     <section className="flex flex-col gap-1">
-      <div className="mb-1 flex items-baseline justify-between">
+      <div className="flex items-center justify-between">
         <h2 className="text-heading">Coming up</h2>
-        <Button type="button" onClick={() => onNavigate('bills')} className="min-h-11 min-w-11 text-label" style={{ color: 'var(--accent-text)' }}>
+        <Button type="button" onClick={() => onNavigate('bills')} className="inline-flex min-h-11 min-w-11 items-center justify-end text-label" style={{ color: 'var(--accent-text)' }}>
           All bills
         </Button>
       </div>
@@ -444,7 +444,7 @@ export function HomePage({
             <Tile colorKey={name} label={name} />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-body">{name}</span>
-              <span className="text-caption" style={{ color: badge.tone === 'rose' ? 'var(--negative)' : badge.tone === 'amber' ? 'var(--warning)' : 'var(--text-muted)' }}>
+              <span className="text-caption tabular-nums" style={{ color: badge.tone === 'rose' ? 'var(--negative)' : badge.tone === 'amber' ? 'var(--warning)' : 'var(--text-muted)' }}>
                 {badge.text}
                 <span style={{ color: 'var(--text-muted)' }}> · {s.accountName || 'No account'}</span>
               </span>
@@ -460,9 +460,9 @@ export function HomePage({
 
   const recentSection = (
     <section className="flex flex-col gap-1">
-      <div className="mb-1 flex items-baseline justify-between">
+      <div className="flex items-center justify-between">
         <h2 className="text-heading">Recent</h2>
-        <Button type="button" onClick={() => onNavigate('activity')} className="min-h-11 min-w-11 text-label" style={{ color: 'var(--accent-text)' }}>
+        <Button type="button" onClick={() => onNavigate('activity')} className="inline-flex min-h-11 min-w-11 items-center justify-end text-label" style={{ color: 'var(--accent-text)' }}>
           All activity
         </Button>
       </div>
@@ -485,7 +485,7 @@ export function HomePage({
             <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-body">{t.payeeName}</span>
-              <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                 {t.isTransfer ? t.accountName : t.categoryName || 'Uncategorized'} · {friendlyDate(t.date)}
               </span>
             </div>

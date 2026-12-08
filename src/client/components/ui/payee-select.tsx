@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronsUpDown, Plus, Search, X } from 'lucide-react';
 import { Popover } from '@base-ui/react/popover';
 import type { ActualPayee } from '@shared/types';
@@ -49,6 +49,7 @@ export function PayeeSelect({
   ...rest
 }: PayeeSelectProps) {
   const finePointer = useMediaQuery('(pointer: fine)');
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
@@ -198,13 +199,22 @@ export function PayeeSelect({
             className="popover-surface flex w-[max(var(--anchor-width),16rem)] max-w-[calc(100vw-2rem)] flex-col overflow-hidden"
           >
             <div
-              className="flex items-center gap-2 border-b px-3 py-2"
+              className="focus-ring-within flex items-center gap-2 border-b px-3 py-2"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               <Search className="h-4 w-4 shrink-0" aria-hidden="true" style={{ color: 'var(--text-muted)' }} />
               <Input
                 ref={searchRef}
                 variant="unstyled"
+                role="combobox"
+                aria-expanded={open}
+                aria-controls={listboxId}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  highlightedIndex >= 0 && options[highlightedIndex]
+                    ? `${listboxId}-opt-${highlightedIndex}`
+                    : undefined
+                }
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={handleSearchKeyDown}
@@ -231,10 +241,11 @@ export function PayeeSelect({
             </div>
 
             <div
+              id={listboxId}
               ref={listRef}
               role="listbox"
               aria-label="Payees"
-              className="max-h-[min(var(--available-height),16rem)] overflow-y-auto overscroll-contain p-1.5"
+              className="max-h-[min(var(--available-height),18rem)] overflow-y-auto overscroll-contain p-1.5"
             >
               {options.length === 0 ? (
                 <p className="px-3 py-4 text-center text-caption" style={{ color: 'var(--text-muted)' }}>
@@ -250,8 +261,10 @@ export function PayeeSelect({
                   return (
                     <Button
                       key={opt.key}
+                      id={`${listboxId}-opt-${idx}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={selected}
                       data-option-index={idx}
                       data-selected={selected ? '' : undefined}

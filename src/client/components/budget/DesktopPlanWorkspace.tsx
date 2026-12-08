@@ -532,7 +532,7 @@ export function DesktopPlanWorkspace({
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter categories…"
                     aria-label="Filter categories"
-                    className="h-9 rounded-xl pl-8 pr-8 text-label"
+                    className="h-9 min-h-0 rounded-xl pl-8 pr-8 text-label"
                   />
                   {search && (
                     <Button
@@ -767,7 +767,7 @@ export function DesktopPlanWorkspace({
                                         stepFocus(c.id, -1);
                                       }
                                     }}
-                                    className="h-9 w-[7.25rem] rounded-xl px-2.5 text-right text-body tabular-nums"
+                                    className="h-9 min-h-0 w-[7.25rem] rounded-xl px-2.5 text-right text-body tabular-nums"
                                     style={{
                                       borderColor: invalid
                                         ? 'var(--negative)'
