@@ -266,6 +266,46 @@ db.exec(`CREATE TABLE IF NOT EXISTS portfolio_purchase_receipts (
   created_at TEXT NOT NULL
 );`);
 
+// Manual miles & rewards tracker (feature-flagged experimental capability, kept separate from Actual cash/net worth)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS miles_pools (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    preset TEXT NOT NULL DEFAULT 'custom',
+    kind TEXT NOT NULL CHECK (kind IN ('airline', 'bank_points')),
+    unit_label TEXT NOT NULL DEFAULT 'pts',
+    ratio_points REAL NOT NULL DEFAULT 1,
+    ratio_miles REAL NOT NULL DEFAULT 1,
+    transfer_block_points REAL NOT NULL DEFAULT 0,
+    transfer_fee_sgd REAL NOT NULL DEFAULT 0,
+    cards_note TEXT NOT NULL DEFAULT '',
+    balance REAL NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    last_checked_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS miles_entries (
+    id TEXT PRIMARY KEY,
+    pool_id TEXT NOT NULL REFERENCES miles_pools(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('opening', 'checkin', 'earn', 'redeem', 'transfer_out', 'transfer_in')),
+    delta_points REAL NOT NULL,
+    balance_after REAL NOT NULL,
+    equivalent_miles REAL NOT NULL,
+    entry_date TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    fee_sgd REAL,
+    transfer_group_id TEXT,
+    counterparty_pool_name TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_miles_entries_date ON miles_entries(entry_date DESC, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_miles_entries_pool ON miles_entries(pool_id, entry_date DESC, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_miles_entries_transfer ON miles_entries(transfer_group_id);
+`);
+
 // Safe additive migration: track when an email event has already triggered a push notification
 const emailEventCols = db.query<{ name: string }, []>('PRAGMA table_info(email_events)').all();
 if (!emailEventCols.some((c) => c.name === 'notified_at')) {

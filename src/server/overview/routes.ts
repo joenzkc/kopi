@@ -11,10 +11,17 @@ import { linkedValuesByAccount } from '../portfolio/linked';
 import { getEnrichedSchedules } from '../schedules/routes';
 import { normalizeBudgetMonth } from './budget';
 import { clearDeletedTransactionLinks, lockEmail, markTransactionDeleted } from '../ingest/billMatches';
-import { appearanceSchema, DEFAULT_APPEARANCE, transactionChangesSchema } from '../../shared/types';
+import {
+  appearanceSchema,
+  DEFAULT_APPEARANCE,
+  DEFAULT_EXPERIMENTAL_FEATURES,
+  experimentalFeaturesSchema,
+  transactionChangesSchema,
+} from '../../shared/types';
 import type {
   ActualAccount,
   Appearance,
+  ExperimentalFeatures,
   OverviewResponse,
   ActualTransaction,
   BudgetHistoryResponse,
@@ -553,6 +560,17 @@ function readHiddenHomeAccounts(): string[] {
   }
 }
 
+function readExperimental(): ExperimentalFeatures {
+  const raw = getSetting('experimental_features');
+  if (!raw) return DEFAULT_EXPERIMENTAL_FEATURES;
+  try {
+    const parsed = experimentalFeaturesSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : DEFAULT_EXPERIMENTAL_FEATURES;
+  } catch {
+    return DEFAULT_EXPERIMENTAL_FEATURES;
+  }
+}
+
 function settingsPayload() {
   return {
     baseCurrency: getSetting('base_currency') || 'SGD',
@@ -562,6 +580,7 @@ function settingsPayload() {
     appearance: readAppearance(),
     hiddenHomeAccounts: readHiddenHomeAccounts(),
     forwardingAddress: getSetting('forwarding_address') || '',
+    experimental: readExperimental(),
   };
 }
 
@@ -579,6 +598,7 @@ overviewRoutes.patch('/settings', requireSession, async (c) => {
     appearance: appearanceSchema.optional(),
     hiddenHomeAccounts: z.array(z.string().min(1).max(100)).max(500).optional(),
     forwardingAddress: z.union([z.string().trim().email().max(200), z.literal('')]).optional(),
+    experimental: experimentalFeaturesSchema.partial().optional(),
   });
   const parsed = schema.safeParse(body);
   if (!parsed.success) return c.json({ error: 'Invalid settings' }, 400);
@@ -604,6 +624,10 @@ overviewRoutes.patch('/settings', requireSession, async (c) => {
   }
   if (parsed.data.appearance) {
     setSetting('appearance', JSON.stringify(parsed.data.appearance));
+  }
+  if (parsed.data.experimental) {
+    const merged: ExperimentalFeatures = { ...readExperimental(), ...parsed.data.experimental };
+    setSetting('experimental_features', JSON.stringify(merged));
   }
 
   return c.json({ ok: true, ...settingsPayload() });

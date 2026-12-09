@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, ChevronRight, Landmark, LogOut, Wallet } from 'lucide-react';
-import type { ActualAccount, ActualBudget, Appearance } from '@shared/types';
+import { AlertTriangle, ChevronRight, FlaskConical, Landmark, LogOut, Plane, Wallet } from 'lucide-react';
+import type { ActualAccount, ActualBudget, Appearance, ExperimentalFeatures } from '@shared/types';
 import { version } from '../../../package.json';
 import { apiFetch } from '../lib/api';
 import { AppearanceSection } from '../components/AppearanceSection';
@@ -11,6 +11,7 @@ import { SettingsCard, SettingsGroup } from '../components/settings/SettingsUI';
 import { Button } from '@client/components/ui/button';
 import { Label } from '@client/components/ui/label';
 import { Select } from '@client/components/ui/select';
+import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Alert } from '@client/components/ui/alert';
 import { Card } from '@client/components/ui/card';
 
@@ -19,8 +20,11 @@ interface SettingsPageProps {
   accounts: ActualAccount[];
   webAuthnSupportedOrigin: boolean;
   appearance: Appearance;
+  experimental: ExperimentalFeatures;
   onAppearanceChange: (next: Appearance) => void;
+  onExperimentalChange: (patch: Partial<ExperimentalFeatures>) => void;
   onOpenAccounts: () => void;
+  onOpenMiles: () => void;
   onSettingsUpdated: () => void;
   onLoggedOut: () => void;
   onToast: (msg: string, tone?: 'success' | 'error') => void;
@@ -33,8 +37,11 @@ export function SettingsPage({
   accounts,
   webAuthnSupportedOrigin,
   appearance,
+  experimental,
   onAppearanceChange,
+  onExperimentalChange,
   onOpenAccounts,
+  onOpenMiles,
   onSettingsUpdated,
   onLoggedOut,
   onToast,
@@ -171,6 +178,44 @@ export function SettingsPage({
 
       <SettingsGroup title="Security">
         <SecuritySection webAuthnSupportedOrigin={webAuthnSupportedOrigin} onToast={onToast} />
+      </SettingsGroup>
+
+      <SettingsGroup title="Experimental">
+        <SettingsCard
+          icon={<FlaskConical className="h-[18px] w-[18px]" />}
+          title="Early features"
+          description="Try work-in-progress features before they become part of Kopi. Turning a feature off hides it without deleting saved data."
+        >
+          <div className="flex flex-col border-t pt-1" style={{ borderColor: 'var(--border-subtle)' }}>
+            <Switch
+              checked={experimental.milesTracker}
+              onCheckedChange={(milesTracker) => onExperimentalChange({ milesTracker })}
+              className="flex min-h-[64px] items-center justify-between gap-3 py-2 text-left"
+            >
+              <span className="flex flex-col">
+                <span className="text-body font-semibold">Miles tracker</span>
+                <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                  Manually track KrisFlyer miles and bank reward points with balance check-ins, transfers, and redemptions
+                </span>
+              </span>
+              <SwitchThumb className="shrink-0" />
+            </Switch>
+            {experimental.milesTracker && (
+              <Button
+                type="button"
+                onClick={onOpenMiles}
+                className="flex min-h-[48px] items-center justify-between gap-2 border-t text-left text-body font-semibold"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Plane className="h-4 w-4" />
+                  Open Miles
+                </span>
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        </SettingsCard>
       </SettingsGroup>
 
       <Button

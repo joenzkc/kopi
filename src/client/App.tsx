@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarClock, Check, ChevronLeft, House, Landmark, LineChart, ListOrdered, Pen, PiggyBank, Plus, RefreshCw, Settings, UserRound } from 'lucide-react';
-import type { ActualAccount, ActualBudget, ActualCategory, ActualCategoryGroup, ActualPayee, Appearance } from '@shared/types';
+import { CalendarClock, Check, ChevronLeft, House, Landmark, LineChart, ListOrdered, Pen, PiggyBank, Plane, Plus, RefreshCw, Settings, UserRound } from 'lucide-react';
+import { DEFAULT_EXPERIMENTAL_FEATURES, type ActualAccount, type ActualBudget, type ActualCategory, type ActualCategoryGroup, type ActualPayee, type Appearance, type ExperimentalFeatures } from '@shared/types';
 import { apiFetch } from './lib/api';
 import { repairPushSubscription } from './lib/push';
 import { SESSION_ENDED, isRememberedSignedIn, peekLaunchCache, rememberSignedIn } from './lib/launchCache';
@@ -15,6 +15,7 @@ import { BudgetPage } from './pages/BudgetPage';
 import { AccountsPage } from './pages/AccountsPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { SchedulesPage } from './pages/SchedulesPage';
+import { MilesPage } from './pages/MilesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AccountPage } from './pages/AccountPage';
 import { TransactionFlow, type FlowRequest } from './components/TransactionFlow';
@@ -46,7 +47,12 @@ interface ActualMeta {
   payees: ActualPayee[];
 }
 
-type KopiSettings = { baseCurrency: string; appearance?: Appearance; hiddenHomeAccounts?: string[] };
+type KopiSettings = {
+  baseCurrency: string;
+  appearance?: Appearance;
+  hiddenHomeAccounts?: string[];
+  experimental?: ExperimentalFeatures;
+};
 
 const SIGNED_OUT: AuthStatus = { needsSetup: false, authenticated: false, user: null, hasPasskeys: false, webAuthnSupportedOrigin: false };
 
@@ -67,10 +73,11 @@ const BUDGET: NavItem = { id: 'budget', label: 'Budget', icon: PiggyBank };
 const ACCOUNTS: NavItem = { id: 'accounts', label: 'Accounts', icon: Landmark };
 const INVEST: NavItem = { id: 'invest', label: 'Invest', icon: LineChart };
 const BILLS: NavItem = { id: 'bills', label: 'Bills', icon: CalendarClock };
+const MILES: NavItem = { id: 'miles', label: 'Miles', icon: Plane };
 const SETTINGS: NavItem = { id: 'settings', label: 'Settings', icon: Settings };
 
-/** Desktop sidebar shows everything; the phone pill keeps 4 tabs + Add (Bills lives on Home). */
-const SIDEBAR_NAV: NavItem[] = [HOME, ACTIVITY, BUDGET, ACCOUNTS, INVEST, BILLS, SETTINGS];
+/** Desktop sidebar shows everything; the phone pill keeps 4 tabs + Add (Bills and experimental Miles live on Home). */
+const BASE_SIDEBAR_NAV: NavItem[] = [HOME, ACTIVITY, BUDGET, ACCOUNTS, INVEST, BILLS, SETTINGS];
 const MOBILE_NAV: Array<NavItem | null> = [HOME, ACTIVITY, null, BUDGET, INVEST];
 
 const TITLES: Record<AppTab, string> = {
@@ -80,6 +87,7 @@ const TITLES: Record<AppTab, string> = {
   accounts: 'Accounts',
   invest: 'Invest',
   bills: 'Bills',
+  miles: 'Miles',
   settings: 'Settings',
   account: 'Account',
 };
@@ -92,11 +100,12 @@ const PAGE_WIDTH: Record<AppTab, string> = {
   accounts: 'max-w-3xl xl:max-w-[90rem]',
   invest: 'max-w-3xl xl:max-w-[90rem]',
   bills: 'max-w-3xl xl:max-w-[90rem]',
+  miles: 'max-w-3xl xl:max-w-[90rem]',
   settings: 'max-w-3xl',
   account: 'max-w-3xl xl:max-w-[90rem]',
 };
 
-const VALID_TABS = new Set<AppTab>(['home', 'activity', 'budget', 'accounts', 'invest', 'bills', 'settings']);
+const VALID_TABS = new Set<AppTab>(['home', 'activity', 'budget', 'accounts', 'invest', 'bills', 'miles', 'settings']);
 
 type AccountLocation = { id: string; from: AppTab };
 
@@ -123,6 +132,9 @@ export function App() {
   const [baseCurrency, setBaseCurrency] = useState(() => launchSettings?.data.baseCurrency || 'SGD');
   const [appearance, setAppearance] = useState<Appearance>(() => loadCachedAppearance());
   const [hiddenHomeAccounts, setHiddenHomeAccounts] = useState<string[]>(() => launchSettings?.data.hiddenHomeAccounts || []);
+  const [experimental, setExperimental] = useState<ExperimentalFeatures>(
+    () => ({ ...DEFAULT_EXPERIMENTAL_FEATURES, ...launchSettings?.data.experimental }),
+  );
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [dataVersion, setDataVersion] = useState(0);
   const [pendingCount, setPendingCount] = useState(() => launchPending?.data.pendingCount ?? 0);
@@ -216,6 +228,25 @@ export function App() {
     [hiddenHomeAccounts, showToast],
   );
 
+  const changeExperimental = useCallback(
+    (patch: Partial<ExperimentalFeatures>) => {
+      const prev = experimental;
+      const next: ExperimentalFeatures = { ...prev, ...patch };
+      setExperimental(next);
+      apiFetch('/api/settings', { method: 'PATCH', body: JSON.stringify({ experimental: patch }) })
+        .then(() => {
+          if (patch.milesTracker !== undefined) {
+            showToast(patch.milesTracker ? 'Miles tracker enabled' : 'Miles tracker hidden');
+          }
+        })
+        .catch((err) => {
+          setExperimental(prev);
+          showToast(err instanceof Error ? `Couldn't save: ${err.message}` : "Couldn't save", 'error');
+        });
+    },
+    [experimental, showToast],
+  );
+
   // --- data ---
   const loadAuth = useCallback(async () => {
     try {
@@ -249,6 +280,7 @@ export function App() {
       setBaseCurrency(s.baseCurrency || 'SGD');
       if (s.appearance) setAppearance(s.appearance);
       setHiddenHomeAccounts(s.hiddenHomeAccounts || []);
+      if (s.experimental) setExperimental({ ...DEFAULT_EXPERIMENTAL_FEATURES, ...s.experimental });
     } catch {
       // Signed out: the session handler takes over. Otherwise show the offline indicator.
       setUnreachable(true);
@@ -510,7 +542,10 @@ export function App() {
           Add transaction
         </Button>
         <nav aria-label="Primary" className="flex flex-1 flex-col gap-1">
-          {SIDEBAR_NAV.map((item) => {
+          {(experimental.milesTracker
+            ? [HOME, ACTIVITY, BUDGET, ACCOUNTS, INVEST, BILLS, MILES, SETTINGS]
+            : BASE_SIDEBAR_NAV
+          ).map((item) => {
             const Icon = item.icon;
             const active = navTab === item.id;
             return (
@@ -627,6 +662,7 @@ export function App() {
               dataVersion={dataVersion}
               pendingCount={pendingCount}
               hiddenAccountIds={hiddenHomeAccounts}
+              milesEnabled={experimental.milesTracker}
             />
           </TabPanel>
           <TabPanel id="activity" active={tab} visited={visited}>
@@ -667,14 +703,40 @@ export function App() {
           <TabPanel id="bills" active={tab} visited={visited}>
             <SchedulesPage accounts={meta.accounts} payees={meta.payees} baseCurrency={baseCurrency} active={tab === 'bills'} onToast={showToast} refreshTrigger={refreshTrigger} dataVersion={dataVersion} openRequest={billRequest} />
           </TabPanel>
+          <TabPanel id="miles" active={tab} visited={visited}>
+            {experimental.milesTracker ? (
+              <MilesPage
+                baseCurrency={baseCurrency}
+                refreshTrigger={refreshTrigger}
+                dataVersion={dataVersion}
+                onChanged={handleChanged}
+                onToast={showToast}
+              />
+            ) : (
+              <div className="flex flex-col items-start gap-4 rounded-3xl p-6" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                <div>
+                  <h2 className="text-heading">Miles tracker is turned off</h2>
+                  <p className="mt-1 text-body" style={{ color: 'var(--text-muted)' }}>
+                    Turn on Miles tracker under Settings → Experimental to view and update your miles pools.
+                  </p>
+                </div>
+                <Button type="button" variant="default" onClick={() => navigate('settings')} className="h-11 rounded-2xl px-4 text-label">
+                  Open Settings
+                </Button>
+              </div>
+            )}
+          </TabPanel>
           <TabPanel id="settings" active={tab} visited={visited}>
             <SettingsPage
               budgets={meta.budgets}
               accounts={meta.accounts}
               webAuthnSupportedOrigin={auth.webAuthnSupportedOrigin}
               appearance={appearance}
+              experimental={experimental}
               onAppearanceChange={changeAppearance}
+              onExperimentalChange={changeExperimental}
               onOpenAccounts={() => navigate('accounts')}
+              onOpenMiles={() => navigate('miles')}
               onSettingsUpdated={() => void loadMeta()}
               onLoggedOut={() => {
                 rememberSignedIn(false);

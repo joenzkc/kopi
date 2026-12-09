@@ -1,7 +1,8 @@
-import { useFinancialValues } from '../lib/valueVisibility';
+import { HIDDEN_VALUE, useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronRight, Mail } from 'lucide-react';
-import type { ActualAccount, ActualCategory, ActualPayee, BudgetMonthResponse, OverviewResponse, RecentTransaction, SnapshotPoint } from '@shared/types';
+import { AlertTriangle, ChevronRight, Mail, Plane } from 'lucide-react';
+import type { ActualAccount, ActualCategory, ActualPayee, BudgetMonthResponse, MilesResponse, OverviewResponse, RecentTransaction, SnapshotPoint } from '@shared/types';
+import { formatMiles } from '@shared/miles';
 import { apiFetch, formatDueBadge } from '../lib/api';
 import { fetchRecent, friendlyDate } from '../lib/recent';
 import { peekLaunchCache } from '../lib/launchCache';
@@ -21,7 +22,7 @@ import { Skeleton } from '@client/components/ui/skeleton';
 const WIDE_GRID = 'grid grid-cols-[minmax(0,1fr)_22rem] items-start gap-8';
 
 /** `account` is one account's history; it isn't in the nav and is opened from an account. */
-export type AppTab = 'home' | 'activity' | 'budget' | 'accounts' | 'invest' | 'bills' | 'settings' | 'account';
+export type AppTab = 'home' | 'activity' | 'budget' | 'accounts' | 'invest' | 'bills' | 'miles' | 'settings' | 'account';
 
 interface HomePageProps {
   onNavigate: (tab: AppTab) => void;
@@ -39,6 +40,8 @@ interface HomePageProps {
   pendingCount: number;
   /** Account ids hidden from the Home carousel (chosen on the Accounts screen). */
   hiddenAccountIds: string[];
+  /** Experimental Miles tracker enabled in Settings. */
+  milesEnabled?: boolean;
 }
 
 function Sparkline({ snapshots }: { snapshots: SnapshotPoint[] }) {
@@ -78,6 +81,7 @@ export function HomePage({
   dataVersion,
   pendingCount,
   hiddenAccountIds,
+  milesEnabled = false,
 }: HomePageProps) {
   const { valuesHidden, formatMoney, formatPct, formatSignedMoney, formatWhole } = useFinancialValues();
   const wide = useMediaQuery(WIDE_QUERY);
@@ -88,6 +92,9 @@ export function HomePage({
   );
   const [budget, setBudget] = useState<BudgetMonthResponse | null>(
     () => peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null,
+  );
+  const [miles, setMiles] = useState<MilesResponse | null>(
+    () => (milesEnabled ? peekLaunchCache<MilesResponse>('/api/miles')?.data ?? null : null),
   );
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
   const editTrigger = useRef<HTMLElement | null>(null);
@@ -111,21 +118,23 @@ export function HomePage({
 
   const load = useCallback(async (force: boolean) => {
     try {
-      const [ov, rc, bg] = await Promise.all([
+      const [ov, rc, bg, ml] = await Promise.all([
         apiFetch<OverviewResponse>(`/api/overview${force ? '?refresh=1' : ''}`),
         fetchRecent(force).catch(() => [] as RecentTransaction[]),
         apiFetch<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`).catch(() => null),
+        milesEnabled ? apiFetch<MilesResponse>('/api/miles').catch(() => null) : Promise.resolve(null),
       ]);
       setData(ov);
       setRecent(rc);
       setBudget(bg);
+      setMiles(ml);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load overview');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [milesEnabled]);
 
   useEffect(() => {
     void load(refreshTrigger > 0);
@@ -326,6 +335,49 @@ export function HomePage({
             </span>
           )}
         </span>
+      </Button>
+    </Card>
+  );
+
+  const milesCard = milesEnabled && (
+    <Card asChild variant="flat">
+      <Button
+        type="button"
+        onClick={() => onNavigate('miles')}
+        className="press flex flex-col gap-2 rounded-3xl p-4 text-left"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2 text-heading">
+            <Plane className="h-4 w-4" style={{ color: 'var(--accent-text)' }} aria-hidden="true" />
+            Miles
+          </span>
+          <span className="flex items-center gap-1 text-label" style={{ color: 'var(--accent-text)' }}>
+            Open
+            <ChevronRight className="h-4 w-4" />
+          </span>
+        </div>
+        {miles && miles.summary.poolCount > 0 ? (
+          <>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-stat tabular-nums">
+                {valuesHidden ? HIDDEN_VALUE : formatMiles(miles.summary.totalEquivalentMiles)}
+                <span className="ml-1.5 text-body font-medium" style={{ color: 'var(--text-muted)' }}>
+                  KF eq.
+                </span>
+              </span>
+              <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {miles.summary.poolCount} {miles.summary.poolCount === 1 ? 'pool' : 'pools'}
+              </span>
+            </div>
+            <span className="text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {valuesHidden ? HIDDEN_VALUE : formatMiles(miles.summary.usableMilesNow)} usable now
+            </span>
+          </>
+        ) : (
+          <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
+            Track KrisFlyer miles and Citi, DBS, and UOB points
+          </span>
+        )}
       </Button>
     </Card>
   );
@@ -535,6 +587,7 @@ export function HomePage({
           {offlineAlert}
           {pendingCard}
           {budgetCard}
+          {milesCard}
           {comingUpSection}
           {recentSection}
         </div>
@@ -548,6 +601,7 @@ export function HomePage({
       {netWorthSection}
       {pendingCard}
       {budgetCard}
+      {milesCard}
       {offlineAlert}
       {accountsSection}
       {comingUpSection}

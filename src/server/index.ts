@@ -6,6 +6,7 @@ import { config } from './config';
 import './db';
 import { authRoutes } from './auth/routes';
 import { portfolioRoutes } from './portfolio/routes';
+import { milesRoutes } from './miles/routes';
 import { scheduleRoutes } from './schedules/routes';
 import { emailRulesRoutes, inboxRoutes, ingestRoutes } from './ingest/routes';
 import { overviewRoutes } from './overview/routes';
@@ -42,6 +43,7 @@ app.get('/api/health', (c) => c.json({ ok: true, time: new Date().toISOString() 
 // Mount API routes
 app.route('/api/auth', authRoutes);
 app.route('/api/portfolio', portfolioRoutes);
+app.route('/api/miles', milesRoutes);
 app.route('/api/schedules', scheduleRoutes);
 app.route('/api/v1', ingestRoutes);
 app.route('/api/accounts', accountRoutes);

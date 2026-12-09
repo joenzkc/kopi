@@ -737,3 +737,86 @@ export interface BudgetMonthResponse {
   overspentCount: number;
   groups: BudgetGroup[];
 }
+
+// --- Experimental feature flags ---
+
+export const experimentalFeaturesSchema = z.object({
+  milesTracker: z.boolean().default(false),
+});
+
+export type ExperimentalFeatures = z.infer<typeof experimentalFeaturesSchema>;
+
+export const DEFAULT_EXPERIMENTAL_FEATURES: ExperimentalFeatures = {
+  milesTracker: false,
+};
+
+// --- Manual Miles & Rewards tracking (experimental) ---
+
+export type MilesPoolKind = 'airline' | 'bank_points';
+export type MilesPresetId = 'krisflyer' | 'citi_rewards' | 'dbs_points' | 'uob_unidollar' | 'custom';
+export type MilesEntryKind = 'opening' | 'checkin' | 'earn' | 'redeem' | 'transfer_out' | 'transfer_in';
+
+export interface MilesPoolRecord {
+  id: string;
+  name: string;
+  preset: MilesPresetId;
+  kind: MilesPoolKind;
+  unit_label: string;
+  ratio_points: number;
+  ratio_miles: number;
+  transfer_block_points: number;
+  transfer_fee_sgd: number;
+  cards_note: string;
+  balance: number;
+  sort_order: number;
+  last_checked_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EnrichedMilesPool extends MilesPoolRecord {
+  equivalentMiles: number;
+  usableMiles: number;
+  fullBlocks: number;
+  blockMiles: number;
+  orphanPoints: number;
+  pointsToNextBlock: number;
+  ratioLabel: string;
+}
+
+export interface MilesEntryRecord {
+  id: string;
+  pool_id: string;
+  kind: MilesEntryKind;
+  delta_points: number;
+  balance_after: number;
+  equivalent_miles: number;
+  entry_date: string; // YYYY-MM-DD
+  note: string;
+  fee_sgd: number | null;
+  transfer_group_id: string | null;
+  counterparty_pool_name: string | null;
+  created_at: string;
+}
+
+export interface EnrichedMilesEntry extends MilesEntryRecord {
+  poolName: string;
+  poolUnitLabel: string;
+  poolKind: MilesPoolKind;
+}
+
+export interface MilesSummary {
+  totalEquivalentMiles: number;
+  usableMilesNow: number;
+  airlineMiles: number;
+  bankEquivalentMiles: number;
+  bankConvertibleMiles: number;
+  poolCount: number;
+}
+
+export interface MilesResponse {
+  pools: EnrichedMilesPool[];
+  summary: MilesSummary;
+  entries: EnrichedMilesEntry[];
+}
+

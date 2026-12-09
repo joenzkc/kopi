@@ -22,6 +22,7 @@ const KEPT: RegExp[] = [
   /^\/api\/transactions\/recent\?days=60$/,
   /^\/api\/budget\?month=\d{4}-\d{2}$/,
   /^\/api\/portfolio$/,
+  /^\/api\/miles$/,
   /^\/api\/schedules$/,
   /^\/api\/accounts$/,
 ];

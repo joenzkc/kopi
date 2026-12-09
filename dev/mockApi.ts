@@ -3,8 +3,12 @@ import type { Plugin } from 'vite';
 import type {
   BudgetMonthResponse,
   EnrichedHolding,
+  EnrichedMilesEntry,
   EnrichedRsuGrant,
   EnrichedRsuTranche,
+  MilesEntryRecord,
+  MilesPoolRecord,
+  MilesResponse,
   OverviewResponse,
   PortfolioResponse,
   RsuSummary,
@@ -12,8 +16,9 @@ import type {
   RsuYearBreakdown,
   UpcomingRsuVest,
 } from '../src/shared/types';
-import { DEFAULT_APPEARANCE } from '../src/shared/types';
+import { DEFAULT_APPEARANCE, DEFAULT_EXPERIMENTAL_FEATURES } from '../src/shared/types';
 import { combinePurchase, sameInstrument } from '../src/shared/portfolio';
+import { enrichMilesPool, fromEquivalentMiles, summarizeMiles, toEquivalentMiles } from '../src/shared/miles';
 import { computeEffectiveTrancheStatus, daysBetweenIso, generateVestingSchedule } from '../src/shared/rsu';
 const accounts = [
   { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
@@ -590,7 +595,157 @@ const payees = [
 let settings = {
   baseCurrency: 'SGD', budgetSyncId: 'sample-budget', appearance: DEFAULT_APPEARANCE,
   hiddenHomeAccounts: [] as string[], defaultEmailAccountId: '', webhookSecret: 'sample-only',
+  experimental: { ...DEFAULT_EXPERIMENTAL_FEATURES, milesTracker: true },
 };
+let mockMilesPools: MilesPoolRecord[] = [
+  {
+    id: 'sample-kf',
+    name: 'KrisFlyer',
+    preset: 'krisflyer',
+    kind: 'airline',
+    unit_label: 'miles',
+    ratio_points: 1,
+    ratio_miles: 1,
+    transfer_block_points: 0,
+    transfer_fee_sgd: 0,
+    cards_note: '',
+    balance: 42500,
+    sort_order: 0,
+    last_checked_at: '2026-12-01',
+    created_at: '2026-10-01T00:00:00Z',
+    updated_at: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: 'sample-citi-pts',
+    name: 'Citi Rewards',
+    preset: 'citi_rewards',
+    kind: 'bank_points',
+    unit_label: 'pts',
+    ratio_points: 2.5,
+    ratio_miles: 1,
+    transfer_block_points: 25000,
+    transfer_fee_sgd: 27.25,
+    cards_note: '',
+    balance: 31250,
+    sort_order: 1,
+    last_checked_at: '2026-12-04',
+    created_at: '2026-10-01T00:00:00Z',
+    updated_at: '2026-12-04T00:00:00Z',
+  },
+  {
+    id: 'sample-dbs-pts',
+    name: 'DBS Points',
+    preset: 'dbs_points',
+    kind: 'bank_points',
+    unit_label: 'pts',
+    ratio_points: 1,
+    ratio_miles: 2,
+    transfer_block_points: 5000,
+    transfer_fee_sgd: 27.25,
+    cards_note: '',
+    balance: 8400,
+    sort_order: 2,
+    last_checked_at: '2026-12-05',
+    created_at: '2026-10-01T00:00:00Z',
+    updated_at: '2026-12-05T00:00:00Z',
+  },
+  {
+    id: 'sample-uob-pts',
+    name: 'UOB UNI$',
+    preset: 'uob_unidollar',
+    kind: 'bank_points',
+    unit_label: 'UNI$',
+    ratio_points: 1,
+    ratio_miles: 2,
+    transfer_block_points: 5000,
+    transfer_fee_sgd: 25,
+    cards_note: '',
+    balance: 4100,
+    sort_order: 3,
+    last_checked_at: '2026-12-03',
+    created_at: '2026-10-01T00:00:00Z',
+    updated_at: '2026-12-03T00:00:00Z',
+  },
+];
+let mockMilesEntries: MilesEntryRecord[] = [
+  {
+    id: 'sample-me-1',
+    pool_id: 'sample-dbs-pts',
+    kind: 'checkin',
+    delta_points: 1400,
+    balance_after: 8400,
+    equivalent_miles: 2800,
+    entry_date: '2026-12-05',
+    note: 'Monthly statement check-in',
+    fee_sgd: null,
+    transfer_group_id: null,
+    counterparty_pool_name: null,
+    created_at: '2026-12-05T08:00:00Z',
+  },
+  {
+    id: 'sample-me-2',
+    pool_id: 'sample-dbs-pts',
+    kind: 'transfer_out',
+    delta_points: -5000,
+    balance_after: 7000,
+    equivalent_miles: -10000,
+    entry_date: '2026-11-28',
+    note: 'Standard 10k block',
+    fee_sgd: 27.25,
+    transfer_group_id: 'sample-tg-1',
+    counterparty_pool_name: 'KrisFlyer',
+    created_at: '2026-11-28T09:00:00Z',
+  },
+  {
+    id: 'sample-me-3',
+    pool_id: 'sample-kf',
+    kind: 'transfer_in',
+    delta_points: 10000,
+    balance_after: 64500,
+    equivalent_miles: 10000,
+    entry_date: '2026-11-28',
+    note: 'Standard 10k block',
+    fee_sgd: null,
+    transfer_group_id: 'sample-tg-1',
+    counterparty_pool_name: 'DBS Points',
+    created_at: '2026-11-28T09:00:00Z',
+  },
+  {
+    id: 'sample-me-4',
+    pool_id: 'sample-kf',
+    kind: 'redeem',
+    delta_points: -22000,
+    balance_after: 42500,
+    equivalent_miles: -22000,
+    entry_date: '2026-12-01',
+    note: 'SIN–TYO Economy Saver',
+    fee_sgd: 68.4,
+    transfer_group_id: null,
+    counterparty_pool_name: null,
+    created_at: '2026-12-01T10:00:00Z',
+  },
+];
+function buildMockMilesResponse(): MilesResponse {
+  const sorted = [...mockMilesPools].sort((a, b) => {
+    const ka = a.kind === 'airline' ? 0 : 1;
+    const kb = b.kind === 'airline' ? 0 : 1;
+    return ka - kb || a.sort_order - b.sort_order;
+  });
+  const pools = sorted.map(enrichMilesPool);
+  const poolMap = new Map(pools.map((p) => [p.id, p]));
+  const entries: EnrichedMilesEntry[] = [...mockMilesEntries]
+    .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at))
+    .map((e) => {
+      const p = poolMap.get(e.pool_id);
+      return {
+        ...e,
+        poolName: p?.name ?? 'Pool',
+        poolUnitLabel: p?.unit_label ?? 'pts',
+        poolKind: p?.kind ?? 'bank_points',
+      };
+    });
+  return { pools, summary: summarizeMiles(pools), entries };
+}
 const sampleNow = new Date();
 function shiftSampleDay(delta: number): string {
   const d = new Date(sampleNow.getFullYear(), sampleNow.getMonth(), sampleNow.getDate() + delta);
@@ -808,8 +963,199 @@ function shellResponse(url: URL, init: RequestInit): Response {
     hasPasskeys: false, webAuthnSupportedOrigin: false,
   });
   if (route === '/api/settings') {
-    if (method === 'PATCH') settings = { ...settings, ...JSON.parse(String(init.body)) };
+    if (method === 'PATCH') {
+      const patch = JSON.parse(String(init.body));
+      settings = {
+        ...settings,
+        ...patch,
+        experimental: patch.experimental ? { ...settings.experimental, ...patch.experimental } : settings.experimental,
+      };
+    }
     return Response.json(settings);
+  }
+  if (route === '/api/miles' && method === 'GET') {
+    return Response.json(buildMockMilesResponse());
+  }
+  if (route === '/api/miles/pools' && method === 'POST') {
+    const body = JSON.parse(String(init.body));
+    const now = new Date().toISOString();
+    const id = `sample-pool-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const bal = Math.max(0, Number(body.balance) || 0);
+    const pool: MilesPoolRecord = {
+      id,
+      name: String(body.name || 'Pool').trim(),
+      preset: body.preset || 'custom',
+      kind: body.kind === 'airline' ? 'airline' : 'bank_points',
+      unit_label: String(body.unit_label || 'pts').trim(),
+      ratio_points: Number(body.ratio_points) || 1,
+      ratio_miles: Number(body.ratio_miles) || 1,
+      transfer_block_points: body.kind === 'airline' ? 0 : Number(body.transfer_block_points) || 0,
+      transfer_fee_sgd: body.kind === 'airline' ? 0 : Number(body.transfer_fee_sgd) || 0,
+      cards_note: String(body.cards_note || ''),
+      balance: bal,
+      sort_order: mockMilesPools.length,
+      last_checked_at: bal > 0 ? sampleDate : null,
+      created_at: now,
+      updated_at: now,
+    };
+    mockMilesPools.push(pool);
+    if (bal > 0) {
+      mockMilesEntries.unshift({
+        id: `sample-me-${Date.now()}`,
+        pool_id: id,
+        kind: 'opening',
+        delta_points: bal,
+        balance_after: bal,
+        equivalent_miles: toEquivalentMiles(bal, pool.ratio_points, pool.ratio_miles),
+        entry_date: sampleDate,
+        note: 'Starting balance',
+        fee_sgd: null,
+        transfer_group_id: null,
+        counterparty_pool_name: null,
+        created_at: now,
+      });
+    }
+    return Response.json({ ok: true, id, ...buildMockMilesResponse() }, { status: 201 });
+  }
+  if (/^\/api\/miles\/pools\/[^/]+$/.test(route) && (method === 'PATCH' || method === 'DELETE')) {
+    const id = route.split('/')[4];
+    const pool = mockMilesPools.find((p) => p.id === id);
+    if (!pool) return Response.json({ error: 'Pool not found' }, { status: 404 });
+    if (method === 'DELETE') {
+      mockMilesPools = mockMilesPools.filter((p) => p.id !== id);
+      mockMilesEntries = mockMilesEntries.filter((e) => e.pool_id !== id);
+      return Response.json({ ok: true, ...buildMockMilesResponse() });
+    }
+    const body = JSON.parse(String(init.body));
+    Object.assign(pool, {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.unit_label !== undefined ? { unit_label: body.unit_label } : {}),
+      ...(body.ratio_points !== undefined ? { ratio_points: Number(body.ratio_points) } : {}),
+      ...(body.ratio_miles !== undefined ? { ratio_miles: Number(body.ratio_miles) } : {}),
+      ...(body.transfer_block_points !== undefined ? { transfer_block_points: pool.kind === 'airline' ? 0 : Number(body.transfer_block_points) } : {}),
+      ...(body.transfer_fee_sgd !== undefined ? { transfer_fee_sgd: pool.kind === 'airline' ? 0 : Number(body.transfer_fee_sgd) } : {}),
+      ...(body.cards_note !== undefined ? { cards_note: String(body.cards_note) } : {}),
+      updated_at: new Date().toISOString(),
+    });
+    return Response.json({ ok: true, ...buildMockMilesResponse() });
+  }
+  if (/^\/api\/miles\/pools\/[^/]+\/checkin$/.test(route) && method === 'POST') {
+    const id = route.split('/')[4];
+    const pool = mockMilesPools.find((p) => p.id === id);
+    if (!pool) return Response.json({ error: 'Pool not found' }, { status: 404 });
+    const body = JSON.parse(String(init.body));
+    const nextBalance = Math.max(0, Number(body.balance) || 0);
+    const delta = Math.round((nextBalance - pool.balance) * 100) / 100;
+    const equivDelta = toEquivalentMiles(nextBalance, pool.ratio_points, pool.ratio_miles) - toEquivalentMiles(pool.balance, pool.ratio_points, pool.ratio_miles);
+    const now = new Date().toISOString();
+    pool.balance = nextBalance;
+    pool.last_checked_at = body.date || sampleDate;
+    pool.updated_at = now;
+    mockMilesEntries.unshift({
+      id: `sample-me-${Date.now()}`,
+      pool_id: id,
+      kind: 'checkin',
+      delta_points: delta,
+      balance_after: nextBalance,
+      equivalent_miles: equivDelta,
+      entry_date: body.date || sampleDate,
+      note: String(body.note || ''),
+      fee_sgd: null,
+      transfer_group_id: null,
+      counterparty_pool_name: null,
+      created_at: now,
+    });
+    return Response.json({ ok: true, deltaPoints: delta, ...buildMockMilesResponse() });
+  }
+  if (/^\/api\/miles\/pools\/[^/]+\/redeem$/.test(route) && method === 'POST') {
+    const id = route.split('/')[4];
+    const pool = mockMilesPools.find((p) => p.id === id);
+    if (!pool) return Response.json({ error: 'Pool not found' }, { status: 404 });
+    const body = JSON.parse(String(init.body));
+    const pts = Number(body.points) || 0;
+    if (pts <= 0 || pts > pool.balance) return Response.json({ error: 'Invalid redemption amount' }, { status: 400 });
+    const now = new Date().toISOString();
+    pool.balance = Math.max(0, Math.round((pool.balance - pts) * 100) / 100);
+    pool.updated_at = now;
+    mockMilesEntries.unshift({
+      id: `sample-me-${Date.now()}`,
+      pool_id: id,
+      kind: 'redeem',
+      delta_points: -pts,
+      balance_after: pool.balance,
+      equivalent_miles: -toEquivalentMiles(pts, pool.ratio_points, pool.ratio_miles),
+      entry_date: body.date || sampleDate,
+      note: String(body.note || ''),
+      fee_sgd: body.fee_sgd != null ? Number(body.fee_sgd) : null,
+      transfer_group_id: null,
+      counterparty_pool_name: null,
+      created_at: now,
+    });
+    return Response.json({ ok: true, ...buildMockMilesResponse() });
+  }
+  if (route === '/api/miles/transfer' && method === 'POST') {
+    const body = JSON.parse(String(init.body));
+    const from = mockMilesPools.find((p) => p.id === body.fromPoolId);
+    const to = mockMilesPools.find((p) => p.id === body.toPoolId);
+    if (!from || !to) return Response.json({ error: 'Pool not found' }, { status: 404 });
+    const pts = Number(body.points) || 0;
+    if (pts <= 0 || pts > from.balance) return Response.json({ error: 'Insufficient points' }, { status: 400 });
+    const milesReceived = body.milesReceived != null ? Math.round(Number(body.milesReceived)) : toEquivalentMiles(pts, from.ratio_points, from.ratio_miles);
+    const targetDelta = to.kind === 'airline' && to.ratio_points === 1 && to.ratio_miles === 1
+      ? milesReceived
+      : fromEquivalentMiles(milesReceived, to.ratio_points, to.ratio_miles);
+    const now = new Date().toISOString();
+    const tg = `sample-tg-${Date.now()}`;
+    from.balance = Math.max(0, Math.round((from.balance - pts) * 100) / 100);
+    to.balance = Math.round((to.balance + targetDelta) * 100) / 100;
+    from.updated_at = now;
+    to.updated_at = now;
+    mockMilesEntries.unshift(
+      {
+        id: `sample-me-${Date.now()}-in`,
+        pool_id: to.id,
+        kind: 'transfer_in',
+        delta_points: targetDelta,
+        balance_after: to.balance,
+        equivalent_miles: milesReceived,
+        entry_date: body.date || sampleDate,
+        note: String(body.note || ''),
+        fee_sgd: null,
+        transfer_group_id: tg,
+        counterparty_pool_name: from.name,
+        created_at: now,
+      },
+      {
+        id: `sample-me-${Date.now()}-out`,
+        pool_id: from.id,
+        kind: 'transfer_out',
+        delta_points: -pts,
+        balance_after: from.balance,
+        equivalent_miles: -milesReceived,
+        entry_date: body.date || sampleDate,
+        note: String(body.note || ''),
+        fee_sgd: body.fee_sgd != null ? Number(body.fee_sgd) : null,
+        transfer_group_id: tg,
+        counterparty_pool_name: to.name,
+        created_at: now,
+      },
+    );
+    return Response.json({ ok: true, milesReceived, ...buildMockMilesResponse() });
+  }
+  if (/^\/api\/miles\/entries\/[^/]+$/.test(route) && method === 'DELETE') {
+    const id = route.split('/')[4];
+    const target = mockMilesEntries.find((e) => e.id === id);
+    if (!target) return Response.json({ error: 'Entry not found' }, { status: 404 });
+    const group = target.transfer_group_id
+      ? mockMilesEntries.filter((e) => e.transfer_group_id === target.transfer_group_id)
+      : [target];
+    const removeIds = new Set(group.map((g) => g.id));
+    for (const item of group) {
+      const p = mockMilesPools.find((pool) => pool.id === item.pool_id);
+      if (p) p.balance = Math.max(0, Math.round((p.balance - item.delta_points) * 100) / 100);
+    }
+    mockMilesEntries = mockMilesEntries.filter((e) => !removeIds.has(e.id));
+    return Response.json({ ok: true, ...buildMockMilesResponse() });
   }
   const budgetRoute = /^\/api\/budget\/(\d{4}-\d{2})\/(move|batch|categories\/([^/]+))$/.exec(route);
   if (budgetRoute && (method === 'POST' || method === 'PATCH')) {
