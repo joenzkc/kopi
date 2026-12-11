@@ -63,6 +63,9 @@ export interface PoolFormValues {
   transfer_block_points: number;
   transfer_fee_sgd: number;
   cards_note: string;
+  expiry_rule: string;
+  next_expiry_date: string | null;
+  next_expiry_points: number | null;
   balance: number;
 }
 
@@ -97,6 +100,11 @@ export function PoolForm({
   const [blockPoints, setBlockPoints] = useState(String(editing?.transfer_block_points ?? seed?.transferBlockPoints ?? 0));
   const [feeSgd, setFeeSgd] = useState(String(editing?.transfer_fee_sgd ?? seed?.transferFeeSgd ?? 0));
   const [cardsNote, setCardsNote] = useState(editing?.cards_note ?? seed?.defaultCardsNote ?? '');
+  const [expiryRule, setExpiryRule] = useState(editing?.expiry_rule ?? seed?.expiryRule ?? '');
+  const [nextExpiryDate, setNextExpiryDate] = useState(editing?.next_expiry_date ?? '');
+  const [nextExpiryPoints, setNextExpiryPoints] = useState(
+    editing?.next_expiry_points != null ? formatCompactNumber(editing.next_expiry_points) : '',
+  );
   const [balance, setBalance] = useState(editing ? String(editing.balance) : '');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -107,15 +115,60 @@ export function PoolForm({
   const ratioPtsRef = useRef<HTMLInputElement>(null);
   const blockRef = useRef<HTMLInputElement>(null);
   const feeRef = useRef<HTMLInputElement>(null);
+  const expiryAmtRef = useRef<HTMLInputElement>(null);
 
   const [initialSnapshot] = useState(() =>
-    JSON.stringify([preset, name, kind, unitLabel, ratioPoints, ratioMiles, blockPoints, feeSgd, cardsNote, balance]),
+    JSON.stringify([
+      preset,
+      name,
+      kind,
+      unitLabel,
+      ratioPoints,
+      ratioMiles,
+      blockPoints,
+      feeSgd,
+      cardsNote,
+      expiryRule,
+      nextExpiryDate,
+      nextExpiryPoints,
+      balance,
+    ]),
   );
 
   useEffect(() => {
-    const current = JSON.stringify([preset, name, kind, unitLabel, ratioPoints, ratioMiles, blockPoints, feeSgd, cardsNote, balance]);
+    const current = JSON.stringify([
+      preset,
+      name,
+      kind,
+      unitLabel,
+      ratioPoints,
+      ratioMiles,
+      blockPoints,
+      feeSgd,
+      cardsNote,
+      expiryRule,
+      nextExpiryDate,
+      nextExpiryPoints,
+      balance,
+    ]);
     onDirtyChange?.(current !== initialSnapshot);
-  }, [preset, name, kind, unitLabel, ratioPoints, ratioMiles, blockPoints, feeSgd, cardsNote, balance, initialSnapshot, onDirtyChange]);
+  }, [
+    preset,
+    name,
+    kind,
+    unitLabel,
+    ratioPoints,
+    ratioMiles,
+    blockPoints,
+    feeSgd,
+    cardsNote,
+    expiryRule,
+    nextExpiryDate,
+    nextExpiryPoints,
+    balance,
+    initialSnapshot,
+    onDirtyChange,
+  ]);
 
   function applyPreset(nextId: MilesPresetId) {
     setPreset(nextId);
@@ -130,6 +183,7 @@ export function PoolForm({
       setBlockPoints('0');
       setFeeSgd('0');
       setCardsNote('');
+      setExpiryRule('');
       return;
     }
     const p = getMilesPreset(nextId);
@@ -142,6 +196,7 @@ export function PoolForm({
     setBlockPoints(String(p.transferBlockPoints));
     setFeeSgd(String(p.transferFeeSgd));
     setCardsNote(p.defaultCardsNote);
+    setExpiryRule(p.expiryRule);
   }
 
   const parsedRatioPts = parseNum(ratioPoints);
@@ -163,6 +218,8 @@ export function PoolForm({
     const bp = blockPoints.trim() === '' ? 0 : parseNum(blockPoints);
     const fee = feeSgd.trim() === '' ? 0 : parseNum(feeSgd);
     const bal = balance.trim() === '' ? 0 : parseNum(balance);
+    const trimmedExpiryDate = nextExpiryDate.trim();
+    const expPts = trimmedExpiryDate && nextExpiryPoints.trim() !== '' ? parseNum(nextExpiryPoints) : null;
 
     if (!trimmedName) errors.name = 'Enter a pool name.';
     if (!editing && (!Number.isFinite(bal) || bal < 0)) errors.balance = 'Enter zero or a positive balance.';
@@ -174,6 +231,9 @@ export function PoolForm({
       if (!Number.isFinite(bp) || bp < 0) errors.block = 'Transfer block must be zero or more.';
       if (!Number.isFinite(fee) || fee < 0) errors.fee = 'Transfer fee must be zero or more.';
     }
+    if (expPts !== null && (!Number.isFinite(expPts) || expPts <= 0)) {
+      errors.expiryAmt = 'Expiring amount must be greater than zero.';
+    }
 
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
@@ -183,6 +243,7 @@ export function PoolForm({
       else if (errors.ratio) ratioPtsRef.current?.focus();
       else if (errors.block) blockRef.current?.focus();
       else if (errors.fee) feeRef.current?.focus();
+      else if (errors.expiryAmt) expiryAmtRef.current?.focus();
       return;
     }
 
@@ -198,6 +259,9 @@ export function PoolForm({
         transfer_block_points: kind === 'airline' ? 0 : bp,
         transfer_fee_sgd: kind === 'airline' ? 0 : fee,
         cards_note: cardsNote.trim(),
+        expiry_rule: expiryRule.trim(),
+        next_expiry_date: trimmedExpiryDate || null,
+        next_expiry_points: expPts,
         balance: editing ? editing.balance : bal,
       });
     } catch (err) {
@@ -409,6 +473,73 @@ export function PoolForm({
           </div>
         )}
 
+        <div className="flex flex-col gap-3 border-t pt-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="miles-expiry-rule" className="text-label" style={secondary}>
+              Expiry rule
+            </Label>
+            <Input
+              id="miles-expiry-rule"
+              value={expiryRule}
+              onChange={(e) => setExpiryRule(e.target.value)}
+              placeholder="e.g. 3 years from end of month earned"
+              maxLength={120}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="miles-next-expiry-date" className="text-label" style={secondary}>
+                  Next expiry (optional)
+                </Label>
+                {nextExpiryDate && (
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      setNextExpiryDate('');
+                      setNextExpiryPoints('');
+                      if (fieldErrors.expiryAmt) setFieldErrors((f) => ({ ...f, expiryAmt: '' }));
+                    }}
+                    className="h-auto min-h-0 px-1 text-caption font-semibold"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    Clear
+                  </Button>
+                )}
+              </div>
+              <DatePicker
+                id="miles-next-expiry-date"
+                value={nextExpiryDate}
+                onValueChange={setNextExpiryDate}
+                placeholder="No date set"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="miles-next-expiry-pts" className="text-label" style={secondary}>
+                Expiring ({kind === 'airline' ? 'mi' : unitLabel || 'pts'})
+              </Label>
+              <Input
+                ref={expiryAmtRef}
+                id="miles-next-expiry-pts"
+                type="text"
+                inputMode="decimal"
+                disabled={!nextExpiryDate}
+                value={nextExpiryPoints}
+                onChange={(e) => {
+                  setNextExpiryPoints(e.target.value);
+                  if (fieldErrors.expiryAmt) setFieldErrors((f) => ({ ...f, expiryAmt: '' }));
+                }}
+                aria-invalid={Boolean(fieldErrors.expiryAmt) || undefined}
+                aria-describedby={fieldErrors.expiryAmt ? 'miles-expiry-amt-err' : undefined}
+                placeholder={nextExpiryDate ? 'Optional' : 'Pick date first'}
+                className="tabular-nums"
+              />
+              <FieldError id="miles-expiry-amt-err" message={fieldErrors.expiryAmt} />
+            </div>
+          </div>
+        </div>
+
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="miles-cards-note" className="text-label" style={secondary}>
             Cards / pooling note (optional)
@@ -524,11 +655,44 @@ export function CheckinForm({
   return (
     <form onSubmit={(e) => void handleSubmit(e)} noValidate>
       <fieldset disabled={saving} className="flex flex-col gap-3.5">
-        <div className="flex items-baseline justify-between gap-2 rounded-2xl px-3.5 py-2.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-          <span className="text-caption" style={muted}>Current balance</span>
-          <span className="text-body font-semibold tabular-nums">
-            {formatCompactNumber(pool.balance)} {pool.unit_label}
-          </span>
+        <div className="flex flex-col gap-1.5 rounded-2xl px-3.5 py-2.5" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-caption" style={muted}>Current balance</span>
+            <span className="text-body font-semibold tabular-nums">
+              {formatCompactNumber(pool.balance)} {pool.unit_label}
+            </span>
+          </div>
+          {pool.expiry_rule && (
+            <div className="flex items-baseline justify-between gap-3 border-t pt-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <span className="shrink-0 text-caption" style={muted}>Expiry rule</span>
+              <span className="text-right text-caption text-pretty" style={secondary}>
+                {pool.expiry_rule}
+              </span>
+            </div>
+          )}
+          {pool.next_expiry_date && (
+            <div className="flex items-baseline justify-between gap-3 border-t pt-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <span className="shrink-0 text-caption" style={muted}>Next expiry</span>
+              <span
+                className="text-right text-caption font-semibold tabular-nums"
+                style={{
+                  color:
+                    pool.expiryUrgency === 'expired'
+                      ? 'var(--negative)'
+                      : pool.expiryUrgency === 'soon'
+                        ? 'var(--warning)'
+                        : 'var(--text-secondary)',
+                }}
+              >
+                {pool.next_expiry_points != null ? `${formatCompactNumber(pool.next_expiry_points)} ${pool.unit_label} · ` : ''}
+                {new Date(`${pool.next_expiry_date}T00:00:00`).toLocaleDateString('en-SG', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-1.5">

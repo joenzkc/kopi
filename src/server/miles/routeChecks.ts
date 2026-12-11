@@ -138,4 +138,25 @@ test('supports pool creation, balance check-ins, transfers, redemptions, and ent
   expect(afterUndo.pools.find((p) => p.id === dbsCreated.id)?.balance).toBe(8500);
   expect(afterUndo.pools.find((p) => p.id === kfCreated.id)?.balance).toBe(5000);
   expect(afterUndo.entries.some((e) => e.transfer_group_id === transferEntry.transfer_group_id)).toBe(false);
+
+  // Preset pools get default expiry rules and support updating / clearing next expiry date
+  const kfPool = afterUndo.pools.find((p) => p.id === kfCreated.id)!;
+  expect(kfPool.expiry_rule).toBe('3 years from end of month earned');
+
+  const patchExpiry = await req(`/api/miles/pools/${kfCreated.id}`, 'PATCH', {
+    expiry_rule: '3 years · monthly rolling',
+    next_expiry_date: '2027-03-31',
+    next_expiry_points: 4500,
+  });
+  expect(patchExpiry.status).toBe(200);
+  const patched = ((await patchExpiry.json()) as MilesResponse).pools.find((p) => p.id === kfCreated.id)!;
+  expect(patched.expiry_rule).toBe('3 years · monthly rolling');
+  expect(patched.next_expiry_date).toBe('2027-03-31');
+  expect(patched.next_expiry_points).toBe(4500);
+
+  const clearExpiry = await req(`/api/miles/pools/${kfCreated.id}`, 'PATCH', { next_expiry_date: null });
+  expect(clearExpiry.status).toBe(200);
+  const cleared = ((await clearExpiry.json()) as MilesResponse).pools.find((p) => p.id === kfCreated.id)!;
+  expect(cleared.next_expiry_date).toBeNull();
+  expect(cleared.next_expiry_points).toBeNull();
 });

@@ -755,6 +755,7 @@ export const DEFAULT_EXPERIMENTAL_FEATURES: ExperimentalFeatures = {
 export type MilesPoolKind = 'airline' | 'bank_points';
 export type MilesPresetId = 'krisflyer' | 'citi_rewards' | 'dbs_points' | 'uob_unidollar' | 'custom';
 export type MilesEntryKind = 'opening' | 'checkin' | 'earn' | 'redeem' | 'transfer_out' | 'transfer_in';
+export type MilesExpiryUrgency = 'expired' | 'soon' | 'upcoming' | null;
 
 export interface MilesPoolRecord {
   id: string;
@@ -767,6 +768,9 @@ export interface MilesPoolRecord {
   transfer_block_points: number;
   transfer_fee_sgd: number;
   cards_note: string;
+  expiry_rule: string;
+  next_expiry_date: string | null;
+  next_expiry_points: number | null;
   balance: number;
   sort_order: number;
   last_checked_at: string | null;
@@ -782,6 +786,8 @@ export interface EnrichedMilesPool extends MilesPoolRecord {
   orphanPoints: number;
   pointsToNextBlock: number;
   ratioLabel: string;
+  daysUntilExpiry: number | null;
+  expiryUrgency: MilesExpiryUrgency;
 }
 
 export interface MilesEntryRecord {
@@ -812,6 +818,7 @@ export interface MilesSummary {
   bankEquivalentMiles: number;
   bankConvertibleMiles: number;
   poolCount: number;
+  expiringSoonCount: number;
 }
 
 export interface MilesResponse {

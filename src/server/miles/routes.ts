@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db } from '../db';
 import { requireSession } from '../auth/service';
 import { localISODate } from '../dates';
-import { enrichMilesPool, fromEquivalentMiles, summarizeMiles, toEquivalentMiles } from '../../shared/miles';
+import { enrichMilesPool, fromEquivalentMiles, getMilesPreset, summarizeMiles, toEquivalentMiles } from '../../shared/miles';
 import type { EnrichedMilesEntry, MilesEntryRecord, MilesPoolRecord, MilesResponse } from '../../shared/types';
 
 export const milesRoutes = new Hono();
@@ -25,6 +25,9 @@ const createPoolSchema = z.object({
   transfer_block_points: z.number().finite().min(0, 'Transfer block cannot be negative').max(10_000_000).default(0),
   transfer_fee_sgd: z.number().finite().min(0, 'Transfer fee cannot be negative').max(10_000).default(0),
   cards_note: z.string().trim().max(120, 'Keep the card note under 120 characters').default(''),
+  expiry_rule: z.string().trim().max(120, 'Keep the expiry rule under 120 characters').optional(),
+  next_expiry_date: z.string().regex(DATE_RE, 'Use YYYY-MM-DD').nullable().optional(),
+  next_expiry_points: z.number().finite().positive('Expiring amount must be greater than zero').max(MAX_POINTS).nullable().optional(),
   balance: z.number().finite().min(0, 'Balance cannot be negative').max(MAX_POINTS).default(0),
 });
 
@@ -37,6 +40,9 @@ const updatePoolSchema = z
     transfer_block_points: z.number().finite().min(0, 'Transfer block cannot be negative').max(10_000_000).optional(),
     transfer_fee_sgd: z.number().finite().min(0, 'Transfer fee cannot be negative').max(10_000).optional(),
     cards_note: z.string().trim().max(120, 'Keep the card note under 120 characters').optional(),
+    expiry_rule: z.string().trim().max(120, 'Keep the expiry rule under 120 characters').optional(),
+    next_expiry_date: z.string().regex(DATE_RE, 'Use YYYY-MM-DD').nullable().optional(),
+    next_expiry_points: z.number().finite().positive('Expiring amount must be greater than zero').max(MAX_POINTS).nullable().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, { message: 'Change at least one field' });
 
@@ -70,6 +76,7 @@ function round2(n: number): number {
 }
 
 function readMilesState(): MilesResponse {
+  const today = localISODate();
   const poolRows = db
     .query<MilesPoolRecord, []>(
       `SELECT * FROM miles_pools
@@ -77,7 +84,7 @@ function readMilesState(): MilesResponse {
     )
     .all();
 
-  const pools = poolRows.map(enrichMilesPool);
+  const pools = poolRows.map((p) => enrichMilesPool(p, today));
   const poolMap = new Map(pools.map((p) => [p.id, p]));
 
   const entryRows = db
@@ -122,6 +129,9 @@ milesRoutes.post('/pools', requireSession, async (c) => {
   const balance = round2(d.balance);
   const blockPoints = d.kind === 'airline' ? 0 : round2(d.transfer_block_points);
   const feeSgd = d.kind === 'airline' ? 0 : round2(d.transfer_fee_sgd);
+  const expiryRule = d.expiry_rule !== undefined ? d.expiry_rule : getMilesPreset(d.preset)?.expiryRule ?? '';
+  const nextExpiryDate = d.next_expiry_date ?? null;
+  const nextExpiryPoints = nextExpiryDate && d.next_expiry_points != null ? round2(d.next_expiry_points) : null;
 
   const nextOrder =
     (db.query<{ m: number | null }, []>('SELECT MAX(sort_order) AS m FROM miles_pools').get()?.m ?? -1) + 1;
@@ -130,9 +140,10 @@ milesRoutes.post('/pools', requireSession, async (c) => {
     db.query(
       `INSERT INTO miles_pools (
          id, name, preset, kind, unit_label, ratio_points, ratio_miles,
-         transfer_block_points, transfer_fee_sgd, cards_note, balance,
+         transfer_block_points, transfer_fee_sgd, cards_note, expiry_rule,
+         next_expiry_date, next_expiry_points, balance,
          sort_order, last_checked_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       d.name,
@@ -144,6 +155,9 @@ milesRoutes.post('/pools', requireSession, async (c) => {
       blockPoints,
       feeSgd,
       d.cards_note,
+      expiryRule,
+      nextExpiryDate,
+      nextExpiryPoints,
       balance,
       nextOrder,
       balance > 0 ? today : null,
@@ -178,6 +192,13 @@ milesRoutes.patch('/pools/:id', requireSession, async (c) => {
   const d = parsed.data;
   const now = new Date().toISOString();
 
+  const nextExpiryDate = d.next_expiry_date !== undefined ? d.next_expiry_date : existing.next_expiry_date;
+  const nextExpiryPoints = !nextExpiryDate
+    ? null
+    : d.next_expiry_points !== undefined
+      ? (d.next_expiry_points != null ? round2(d.next_expiry_points) : null)
+      : existing.next_expiry_points;
+
   db.query(
     `UPDATE miles_pools SET
        name = ?,
@@ -187,6 +208,9 @@ milesRoutes.patch('/pools/:id', requireSession, async (c) => {
        transfer_block_points = ?,
        transfer_fee_sgd = ?,
        cards_note = ?,
+       expiry_rule = ?,
+       next_expiry_date = ?,
+       next_expiry_points = ?,
        updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -197,6 +221,9 @@ milesRoutes.patch('/pools/:id', requireSession, async (c) => {
     existing.kind === 'airline' ? 0 : round2(d.transfer_block_points ?? existing.transfer_block_points),
     existing.kind === 'airline' ? 0 : round2(d.transfer_fee_sgd ?? existing.transfer_fee_sgd),
     d.cards_note ?? existing.cards_note,
+    d.expiry_rule ?? existing.expiry_rule,
+    nextExpiryDate,
+    nextExpiryPoints,
     now,
     id,
   );

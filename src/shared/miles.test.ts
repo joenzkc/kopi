@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  daysUntilExpiry,
   enrichMilesPool,
   formatRatioLabel,
   fromEquivalentMiles,
+  getExpiryUrgency,
   getMilesPreset,
   MILES_PRESETS,
   summarizeMiles,
@@ -22,6 +24,9 @@ function makePool(overrides: Partial<MilesPoolRecord> = {}): MilesPoolRecord {
     transfer_block_points: 5000,
     transfer_fee_sgd: 27.25,
     cards_note: '',
+    expiry_rule: '',
+    next_expiry_date: null,
+    next_expiry_points: null,
     balance: 0,
     sort_order: 0,
     last_checked_at: null,
@@ -117,6 +122,36 @@ describe('miles math and presets', () => {
     expect(summary.bankConvertibleMiles).toBe(20000);
     expect(summary.usableMilesNow).toBe(62500);
     expect(summary.poolCount).toBe(4);
+    expect(summary.expiringSoonCount).toBe(0);
     expect(formatRatioLabel(kf)).toBe('1:1 miles');
+  });
+
+  test('computes expiry rules, days until expiry, urgency, and expiringSoonCount', () => {
+    for (const preset of MILES_PRESETS) {
+      expect(preset.expiryRule.length).toBeGreaterThan(0);
+    }
+    expect(daysUntilExpiry('2026-07-01', '2026-06-01')).toBe(30);
+    expect(daysUntilExpiry('2026-05-31', '2026-06-01')).toBe(-1);
+    expect(getExpiryUrgency(-1)).toBe('expired');
+    expect(getExpiryUrgency(45)).toBe('soon');
+    expect(getExpiryUrgency(91)).toBe('upcoming');
+    expect(getExpiryUrgency(null)).toBeNull();
+
+    const soonPool = enrichMilesPool(
+      makePool({ id: 'soon', preset: 'krisflyer', kind: 'airline', next_expiry_date: '2026-07-15', next_expiry_points: 8000 }),
+      '2026-06-01',
+    );
+    expect(soonPool.expiry_rule).toBe('3 years from end of month earned');
+    expect(soonPool.expiryUrgency).toBe('soon');
+    expect(soonPool.daysUntilExpiry).toBe(44);
+
+    const farPool = enrichMilesPool(
+      makePool({ id: 'far', preset: 'uob_unidollar', next_expiry_date: '2027-06-30', next_expiry_points: 2000 }),
+      '2026-06-01',
+    );
+    expect(farPool.expiry_rule).toBe('2 years from end of quarter earned');
+    expect(farPool.expiryUrgency).toBe('upcoming');
+
+    expect(summarizeMiles([soonPool, farPool]).expiringSoonCount).toBe(1);
   });
 });

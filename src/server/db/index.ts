@@ -279,6 +279,9 @@ db.exec(`
     transfer_block_points REAL NOT NULL DEFAULT 0,
     transfer_fee_sgd REAL NOT NULL DEFAULT 0,
     cards_note TEXT NOT NULL DEFAULT '',
+    expiry_rule TEXT NOT NULL DEFAULT '',
+    next_expiry_date TEXT,
+    next_expiry_points REAL,
     balance REAL NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     last_checked_at TEXT,
@@ -304,6 +307,25 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_miles_entries_date ON miles_entries(entry_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_miles_entries_pool ON miles_entries(pool_id, entry_date DESC, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_miles_entries_transfer ON miles_entries(transfer_group_id);
+`);
+
+// Safe additive migration: add expiry rule and optional next-expiry fields to existing miles_pools tables
+const milesPoolCols = db.query<{ name: string }, []>('PRAGMA table_info(miles_pools)').all();
+if (!milesPoolCols.some((c) => c.name === 'expiry_rule')) {
+  db.exec("ALTER TABLE miles_pools ADD COLUMN expiry_rule TEXT NOT NULL DEFAULT ''");
+}
+if (!milesPoolCols.some((c) => c.name === 'next_expiry_date')) {
+  db.exec('ALTER TABLE miles_pools ADD COLUMN next_expiry_date TEXT');
+}
+if (!milesPoolCols.some((c) => c.name === 'next_expiry_points')) {
+  db.exec('ALTER TABLE miles_pools ADD COLUMN next_expiry_points REAL');
+}
+// Backfill standard expiry rules for existing preset pools that were created before expiry_rule existed
+db.exec(`
+  UPDATE miles_pools SET expiry_rule = '3 years from end of month earned' WHERE preset = 'krisflyer' AND expiry_rule = '';
+  UPDATE miles_pools SET expiry_rule = '5 years from card anniversary' WHERE preset = 'citi_rewards' AND expiry_rule = '';
+  UPDATE miles_pools SET expiry_rule = '1 year (WWMC) · No expiry (Altitude)' WHERE preset = 'dbs_points' AND expiry_rule = '';
+  UPDATE miles_pools SET expiry_rule = '2 years from end of quarter earned' WHERE preset = 'uob_unidollar' AND expiry_rule = '';
 `);
 
 // Safe additive migration: track when an email event has already triggered a push notification

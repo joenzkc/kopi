@@ -18,7 +18,7 @@ import type {
 } from '../src/shared/types';
 import { DEFAULT_APPEARANCE, DEFAULT_EXPERIMENTAL_FEATURES } from '../src/shared/types';
 import { combinePurchase, sameInstrument } from '../src/shared/portfolio';
-import { enrichMilesPool, fromEquivalentMiles, summarizeMiles, toEquivalentMiles } from '../src/shared/miles';
+import { enrichMilesPool, fromEquivalentMiles, getMilesPreset, summarizeMiles, toEquivalentMiles } from '../src/shared/miles';
 import { computeEffectiveTrancheStatus, daysBetweenIso, generateVestingSchedule } from '../src/shared/rsu';
 const accounts = [
   { id: 'sample-bank', name: 'DBS Multiplier', offbudget: false, closed: false, account_group_id: 'sample-banks', workingBalance: 485025, clearedBalance: 485025, unclearedBalance: 0 },
@@ -609,6 +609,9 @@ let mockMilesPools: MilesPoolRecord[] = [
     transfer_block_points: 0,
     transfer_fee_sgd: 0,
     cards_note: '',
+    expiry_rule: '3 years from end of month earned',
+    next_expiry_date: '2027-01-31',
+    next_expiry_points: 8500,
     balance: 42500,
     sort_order: 0,
     last_checked_at: '2026-12-01',
@@ -626,6 +629,9 @@ let mockMilesPools: MilesPoolRecord[] = [
     transfer_block_points: 25000,
     transfer_fee_sgd: 27.25,
     cards_note: '',
+    expiry_rule: '5 years from card anniversary',
+    next_expiry_date: null,
+    next_expiry_points: null,
     balance: 31250,
     sort_order: 1,
     last_checked_at: '2026-12-04',
@@ -643,6 +649,9 @@ let mockMilesPools: MilesPoolRecord[] = [
     transfer_block_points: 5000,
     transfer_fee_sgd: 27.25,
     cards_note: '',
+    expiry_rule: '1 year (WWMC) · No expiry (Altitude)',
+    next_expiry_date: null,
+    next_expiry_points: null,
     balance: 8400,
     sort_order: 2,
     last_checked_at: '2026-12-05',
@@ -660,6 +669,9 @@ let mockMilesPools: MilesPoolRecord[] = [
     transfer_block_points: 5000,
     transfer_fee_sgd: 25,
     cards_note: '',
+    expiry_rule: '2 years from end of quarter earned',
+    next_expiry_date: null,
+    next_expiry_points: null,
     balance: 4100,
     sort_order: 3,
     last_checked_at: '2026-12-03',
@@ -731,7 +743,7 @@ function buildMockMilesResponse(): MilesResponse {
     const kb = b.kind === 'airline' ? 0 : 1;
     return ka - kb || a.sort_order - b.sort_order;
   });
-  const pools = sorted.map(enrichMilesPool);
+  const pools = sorted.map((p) => enrichMilesPool(p, sampleDate));
   const poolMap = new Map(pools.map((p) => [p.id, p]));
   const entries: EnrichedMilesEntry[] = [...mockMilesEntries]
     .sort((a, b) => b.entry_date.localeCompare(a.entry_date) || b.created_at.localeCompare(a.created_at))
@@ -992,6 +1004,9 @@ function shellResponse(url: URL, init: RequestInit): Response {
       transfer_block_points: body.kind === 'airline' ? 0 : Number(body.transfer_block_points) || 0,
       transfer_fee_sgd: body.kind === 'airline' ? 0 : Number(body.transfer_fee_sgd) || 0,
       cards_note: String(body.cards_note || ''),
+      expiry_rule: body.expiry_rule !== undefined ? String(body.expiry_rule) : getMilesPreset(body.preset)?.expiryRule ?? '',
+      next_expiry_date: body.next_expiry_date || null,
+      next_expiry_points: body.next_expiry_date && body.next_expiry_points != null ? Number(body.next_expiry_points) : null,
       balance: bal,
       sort_order: mockMilesPools.length,
       last_checked_at: bal > 0 ? sampleDate : null,
@@ -1035,6 +1050,13 @@ function shellResponse(url: URL, init: RequestInit): Response {
       ...(body.transfer_block_points !== undefined ? { transfer_block_points: pool.kind === 'airline' ? 0 : Number(body.transfer_block_points) } : {}),
       ...(body.transfer_fee_sgd !== undefined ? { transfer_fee_sgd: pool.kind === 'airline' ? 0 : Number(body.transfer_fee_sgd) } : {}),
       ...(body.cards_note !== undefined ? { cards_note: String(body.cards_note) } : {}),
+      ...(body.expiry_rule !== undefined ? { expiry_rule: String(body.expiry_rule) } : {}),
+      ...(body.next_expiry_date !== undefined ? { next_expiry_date: body.next_expiry_date || null } : {}),
+      ...(body.next_expiry_date === null
+        ? { next_expiry_points: null }
+        : body.next_expiry_points !== undefined
+          ? { next_expiry_points: body.next_expiry_points != null ? Number(body.next_expiry_points) : null }
+          : {}),
       updated_at: new Date().toISOString(),
     });
     return Response.json({ ok: true, ...buildMockMilesResponse() });

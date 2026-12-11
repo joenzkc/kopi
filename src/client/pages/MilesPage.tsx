@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRightLeft,
+  Clock,
   Pencil,
   Plane,
   Plus,
@@ -288,6 +289,9 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
               transfer_block_points: values.transfer_block_points,
               transfer_fee_sgd: values.transfer_fee_sgd,
               cards_note: values.cards_note,
+              expiry_rule: values.expiry_rule,
+              next_expiry_date: values.next_expiry_date,
+              next_expiry_points: values.next_expiry_points,
             }),
           })
         : await apiFetch<MilesResponse & { ok: boolean }>('/api/miles/pools', {
@@ -320,6 +324,7 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
             transfer_block_points: preset.transferBlockPoints,
             transfer_fee_sgd: preset.transferFeeSgd,
             cards_note: preset.defaultCardsNote,
+            expiry_rule: preset.expiryRule,
             balance: 0,
           }),
         });
@@ -761,6 +766,20 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
                     ? [blockHint, pool.cards_note || null, checkedText].filter(Boolean).join(' · ') || 'No check-ins yet'
                     : blockHint || (pool.kind === 'bank_points' ? pool.ratioLabel : checkedText) || 'No check-ins yet';
 
+                  const expiryBadge =
+                    pool.next_expiry_date && (pool.expiryUrgency === 'expired' || pool.expiryUrgency === 'soon')
+                      ? {
+                          text:
+                            pool.next_expiry_points != null && !valuesHidden
+                              ? `${formatCompactNumber(pool.next_expiry_points)} ${unitShort(pool.unit_label, pool.kind)} exp ${shortDate(pool.next_expiry_date)}`
+                              : `${pool.expiryUrgency === 'expired' ? 'Expired' : 'Exp'} ${shortDate(pool.next_expiry_date)}`,
+                          style:
+                            pool.expiryUrgency === 'expired'
+                              ? { backgroundColor: 'var(--negative-soft)', color: 'var(--negative)' }
+                              : { backgroundColor: 'var(--warning-soft)', color: 'var(--warning)' },
+                        }
+                      : null;
+
                   if (wide) {
                     return (
                       <div
@@ -776,7 +795,7 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
                         >
                           <Tile colorKey={pool.name} label={pool.name} />
                           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="flex items-center gap-1.5">
+                            <span className="flex flex-wrap items-center gap-1.5">
                               <span className="truncate text-body font-semibold" style={{ color: 'var(--text-primary)' }}>
                                 {pool.name}
                               </span>
@@ -786,10 +805,21 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
                               >
                                 {pool.ratioLabel}
                               </Badge>
+                              {expiryBadge && (
+                                <Badge className="shrink-0 px-2 py-0.5 text-caption font-semibold tabular-nums" style={expiryBadge.style}>
+                                  {expiryBadge.text}
+                                </Badge>
+                              )}
                             </span>
                             <span className="truncate text-caption tabular-nums" style={subTone}>
                               {subtitle}
                             </span>
+                            {pool.expiry_rule && (
+                              <span className="inline-flex items-center gap-1 truncate text-caption" style={subTone}>
+                                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{pool.expiry_rule}</span>
+                              </span>
+                            )}
                           </span>
                           <span className="flex shrink-0 flex-col items-end gap-0.5 pl-2">
                             <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -828,12 +858,24 @@ export function MilesPage({ baseCurrency, refreshTrigger, dataVersion, onChanged
                     >
                       <Tile colorKey={pool.name} label={pool.name} />
                       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span className="truncate text-body font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          {pool.name}
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-body font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {pool.name}
+                          </span>
+                          {expiryBadge && (
+                            <Badge className="shrink-0 px-2 py-0.5 text-caption font-semibold tabular-nums" style={expiryBadge.style}>
+                              {expiryBadge.text}
+                            </Badge>
+                          )}
                         </span>
                         <span className="truncate text-caption tabular-nums" style={muted}>
                           {subtitle}
                         </span>
+                        {pool.expiry_rule && (
+                          <span className="line-clamp-2 text-caption text-pretty" style={muted}>
+                            {pool.expiry_rule}
+                          </span>
+                        )}
                       </span>
                       <span className="flex shrink-0 flex-col items-end gap-0.5 pl-2">
                         <span className="text-body font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>

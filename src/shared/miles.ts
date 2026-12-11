@@ -1,5 +1,6 @@
 import type {
   EnrichedMilesPool,
+  MilesExpiryUrgency,
   MilesPoolKind,
   MilesPoolRecord,
   MilesPresetId,
@@ -17,6 +18,7 @@ export interface MilesPreset {
   transferBlockPoints: number;
   transferFeeSgd: number;
   defaultCardsNote: string;
+  expiryRule: string;
   helper: string;
 }
 
@@ -32,7 +34,8 @@ export const MILES_PRESETS: readonly MilesPreset[] = [
     transferBlockPoints: 0,
     transferFeeSgd: 0,
     defaultCardsNote: '',
-    helper: '1:1 airline miles pool',
+    expiryRule: '3 years from end of month earned',
+    helper: '1:1 airline miles · expires 3 yrs (monthly)',
   },
   {
     id: 'citi_rewards',
@@ -45,7 +48,8 @@ export const MILES_PRESETS: readonly MilesPreset[] = [
     transferBlockPoints: 25000,
     transferFeeSgd: 27.25,
     defaultCardsNote: '',
-    helper: '2.5 pts = 1 mile · 25,000 pt blocks · does not pool across Citi cards',
+    expiryRule: '5 years from card anniversary',
+    helper: '2.5 pts = 1 mi · 25,000 pt blocks · expires 5 yrs (non-pooling)',
   },
   {
     id: 'dbs_points',
@@ -58,7 +62,8 @@ export const MILES_PRESETS: readonly MilesPreset[] = [
     transferBlockPoints: 5000,
     transferFeeSgd: 27.25,
     defaultCardsNote: '',
-    helper: '1 pt = 2 miles · 5,000 pt blocks · pools across DBS cards',
+    expiryRule: '1 year (WWMC) · No expiry (Altitude)',
+    helper: '1 pt = 2 mi · 5,000 pt blocks · 1 yr (WWMC) / no expiry (Altitude)',
   },
   {
     id: 'uob_unidollar',
@@ -71,7 +76,8 @@ export const MILES_PRESETS: readonly MilesPreset[] = [
     transferBlockPoints: 5000,
     transferFeeSgd: 25,
     defaultCardsNote: '',
-    helper: '1 UNI$ = 2 miles · 5,000 UNI$ blocks · pools across UOB cards',
+    expiryRule: '2 years from end of quarter earned',
+    helper: '1 UNI$ = 2 mi · 5,000 UNI$ blocks · expires 2 yrs (quarterly)',
   },
 ] as const;
 
@@ -103,8 +109,7 @@ export function formatRatioLabel(pool: Pick<MilesPoolRecord, 'kind' | 'unit_labe
     return '1:1 miles';
   }
   const unit = pool.ratio_points === 1 && pool.unit_label === 'pts' ? 'pt' : pool.unit_label;
-  const mileUnit = pool.ratio_miles === 1 ? 'mi' : 'mi';
-  return `${formatCompactNumber(pool.ratio_points)} ${unit} = ${formatCompactNumber(pool.ratio_miles)} ${mileUnit}`;
+  return `${formatCompactNumber(pool.ratio_points)} ${unit} = ${formatCompactNumber(pool.ratio_miles)} mi`;
 }
 
 export function formatCompactNumber(value: number): string {
@@ -124,14 +129,35 @@ export function formatSignedPoints(delta: number, unitLabel: string): string {
   return `${sign}${formatCompactNumber(Math.abs(delta))} ${unitLabel}`;
 }
 
-export function enrichMilesPool(pool: MilesPoolRecord): EnrichedMilesPool {
+export function daysUntilExpiry(isoDate: string | null | undefined, todayIso?: string): number | null {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const ref = todayIso && /^\d{4}-\d{2}-\d{2}$/.test(todayIso) ? todayIso : new Date().toISOString().slice(0, 10);
+  const [ey, em, ed] = isoDate.split('-').map(Number);
+  const [ty, tm, td] = ref.split('-').map(Number);
+  const endUtc = Date.UTC(ey, em - 1, ed);
+  const startUtc = Date.UTC(ty, tm - 1, td);
+  return Math.round((endUtc - startUtc) / 86_400_000);
+}
+
+export function getExpiryUrgency(days: number | null): MilesExpiryUrgency {
+  if (days === null) return null;
+  if (days < 0) return 'expired';
+  if (days <= 90) return 'soon';
+  return 'upcoming';
+}
+
+export function enrichMilesPool(pool: MilesPoolRecord, todayIso?: string): EnrichedMilesPool {
   const equivalentMiles = Math.max(0, toEquivalentMiles(pool.balance, pool.ratio_points, pool.ratio_miles));
   const blockSize = pool.kind === 'bank_points' && pool.transfer_block_points > 0 ? pool.transfer_block_points : 0;
   const blockMiles = blockSize > 0 ? toEquivalentMiles(blockSize, pool.ratio_points, pool.ratio_miles) : 0;
+  const days = daysUntilExpiry(pool.next_expiry_date, todayIso);
+  const expiryUrgency = getExpiryUrgency(days);
+  const expiry_rule = pool.expiry_rule || getMilesPreset(pool.preset)?.expiryRule || '';
 
   if (pool.kind === 'airline' || blockSize <= 0) {
     return {
       ...pool,
+      expiry_rule,
       equivalentMiles,
       usableMiles: equivalentMiles,
       fullBlocks: 0,
@@ -139,6 +165,8 @@ export function enrichMilesPool(pool: MilesPoolRecord): EnrichedMilesPool {
       orphanPoints: 0,
       pointsToNextBlock: 0,
       ratioLabel: formatRatioLabel(pool),
+      daysUntilExpiry: days,
+      expiryUrgency,
     };
   }
 
@@ -151,6 +179,7 @@ export function enrichMilesPool(pool: MilesPoolRecord): EnrichedMilesPool {
 
   return {
     ...pool,
+    expiry_rule,
     equivalentMiles,
     usableMiles,
     fullBlocks,
@@ -158,6 +187,8 @@ export function enrichMilesPool(pool: MilesPoolRecord): EnrichedMilesPool {
     orphanPoints,
     pointsToNextBlock,
     ratioLabel: formatRatioLabel(pool),
+    daysUntilExpiry: days,
+    expiryUrgency,
   };
 }
 
@@ -165,6 +196,7 @@ export function summarizeMiles(pools: EnrichedMilesPool[]): MilesSummary {
   let airlineMiles = 0;
   let bankEquivalentMiles = 0;
   let bankConvertibleMiles = 0;
+  let expiringSoonCount = 0;
 
   for (const pool of pools) {
     if (pool.kind === 'airline') {
@@ -172,6 +204,9 @@ export function summarizeMiles(pools: EnrichedMilesPool[]): MilesSummary {
     } else {
       bankEquivalentMiles += pool.equivalentMiles;
       bankConvertibleMiles += pool.usableMiles;
+    }
+    if (pool.expiryUrgency === 'expired' || pool.expiryUrgency === 'soon') {
+      expiringSoonCount += 1;
     }
   }
 
@@ -182,5 +217,6 @@ export function summarizeMiles(pools: EnrichedMilesPool[]): MilesSummary {
     bankEquivalentMiles,
     bankConvertibleMiles,
     poolCount: pools.length,
+    expiringSoonCount,
   };
 }

@@ -95,7 +95,7 @@ export function MilesSummaryPanel({
               {show(summary.bankConvertibleMiles)} mi
             </dd>
           </div>
-          <div className="flex items-baseline justify-between gap-3 border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="flex items-baseline justify-between gap-3 border-t py-2.5 last:pb-0" style={{ borderColor: 'var(--border-subtle)' }}>
             <dt className="text-body" style={muted}>
               Below block min.
             </dt>
@@ -103,6 +103,16 @@ export function MilesSummaryPanel({
               {show(belowBlockMiles)} mi
             </dd>
           </div>
+          {summary.expiringSoonCount > 0 && (
+            <div className="flex items-baseline justify-between gap-3 border-t pt-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
+              <dt className="text-body" style={muted}>
+                Expiring within 90d
+              </dt>
+              <dd className="text-body font-semibold tabular-nums" style={{ color: 'var(--warning)' }}>
+                {summary.expiringSoonCount} {summary.expiringSoonCount === 1 ? 'pool' : 'pools'}
+              </dd>
+            </div>
+          )}
         </dl>
       )}
 
