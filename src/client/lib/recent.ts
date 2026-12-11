@@ -24,6 +24,11 @@ export function invalidateRecent(): void {
   cache = null;
 }
 
+/** YYYY-MM in the device's local time zone. */
+export function currentMonthKey(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
 /** YYYY-MM-DD in the device's local time zone. */
 export function localISODate(d = new Date()): string {
   const shifted = new Date(d.getTime() - d.getTimezoneOffset() * 60_000);
@@ -62,13 +67,21 @@ export function relativeTime(iso: string): string {
   return `${days}d ago`;
 }
 
+const wholeFormatCache = new Map<string, Intl.NumberFormat>();
+
 export function formatWhole(amount: number, currency = 'SGD'): string {
+  const code = currency.toUpperCase();
   try {
-    return new Intl.NumberFormat('en-SG', {
-      style: 'currency',
-      currency: currency.toUpperCase(),
-      maximumFractionDigits: 0,
-    }).format(amount);
+    let fmt = wholeFormatCache.get(code);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat('en-SG', {
+        style: 'currency',
+        currency: code,
+        maximumFractionDigits: 0,
+      });
+      wholeFormatCache.set(code, fmt);
+    }
+    return fmt.format(amount);
   } catch {
     return `${currency} ${Math.round(amount)}`;
   }

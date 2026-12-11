@@ -3,12 +3,14 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { db, getAccountOrder, getAccountTxOrder, getSetting, saveAccountTxOrder, setSetting } from '../db';
 import { requireApiKeyOrSession, requireSession } from '../auth/service';
+import { getAuthStatusPayload } from '../auth/routes';
 import * as actual from '../actual/client';
 import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
 import { localISODate } from '../dates';
 import { getEnrichedPortfolio } from '../portfolio/prices';
 import { linkedValuesByAccount } from '../portfolio/linked';
 import { getEnrichedSchedules } from '../schedules/routes';
+import { readMilesState } from '../miles/routes';
 import { normalizeBudgetMonth } from './budget';
 import { clearDeletedTransactionLinks, lockEmail, markTransactionDeleted } from '../ingest/billMatches';
 import {
@@ -20,7 +22,10 @@ import {
 } from '../../shared/types';
 import type {
   ActualAccount,
+  ActualMetaPayload,
   Appearance,
+  BootstrapResponse,
+  BudgetMonthResponse,
   ExperimentalFeatures,
   OverviewResponse,
   ActualTransaction,
@@ -44,13 +49,17 @@ function recordDailySnapshot(baseCurrency: string, investments: number, actualCa
   ).run(today, baseCurrency, investments, actualCash, netWorth, new Date().toISOString());
 }
 
-overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
-  const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
+function readPendingInboxCount(): number {
+  return (
+    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status IN ('pending_review', 'failed')").get()?.c ?? 0
+  );
+}
+
+async function buildOverviewPayload(refresh: boolean): Promise<OverviewResponse> {
   const baseCurrency = (getSetting('base_currency') || 'SGD').toUpperCase();
 
   const portfolioPromise = getEnrichedPortfolio(refresh);
-  const pendingInboxCount =
-    db.query<{ c: number }, []>("SELECT COUNT(*) AS c FROM email_events WHERE status IN ('pending_review', 'failed')").get()?.c ?? 0;
+  const pendingInboxCount = readPendingInboxCount();
 
   let actualConnected = false;
   let actualError: string | undefined;
@@ -61,14 +70,15 @@ overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:w
   let accountGroups: OverviewResponse['accountGroups'] = [];
 
   try {
-    const resolved = await actual.resolveBudgetSyncId();
-    budgetSyncId = resolved.syncId;
-    budgetName = resolved.budgetName;
-    const [accts, scheds, groups] = await Promise.all([
+    // Run budget metadata, accounts, schedules, and account groups concurrently instead of waiting on /budgets first.
+    const [resolved, accts, scheds, groups] = await Promise.all([
+      actual.resolveBudgetSyncId(),
       actual.getAccounts(true),
       getEnrichedSchedules(),
       actual.getAccountGroups().catch(() => []),
     ]);
+    budgetSyncId = resolved.syncId;
+    budgetName = resolved.budgetName;
     const accountOrder = getAccountOrder();
     accounts = accts
       .filter((a) => !a.closed)
@@ -133,7 +143,7 @@ overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:w
     netWorth: s.total_net_worth,
   }));
 
-  const payload: OverviewResponse = {
+  return {
     baseCurrency,
     actualConnected,
     actualError,
@@ -154,12 +164,11 @@ overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:w
     snapshots,
     refreshedAt: new Date().toISOString(),
   };
+}
 
-  return c.json(payload);
-});
-
-overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
+async function buildActualMetaPayload(): Promise<ActualMetaPayload> {
   try {
+    // Include getRules() in the parallel batch so withCategoryDefaults() hits the warm cache without an extra round-trip.
     const [budgets, resolved, accounts, categories, categoryGroups, payees] = await Promise.all([
       actual.getBudgets(),
       actual.resolveBudgetSyncId(),
@@ -167,8 +176,10 @@ overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budge
       actual.getCategories(),
       actual.getCategoryGroups(),
       actual.getPayees(),
+      actual.getRules().catch(() => []),
     ]);
-    return c.json({
+    const filteredPayees = payees.filter((p) => !p.transfer_acct);
+    return {
       connected: true,
       budgets,
       activeBudgetSyncId: resolved.syncId,
@@ -176,22 +187,74 @@ overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budge
       accounts: accounts.filter((a) => !a.closed),
       categories: categories.filter((cat) => !cat.hidden),
       categoryGroups: categoryGroups.filter((g) => !g.hidden),
-      payees: await withCategoryDefaults(payees.filter((p) => !p.transfer_acct)).catch(() => payees.filter((p) => !p.transfer_acct)),
-    });
+      payees: await withCategoryDefaults(filteredPayees).catch(() => filteredPayees),
+    };
   } catch (err) {
-    return c.json(
-      {
-        connected: false,
-        error: err instanceof Error ? err.message : String(err),
-        budgets: [],
-        accounts: [],
-        categories: [],
-        categoryGroups: [],
-        payees: [],
-      },
-      200,
-    );
+    return {
+      connected: false,
+      error: err instanceof Error ? err.message : String(err),
+      budgets: [],
+      accounts: [],
+      categories: [],
+      categoryGroups: [],
+      payees: [],
+    };
   }
+}
+
+async function buildBudgetMonthPayload(month: string, includeMonthList = true): Promise<BudgetMonthResponse> {
+  if (!includeMonthList) {
+    const raw = await actual.getBudgetMonth(month);
+    return normalizeBudgetMonth(raw, [month], month);
+  }
+  const [months, raw] = await Promise.all([actual.getBudgetMonths().catch(() => [] as string[]), actual.getBudgetMonth(month)]);
+  return normalizeBudgetMonth(raw, months, month);
+}
+
+/** Single-round-trip startup payload for opening the PWA (auth + settings + critical screen data). */
+overviewRoutes.get('/bootstrap', async (c) => {
+  const auth = getAuthStatusPayload(c);
+  if (!auth.authenticated) {
+    return c.json({ auth } satisfies BootstrapResponse);
+  }
+
+  const includeHome = c.req.query('include') === 'home';
+  const requestedMonth = c.req.query('month');
+  const month = requestedMonth && /^\d{4}-\d{2}$/.test(requestedMonth) ? requestedMonth : currentMonth();
+  const settings = settingsPayload();
+  const pendingCount = readPendingInboxCount();
+
+  if (!includeHome) {
+    const meta = await buildActualMetaPayload();
+    return c.json({ auth, settings, meta, pendingCount } satisfies BootstrapResponse);
+  }
+
+  // On Home launch, only fetch what renders the Home screen (overview + current month budget + SQLite miles).
+  // Categories, category groups, and payee rules hydrate right after without delaying first fresh paint.
+  const [overview, budget] = await Promise.all([
+    buildOverviewPayload(false),
+    buildBudgetMonthPayload(month, false).catch(() => null),
+  ]);
+  const miles = settings.experimental.milesTracker ? readMilesState() : null;
+
+  return c.json({
+    auth,
+    settings,
+    pendingCount,
+    overview,
+    budget,
+    budgetMonth: month,
+    miles,
+  } satisfies BootstrapResponse);
+});
+
+overviewRoutes.get('/overview', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
+  const refresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true';
+  return c.json(await buildOverviewPayload(refresh));
+});
+
+overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
+  return c.json(await buildActualMetaPayload());
 });
 
 type PayeeLike = { name?: string | null; transfer_acct?: string | null };
@@ -331,19 +394,22 @@ overviewRoutes.get('/transactions/recent', requireApiKeyOrSession(['budget:read'
   // Actual's default end date can still be yesterday in Kopi's time zone.
   const until = localISODate(0, now);
 
-  const [accounts, payees, categories] = await Promise.all([
-    actual.getAccounts(false),
-    actual.getPayees(),
-    actual.getCategories(),
-  ]);
+  // Start payees & categories in parallel with accounts, and launch per-account transaction fetches
+  // as soon as accounts are ready (0ms when cached) without waiting on payees/categories first.
+  const payeesPromise = actual.getPayees();
+  const categoriesPromise = actual.getCategories();
+  const accounts = await actual.getAccounts(false);
   const activeAccounts = accounts.filter((a) => !a.closed);
+
+  const [perAccount, payees, categories] = await Promise.all([
+    Promise.all(activeAccounts.slice(0, 12).map((a) => actual.getAccountTransactions(a.id, since, until).catch(() => []))),
+    payeesPromise,
+    categoriesPromise,
+  ]);
+
   const accountMap = new Map(accounts.map((a) => [a.id, a.name]));
   const payeeMap = new Map(payees.map((p) => [p.id, p]));
   const catMap = new Map(categories.map((cat) => [cat.id, cat.name]));
-
-  const perAccount = await Promise.all(
-    activeAccounts.slice(0, 12).map((a) => actual.getAccountTransactions(a.id, since, until).catch(() => [])),
-  );
 
   const merged: RecentTransaction[] = perAccount
     .flat()
@@ -680,10 +746,7 @@ overviewRoutes.get('/budget', requireApiKeyOrSession(['budget:read', 'budget:wri
   const month = requested || currentMonth();
 
   try {
-    const [months, raw] = await Promise.all([actual.getBudgetMonths().catch(() => [] as string[]), actual.getBudgetMonth(month)]);
-
-    const payload = normalizeBudgetMonth(raw, months, month);
-    return c.json(payload);
+    return c.json(await buildBudgetMonthPayload(month));
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Could not load budget from Actual' }, 502);
   }

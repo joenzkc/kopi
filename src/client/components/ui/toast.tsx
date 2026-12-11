@@ -28,14 +28,19 @@ function Toaster({ notification, onDismiss }: { notification: ToastMessage | nul
   // The persistent polite region below announces each message as its text changes.
   const [announcerContainer] = useState(() => document.createDocumentFragment());
   const [modalOpen, setModalOpen] = useState(false);
+  const hasAction = Boolean(notification?.action);
   useEffect(() => {
+    if (!hasAction) {
+      setModalOpen(false);
+      return;
+    }
     // Toast actions must join the tab order, but never take Escape/focus priority from a sheet.
     const update = () => setModalOpen(Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]')));
     update();
     const observer = new MutationObserver(update);
     observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['role'] });
     return () => observer.disconnect();
-  }, []);
+  }, [hasAction]);
 
   return (
     <ToastPrimitive.Provider duration={Infinity} announcerContainer={announcerContainer}>

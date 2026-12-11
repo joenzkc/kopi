@@ -1,24 +1,16 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarClock, Check, ChevronLeft, House, Landmark, LineChart, ListOrdered, Pen, PiggyBank, Plane, Plus, RefreshCw, Settings, UserRound } from 'lucide-react';
-import { DEFAULT_EXPERIMENTAL_FEATURES, type ActualAccount, type ActualBudget, type ActualCategory, type ActualCategoryGroup, type ActualPayee, type Appearance, type ExperimentalFeatures } from '@shared/types';
-import { apiFetch } from './lib/api';
-import { repairPushSubscription } from './lib/push';
+import { DEFAULT_EXPERIMENTAL_FEATURES } from '@shared/defaults';
+import type { ActualAccount, ActualBudget, ActualCategory, ActualCategoryGroup, ActualPayee, Appearance, BootstrapResponse, ExperimentalFeatures } from '@shared/types';
+import { ApiError, apiFetch } from './lib/api';
+import { fetchBootstrap } from './lib/bootstrap';
 import { SESSION_ENDED, isRememberedSignedIn, peekLaunchCache, rememberSignedIn } from './lib/launchCache';
 import { applyAppearance, loadCachedAppearance } from './lib/theme';
 import { invalidateRecent } from './lib/recent';
 import { categoryTransactionCache } from './lib/categoryTransactionCache';
 import { listenToPageHistory, pushPageHistory } from './lib/overlayHistory';
-import { AuthPage } from './pages/AuthPage';
-import { HomePage, type AppTab } from './pages/HomePage';
-import { ActivityPage } from './pages/ActivityPage';
-import { BudgetPage } from './pages/BudgetPage';
-import { AccountsPage } from './pages/AccountsPage';
-import { PortfolioPage } from './pages/PortfolioPage';
-import { SchedulesPage } from './pages/SchedulesPage';
-import { MilesPage } from './pages/MilesPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AccountPage } from './pages/AccountPage';
-import { TransactionFlow, type FlowRequest } from './components/TransactionFlow';
+import { HomePage, type AppTab, type HomeBootstrapState } from './pages/HomePage';
+import type { FlowRequest } from './components/TransactionFlow';
 import { ValueVisibilityButton } from './components/ValueVisibilityButton';
 import { PullToRefresh } from './components/PullToRefresh';
 import { Button } from '@client/components/ui/button';
@@ -26,7 +18,20 @@ import { Toggle } from '@client/components/ui/toggle';
 import { Badge } from '@client/components/ui/badge';
 import { Skeleton } from '@client/components/ui/skeleton';
 import { Spinner } from '@client/components/ui/spinner';
-import { Toaster, type ToastMessage, type ToastAction } from '@client/components/ui/toast';
+import type { ToastMessage, ToastAction } from '@client/components/ui/toast';
+
+const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const ActivityPage = lazy(() => import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })));
+const BudgetPage = lazy(() => import('./pages/BudgetPage').then((m) => ({ default: m.BudgetPage })));
+const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })));
+const PortfolioPage = lazy(() => import('./pages/PortfolioPage').then((m) => ({ default: m.PortfolioPage })));
+const SchedulesPage = lazy(() => import('./pages/SchedulesPage').then((m) => ({ default: m.SchedulesPage })));
+const MilesPage = lazy(() => import('./pages/MilesPage').then((m) => ({ default: m.MilesPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const AccountPage = lazy(() => import('./pages/AccountPage').then((m) => ({ default: m.AccountPage })));
+const loadTransactionFlow = () => import('./components/TransactionFlow').then((m) => ({ default: m.TransactionFlow }));
+const TransactionFlow = lazy(loadTransactionFlow);
+const Toaster = lazy(() => import('@client/components/ui/toast').then((m) => ({ default: m.Toaster })));
 
 interface AuthStatus {
   needsSetup: boolean;
@@ -147,6 +152,10 @@ export function App() {
   // Accounts page edit mode; the toggle sits in the page header next to the eye button.
   const [accountsEditing, setAccountsEditing] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [toasterMounted, setToasterMounted] = useState(false);
+  const [bootstrapHome, setBootstrapHome] = useState<HomeBootstrapState | undefined>(() =>
+    initialLocation.tab === 'home' ? { status: 'pending' } : undefined,
+  );
   // Distinguishes a first load from saved data when checking the connection.
   const [syncedAt, setSyncedAt] = useState<number | null>(() => launchMeta?.at ?? null);
   // The last sync failed outright (no signal, server down): what's shown is from `syncedAt`.
@@ -169,6 +178,7 @@ export function App() {
   const replaceToast = useCallback((next: ToastMessage | null) => {
     const prev = toastRef.current;
     toastRef.current = next;
+    if (next) setToasterMounted(true);
     setToast(next);
     if (prev && prev !== next) prev.action?.onLapse?.();
   }, []);
@@ -296,9 +306,107 @@ export function App() {
     }
   }, []);
 
+  const applyBootstrapPayload = useCallback((data: BootstrapResponse, includeHome: boolean) => {
+    setAuth(data.auth);
+    if (!data.auth.authenticated) return;
+    if (data.meta) {
+      setMeta({ ...data.meta, categoryGroups: data.meta.categoryGroups || [] });
+      setSyncedAt(Date.now());
+      setUnreachable(false);
+    } else if (data.overview) {
+      // Seed header title, connection state, and accounts from overview immediately while full meta hydrates.
+      setMeta((prev) => ({
+        ...prev,
+        connected: data.overview!.actualConnected,
+        activeBudgetName: data.overview!.budgetName ?? prev.activeBudgetName,
+        activeBudgetSyncId: data.overview!.budgetSyncId ?? prev.activeBudgetSyncId,
+        accounts: data.overview!.accounts.length > 0 ? data.overview!.accounts : prev.accounts,
+      }));
+      setSyncedAt(Date.now());
+      setUnreachable(false);
+    }
+    if (data.settings) {
+      setBaseCurrency(data.settings.baseCurrency || 'SGD');
+      if (data.settings.appearance) setAppearance(data.settings.appearance);
+      setHiddenHomeAccounts(data.settings.hiddenHomeAccounts || []);
+      if (data.settings.experimental) setExperimental({ ...DEFAULT_EXPERIMENTAL_FEATURES, ...data.settings.experimental });
+    }
+    if (typeof data.pendingCount === 'number') {
+      setPendingCount(data.pendingCount);
+    }
+    if (includeHome && data.overview) {
+      setBootstrapHome({
+        status: 'ready',
+        overview: data.overview,
+        budget: data.budget,
+        miles: data.miles,
+      });
+    }
+  }, []);
+
+  const metaHydratedRef = useRef(false);
+  const metaHydratingRef = useRef(false);
+  const ensureBackgroundMeta = useCallback(() => {
+    if (metaHydratedRef.current || metaHydratingRef.current) return;
+    metaHydratingRef.current = true;
+    void apiFetch<ActualMeta>('/api/actual/meta')
+      .then((m) => {
+        metaHydratedRef.current = true;
+        setMeta({ ...m, categoryGroups: m.categoryGroups || [] });
+        setSyncedAt(Date.now());
+        setUnreachable(false);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        metaHydratingRef.current = false;
+      });
+  }, []);
+
+  const loadBootstrap = useCallback(async (includeHome: boolean) => {
+    const onSavedData = !launched.current && isRememberedSignedIn() && launchMeta !== null;
+    launched.current = true;
+    if (onSavedData) {
+      setSyncing(true);
+      setSpinning(true);
+    }
+    try {
+      const data = await fetchBootstrap(includeHome);
+      if (data.meta) metaHydratedRef.current = true;
+      applyBootstrapPayload(data, includeHome);
+    } catch (err) {
+      // Rolling deploy fallback: if the server doesn't expose /api/bootstrap yet, use the legacy endpoints.
+      if (err instanceof ApiError && err.status === 404) {
+        if (includeHome) setBootstrapHome({ status: 'fallback' });
+        await loadAuth();
+        if (isRememberedSignedIn()) {
+          await Promise.all([loadMeta(), loadPending()]);
+        }
+        return;
+      }
+      // No answer (offline, server down). Stay on saved data if previously signed in;
+      // otherwise there's nothing to show but sign-in.
+      if (!isRememberedSignedIn()) {
+        setAuth(SIGNED_OUT);
+      } else {
+        setUnreachable(true);
+        if (includeHome) {
+          setBootstrapHome((prev) =>
+            prev?.status === 'pending'
+              ? { status: 'ready', error: err instanceof Error ? err.message : 'Could not reach Kopi' }
+              : prev,
+          );
+        }
+      }
+    } finally {
+      if (onSavedData) setSyncing(false);
+    }
+  }, [applyBootstrapPayload, loadAuth, loadMeta, loadPending]);
+
+  // The first sync after opening onto saved data spins the header's refresh icon.
+  const launched = useRef(false);
   useEffect(() => {
-    void loadAuth();
-  }, [loadAuth]);
+    void loadBootstrap(initialLocation.tab === 'home');
+  }, [initialLocation.tab, loadBootstrap]);
 
   // Push can go missing on a device between opens (iOS drops web apps' subscriptions, e.g. around updates), so each
   // open checks it once things have settled, and asks for a tap only if iOS won't resubscribe without one.
@@ -306,39 +414,26 @@ export function App() {
     if (!auth?.authenticated) return;
     let cancelled = false;
     const timer = setTimeout(() => {
-      void repairPushSubscription().then((repair) => {
-        if (cancelled || repair.result !== 'needs-tap') return;
-        showToast('Notifications stopped on this device', 'success', undefined, {
-          label: 'Turn on',
-          onClick: () => {
-            repair
-              .retry()
-              .then(() => showToast('Notifications are back on'))
-              .catch(() => showToast("Couldn't turn notifications on. Try Settings > Notifications", 'error'));
-          },
-        });
-      });
+      void import('./lib/push').then(({ repairPushSubscription }) =>
+        repairPushSubscription().then((repair) => {
+          if (cancelled || repair.result !== 'needs-tap') return;
+          showToast('Notifications stopped on this device', 'success', undefined, {
+            label: 'Turn on',
+            onClick: () => {
+              repair
+                .retry()
+                .then(() => showToast('Notifications are back on'))
+                .catch(() => showToast("Couldn't turn notifications on. Try Settings > Notifications", 'error'));
+            },
+          });
+        }),
+      );
     }, 2500);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
   }, [auth?.authenticated, showToast]);
-
-  // The first sync after opening onto saved data spins the header's refresh icon.
-  const launched = useRef(false);
-  useEffect(() => {
-    if (!auth?.authenticated) return;
-    const onSavedData = !launched.current && launchMeta !== null;
-    launched.current = true;
-    if (onSavedData) {
-      setSyncing(true);
-      setSpinning(true);
-    }
-    void Promise.all([loadMeta(), loadPending()]).finally(() => {
-      if (onSavedData) setSyncing(false);
-    });
-  }, [auth?.authenticated, loadMeta, loadPending]);
 
   const handleChanged = useCallback(
     (message: string) => {
@@ -375,9 +470,10 @@ export function App() {
     if (t === 'settings') beforeSettings.current = prev;
     if (prev === 'accounts') setAccountsEditing(false);
     tabRef.current = t;
+    if (t !== 'home') ensureBackgroundMeta();
     setVisited((v) => (v.has(t) ? v : new Set(v).add(t)));
     setTab(t);
-  }, []);
+  }, [ensureBackgroundMeta]);
 
   const navigate = useCallback((t: AppTab, nextAccount?: AccountLocation) => {
     if (t === 'account') nextAccount ??= account ?? undefined;
@@ -480,9 +576,10 @@ export function App() {
   );
 
   const openFlow = useCallback((req: FlowRequest) => {
+    ensureBackgroundMeta();
     setFlowKey((k) => k + 1);
     setFlow(req);
-  }, []);
+  }, [ensureBackgroundMeta]);
 
   const offline = syncedAt !== null && !meta.connected;
   const connectionOffline = offline || unreachable;
@@ -509,7 +606,24 @@ export function App() {
   }
 
   if (!auth.authenticated) {
-    return <AuthPage needsSetup={auth.needsSetup} hasPasskeys={auth.hasPasskeys} onAuthenticated={() => void loadAuth()} />;
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-dvh items-center justify-center" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+            <Spinner variant="ring" />
+          </div>
+        }
+      >
+        <AuthPage
+          needsSetup={auth.needsSetup}
+          hasPasskeys={auth.hasPasskeys}
+          onAuthenticated={() => {
+            if (tabRef.current === 'home') setBootstrapHome({ status: 'pending' });
+            void loadBootstrap(tabRef.current === 'home');
+          }}
+        />
+      </Suspense>
+    );
   }
 
   // Home's title is the budget it shows (the date is already on the phone); other tabs use their name.
@@ -537,7 +651,7 @@ export function App() {
             <div className="text-heading">kopi</div>
           </div>
         </div>
-        <Button type="button" onClick={() => openFlow({ mode: 'add' })} variant="default" className="flex h-12 items-center justify-center gap-2 rounded-2xl text-body">
+        <Button type="button" onClick={() => openFlow({ mode: 'add' })} onPointerEnter={() => void loadTransactionFlow()} variant="default" className="flex h-12 items-center justify-center gap-2 rounded-2xl text-body">
           <Plus className="h-5 w-5" />
           Add transaction
         </Button>
@@ -663,6 +777,8 @@ export function App() {
               pendingCount={pendingCount}
               hiddenAccountIds={hiddenHomeAccounts}
               milesEnabled={experimental.milesTracker}
+              bootstrapHome={bootstrapHome}
+              onInitialRecentSettled={ensureBackgroundMeta}
             />
           </TabPanel>
           <TabPanel id="activity" active={tab} visited={visited}>
@@ -811,6 +927,7 @@ export function App() {
                 key="add"
                 type="button"
                 onClick={() => openFlow({ mode: 'add' })}
+                onPointerDown={() => void loadTransactionFlow()}
                 aria-label="Add transaction"
                 className="press relative mx-auto flex h-[54px] w-[54px] items-center justify-center rounded-full"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-fg)' }}
@@ -846,27 +963,35 @@ export function App() {
       </nav>
 
       {flow && (
-        <TransactionFlow
-          key={flowKey}
-          request={flow}
-          accounts={meta.accounts}
-          categories={meta.categories}
-          categoryGroups={meta.categoryGroups}
-          payees={meta.payees}
-          baseCurrency={baseCurrency}
-          onClose={() => setFlow(null)}
-          onChanged={handleChanged}
-        />
+        <Suspense fallback={null}>
+          <TransactionFlow
+            key={flowKey}
+            request={flow}
+            accounts={meta.accounts}
+            categories={meta.categories}
+            categoryGroups={meta.categoryGroups}
+            payees={meta.payees}
+            baseCurrency={baseCurrency}
+            onClose={() => setFlow(null)}
+            onChanged={handleChanged}
+          />
+        </Suspense>
       )}
 
-      <Toaster
-        notification={toast}
-        onDismiss={() => {
-          // The action was pressed, so it doesn't lapse.
-          toastRef.current = null;
-          setToast(null);
-        }}
-      />
+      {toasterMounted ? (
+        <Suspense fallback={null}>
+          <Toaster
+            notification={toast}
+            onDismiss={() => {
+              // The action was pressed, so it doesn't lapse.
+              toastRef.current = null;
+              setToast(null);
+            }}
+          />
+        </Suspense>
+      ) : (
+        <div role="status" aria-live="polite" className="sr-only" />
+      )}
     </div>
   );
 }
@@ -877,7 +1002,16 @@ function TabPanel({ id, active, visited, children }: { id: AppTab; active: AppTa
   if (!visited.has(id) && id !== active) return null;
   return (
     <div className="tab-panel" hidden={id !== active}>
-      {children}
+      <Suspense
+        fallback={
+          <div className="space-y-4" aria-busy="true">
+            <Skeleton className="h-32 rounded-3xl" />
+            <Skeleton className="h-56 rounded-3xl" />
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
     </div>
   );
 }

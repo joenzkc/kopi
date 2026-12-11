@@ -970,6 +970,40 @@ function shellResponse(url: URL, init: RequestInit): Response {
   const route = url.pathname;
   const method = init.method || 'GET';
   if (route === '/api/health') return Response.json({ ok: true, mock: true });
+  if (route === '/api/bootstrap') {
+    const includeHome = url.searchParams.get('include') === 'home';
+    const month = url.searchParams.get('month') || sampleDate.slice(0, 7);
+    const p = portfolio();
+    const investments = p.totals.marketValueBase;
+    const actualCash = accounts.filter((a) => !a.offbudget && !a.closed).reduce((sum, a) => sum + a.workingBalance, 0) / 100;
+    const overview: OverviewResponse = {
+      baseCurrency: 'SGD', actualConnected: true, budgetName: 'Sample budget', budgetSyncId: 'sample-budget',
+      netWorth: { total: actualCash + investments, actualCash, actualOffBudgetUnlinked: 0, investments,
+        dayChangeBase: p.totals.dayChangeBase, dayChangePct: p.totals.dayChangePct },
+      accounts: accounts.filter((a) => !a.closed).map((a) => ({ ...a, ...(a.id === 'sample-broker' ? { linkedPortfolioValue: investments } : {}) })),
+      accountGroups, upcomingSchedules: [], pendingInboxCount: sampleInboxEvents.length, snapshots: [], refreshedAt: new Date().toISOString(),
+    };
+    return Response.json({
+      auth: {
+        needsSetup: false, authenticated: true, user: { id: 'sample-user', username: 'Sample' },
+        hasPasskeys: false, webAuthnSupportedOrigin: false,
+      },
+      settings,
+      meta: {
+        connected: true, budgets, activeBudgetSyncId: 'sample-budget', activeBudgetName: 'Sample budget',
+        accounts, categories, categoryGroups, payees,
+      },
+      pendingCount: sampleInboxEvents.length,
+      ...(includeHome
+        ? {
+            overview,
+            budget: sampleBudget(month),
+            budgetMonth: month,
+            miles: settings.experimental.milesTracker ? buildMockMilesResponse() : null,
+          }
+        : {}),
+    });
+  }
   if (route === '/api/auth/status') return Response.json({
     needsSetup: false, authenticated: true, user: { id: 'sample-user', username: 'Sample' },
     hasPasskeys: false, webAuthnSupportedOrigin: false,

@@ -35,18 +35,22 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-authRoutes.get('/status', (c) => {
+export function getAuthStatusPayload(c: Parameters<typeof getSessionUser>[0]) {
   const ownerCount = getOwnerCount();
   const user = getSessionUser(c);
   const passkeyCount = db.query<{ c: number }, []>('SELECT COUNT(*) AS c FROM passkeys').get()?.c ?? 0;
   const { isHttps, rpID } = resolveRequestOrigin(c);
-  return c.json({
+  return {
     needsSetup: ownerCount === 0,
     authenticated: Boolean(user),
     user: user ? { id: user.id, username: user.username } : null,
     hasPasskeys: passkeyCount > 0,
     webAuthnSupportedOrigin: isHttps || rpID === 'localhost' || rpID === '127.0.0.1',
-  });
+  };
+}
+
+authRoutes.get('/status', (c) => {
+  return c.json(getAuthStatusPayload(c));
 });
 
 authRoutes.post('/setup', async (c) => {

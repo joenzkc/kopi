@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Bell, BellOff, BellRing, Send, Smartphone, Trash2 } from 'lucide-react';
-import { DEFAULT_NOTIFICATION_PREFS } from '@shared/types';
+import { DEFAULT_NOTIFICATION_PREFS } from '@shared/defaults';
 import type {
   NotificationPrefs,
   NotificationsStatusResponse,

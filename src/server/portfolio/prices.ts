@@ -22,10 +22,14 @@ interface QuoteResult {
 }
 
 const QUOTE_TTL_MS = 30_000;
+const QUOTE_SWR_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 const REFRESH_FLOOR_MS = 5_000;
 const FX_TTL_MS = 10 * 60 * 1000;
+const FX_SWR_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const inflightYahoo = new Map<string, Promise<QuoteResult | null>>();
+const inflightCoinGecko = new Map<string, Promise<Map<string, QuoteResult>>>();
+const inflightFx = new Map<string, Promise<number>>();
 
 function getCachedQuote(cacheKey: string): QuoteResult | null {
   const row = db
@@ -65,11 +69,21 @@ async function fetchYahooQuote(ticker: string, forceRefresh: boolean): Promise<Q
     const age = Date.now() - new Date(cached.fetchedAt).getTime();
     const limit = forceRefresh ? REFRESH_FLOOR_MS : QUOTE_TTL_MS;
     if (age < limit) return cached;
+    if (!forceRefresh && age < QUOTE_SWR_MAX_AGE_MS) {
+      // Stale-while-revalidate: answer startup requests immediately from SQLite and refresh in the background.
+      if (!inflightYahoo.has(cacheKey)) {
+        void startYahooFetch(ticker, cacheKey, cached);
+      }
+      return cached;
+    }
   }
 
   const existing = inflightYahoo.get(cacheKey);
   if (existing) return existing;
+  return startYahooFetch(ticker, cacheKey, cached);
+}
 
+function startYahooFetch(ticker: string, cacheKey: string, cached: QuoteResult | null): Promise<QuoteResult | null> {
   const task = (async (): Promise<QuoteResult | null> => {
     try {
       const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=2d`;
@@ -125,9 +139,59 @@ async function fetchYahooQuote(ticker: string, forceRefresh: boolean): Promise<Q
   return task;
 }
 
+function startCoinGeckoBatchFetch(ids: string[]): Promise<Map<string, QuoteResult>> {
+  const unique = Array.from(new Set(ids)).sort();
+  const batchKey = unique.join(',');
+  const existing = inflightCoinGecko.get(batchKey);
+  if (existing) return existing;
+
+  const task = (async (): Promise<Map<string, QuoteResult>> => {
+    const out = new Map<string, QuoteResult>();
+    try {
+      const url = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(unique.join(','))}&vs_currencies=usd&include_24hr_change=true`;
+      const res = await fetch(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Kopi/1.0' },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) throw new Error(`CoinGecko HTTP ${res.status}`);
+      const data = (await res.json()) as Record<string, { usd?: number; usd_24h_change?: number }>;
+      const now = new Date().toISOString();
+      for (const id of unique) {
+        const item = data[id];
+        if (item && typeof item.usd === 'number') {
+          const q: QuoteResult = {
+            price: item.usd,
+            change24hPct: typeof item.usd_24h_change === 'number' ? item.usd_24h_change : null,
+            currency: 'USD',
+            fetchedAt: now,
+            stale: false,
+          };
+          saveCachedQuote(`cg:${id}`, q);
+          out.set(id, q);
+        } else {
+          const cached = getCachedQuote(`cg:${id}`);
+          if (cached) out.set(id, { ...cached, stale: true });
+        }
+      }
+    } catch {
+      for (const id of unique) {
+        const cached = getCachedQuote(`cg:${id}`);
+        if (cached) out.set(id, { ...cached, stale: true });
+      }
+    } finally {
+      inflightCoinGecko.delete(batchKey);
+    }
+    return out;
+  })();
+
+  inflightCoinGecko.set(batchKey, task);
+  return task;
+}
+
 async function fetchCoinGeckoBatch(coinIds: string[], forceRefresh: boolean): Promise<Map<string, QuoteResult>> {
   const out = new Map<string, QuoteResult>();
   const toFetch: string[] = [];
+  const toRefreshInBg: string[] = [];
 
   for (const rawId of coinIds) {
     const id = rawId.toLowerCase();
@@ -140,47 +204,80 @@ async function fetchCoinGeckoBatch(coinIds: string[], forceRefresh: boolean): Pr
         out.set(id, cached);
         continue;
       }
+      if (!forceRefresh && age < QUOTE_SWR_MAX_AGE_MS) {
+        out.set(id, cached);
+        toRefreshInBg.push(id);
+        continue;
+      }
     }
     toFetch.push(id);
   }
 
-  if (toFetch.length === 0) return out;
-
-  try {
-    const unique = Array.from(new Set(toFetch));
-    const url = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(unique.join(','))}&vs_currencies=usd&include_24hr_change=true`;
-    const res = await fetch(url, {
-      headers: { Accept: 'application/json', 'User-Agent': 'Kopi/1.0' },
-      signal: AbortSignal.timeout(8_000),
-    });
-    if (!res.ok) throw new Error(`CoinGecko HTTP ${res.status}`);
-    const data = (await res.json()) as Record<string, { usd?: number; usd_24h_change?: number }>;
-    const now = new Date().toISOString();
-    for (const id of unique) {
-      const item = data[id];
-      if (item && typeof item.usd === 'number') {
-        const q: QuoteResult = {
-          price: item.usd,
-          change24hPct: typeof item.usd_24h_change === 'number' ? item.usd_24h_change : null,
-          currency: 'USD',
-          fetchedAt: now,
-          stale: false,
-        };
-        saveCachedQuote(`cg:${id}`, q);
-        out.set(id, q);
-      } else {
-        const cached = getCachedQuote(`cg:${id}`);
-        if (cached) out.set(id, { ...cached, stale: true });
-      }
-    }
-  } catch {
-    for (const id of toFetch) {
-      const cached = getCachedQuote(`cg:${id}`);
-      if (cached) out.set(id, { ...cached, stale: true });
-    }
+  if (toRefreshInBg.length > 0) {
+    void startCoinGeckoBatchFetch(toRefreshInBg);
   }
 
+  if (toFetch.length === 0) return out;
+
+  const fetched = await startCoinGeckoBatchFetch(toFetch);
+  for (const [id, q] of fetched) out.set(id, q);
   return out;
+}
+
+function startFxFetch(from: string, to: string, pair: string, cachedRate: number | null): Promise<number> {
+  const existing = inflightFx.get(pair);
+  if (existing) return existing;
+
+  const task = (async (): Promise<number> => {
+    try {
+      try {
+        const yahooPair = `${from}${to}=X`;
+        const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooPair)}?interval=1d&range=1d`;
+        const res = await fetch(url, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Kopi/1.0)' },
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { chart?: { result?: Array<{ meta?: { regularMarketPrice?: number } }> } };
+          const rate = json.chart?.result?.[0]?.meta?.regularMarketPrice;
+          if (typeof rate === 'number' && rate > 0) {
+            db.query(
+              'INSERT INTO fx_cache (pair, rate, fetched_at) VALUES (?, ?, ?) ON CONFLICT(pair) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at',
+            ).run(pair, rate, new Date().toISOString());
+            return rate;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+
+      // Fallback: open.er-api.com (no key required)
+      try {
+        const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`, {
+          signal: AbortSignal.timeout(6_000),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { rates?: Record<string, number> };
+          const rate = json.rates?.[to];
+          if (typeof rate === 'number' && rate > 0) {
+            db.query(
+              'INSERT INTO fx_cache (pair, rate, fetched_at) VALUES (?, ?, ?) ON CONFLICT(pair) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at',
+            ).run(pair, rate, new Date().toISOString());
+            return rate;
+          }
+        }
+      } catch {
+        // Fallback to stale cache
+      }
+
+      return cachedRate ?? 1;
+    } finally {
+      inflightFx.delete(pair);
+    }
+  })();
+
+  inflightFx.set(pair, task);
+  return task;
 }
 
 export async function getFxRate(fromCurrency: string, toCurrency: string, forceRefresh = false): Promise<number> {
@@ -204,50 +301,13 @@ export async function getFxRate(fromCurrency: string, toCurrency: string, forceR
     if (age < (forceRefresh ? 60_000 : FX_TTL_MS)) {
       return cached.rate;
     }
-  }
-
-  try {
-    const yahooPair = `${from}${to}=X`;
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahooPair)}?interval=1d&range=1d`;
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Kopi/1.0)' },
-      signal: AbortSignal.timeout(6_000),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { chart?: { result?: Array<{ meta?: { regularMarketPrice?: number } }> } };
-      const rate = json.chart?.result?.[0]?.meta?.regularMarketPrice;
-      if (typeof rate === 'number' && rate > 0) {
-        db.query(
-          'INSERT INTO fx_cache (pair, rate, fetched_at) VALUES (?, ?, ?) ON CONFLICT(pair) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at',
-        ).run(pair, rate, new Date().toISOString());
-        return rate;
-      }
+    if (!forceRefresh && age < FX_SWR_MAX_AGE_MS) {
+      void startFxFetch(from, to, pair, cached.rate);
+      return cached.rate;
     }
-  } catch {
-    // Fallback below
   }
 
-  // Fallback: open.er-api.com (no key required)
-  try {
-    const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`, {
-      signal: AbortSignal.timeout(6_000),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as { rates?: Record<string, number> };
-      const rate = json.rates?.[to];
-      if (typeof rate === 'number' && rate > 0) {
-        db.query(
-          'INSERT INTO fx_cache (pair, rate, fetched_at) VALUES (?, ?, ?) ON CONFLICT(pair) DO UPDATE SET rate = excluded.rate, fetched_at = excluded.fetched_at',
-        ).run(pair, rate, new Date().toISOString());
-        return rate;
-      }
-    }
-  } catch {
-    // Fallback to stale cache
-  }
-
-  if (cached) return cached.rate;
-  return 1;
+  return startFxFetch(from, to, pair, cached?.rate ?? null);
 }
 
 interface RsuGrantDbRow {

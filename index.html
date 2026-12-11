@@ -29,6 +29,23 @@
           if (meta) meta.setAttribute('content', tokens['--bg-canvas']);
         } catch (e) {}
       })();
+      // Start the single startup bootstrap request immediately while CSS and JS download and parse.
+      (function () {
+        try {
+          if (navigator.onLine === false) return;
+          var now = new Date();
+          var month = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+          var tab = new URLSearchParams(location.search).get('tab');
+          var includeHome = !tab || tab === 'home';
+          var url = '/api/bootstrap?month=' + month + (includeHome ? '&include=home' : '');
+          window.__kopiBootstrap = {
+            url: url,
+            promise: fetch(url, { credentials: 'include' })
+              .then(function (r) { return r.ok ? r.json() : null; })
+              .catch(function () { return null; }),
+          };
+        } catch (e) {}
+      })();
     </script>
   </head>
   <body class="antialiased">

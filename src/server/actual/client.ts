@@ -27,6 +27,8 @@ interface CacheEntry<T> {
 }
 
 const metaCache = new Map<string, CacheEntry<unknown>>();
+const inflight = new Map<string, Promise<unknown>>();
+let cacheGeneration = 0;
 const META_TTL_MS = 15_000;
 
 function getCached<T>(key: string): T | null {
@@ -42,14 +44,50 @@ function setCached<T>(key: string, data: T, ttl = META_TTL_MS): T {
   return data;
 }
 
+/** Deduplicates concurrent reads for the same key and caches the result for `ttl` ms (unless invalidated mid-flight). */
+function cachedFetch<T>(key: string, ttl: number, loader: () => Promise<T>): Promise<T> {
+  const cached = getCached<T>(key);
+  if (cached !== null) return Promise.resolve(cached);
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const gen = cacheGeneration;
+  const task = loader()
+    .then((data) => {
+      if (ttl > 0 && cacheGeneration === gen) setCached(key, data, ttl);
+      return data;
+    })
+    .finally(() => {
+      if (inflight.get(key) === task) inflight.delete(key);
+    });
+  inflight.set(key, task);
+  return task;
+}
+
+/** Deduplicates concurrent reads without caching across sequential requests. */
+function dedupeInflight<T>(key: string, loader: () => Promise<T>): Promise<T> {
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const task = loader().finally(() => {
+    if (inflight.get(key) === task) inflight.delete(key);
+  });
+  inflight.set(key, task);
+  return task;
+}
+
 export function invalidateActualCache(): void {
+  cacheGeneration += 1;
   metaCache.clear();
+  inflight.clear();
 }
 
 /** Clears budget-scoped cached data after writes while keeping the budget list cached. */
 function invalidateBudgetCache(): void {
+  cacheGeneration += 1;
   for (const key of metaCache.keys()) {
     if (key !== 'budgets') metaCache.delete(key);
+  }
+  for (const key of inflight.keys()) {
+    if (key !== 'budgets') inflight.delete(key);
   }
 }
 
@@ -104,19 +142,26 @@ async function requestOnce<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function getBudgets(): Promise<ActualBudget[]> {
-  const cached = getCached<ActualBudget[]>('budgets');
-  if (cached) return cached;
-  const res = await request<{ data: ActualBudget[] }>('/budgets');
-  // Deduplicate by groupId (actual-http-api returns local + remote entries)
-  const seen = new Map<string, ActualBudget>();
-  for (const b of res.data || []) {
-    const key = b.groupId || b.cloudFileId || b.name;
-    const existing = seen.get(key);
-    if (!existing || (b.id && !existing.id)) {
-      seen.set(key, b);
+  return cachedFetch('budgets', 60_000, async () => {
+    const res = await request<{ data: ActualBudget[] }>('/budgets');
+    // Deduplicate by groupId (actual-http-api returns local + remote entries)
+    const seen = new Map<string, ActualBudget>();
+    for (const b of res.data || []) {
+      const key = b.groupId || b.cloudFileId || b.name;
+      const existing = seen.get(key);
+      if (!existing || (b.id && !existing.id)) {
+        seen.set(key, b);
+      }
     }
-  }
-  return setCached('budgets', Array.from(seen.values()), 60_000);
+    return Array.from(seen.values());
+  });
+}
+
+/** Fast syncId lookup that skips /v1/budgets when budget_sync_id is already configured in SQLite or env. */
+async function resolveSyncIdOnly(): Promise<string> {
+  const configured = getSetting('budget_sync_id') || config.actualBudgetSyncId;
+  if (configured) return configured;
+  return (await resolveBudgetSyncId()).syncId;
 }
 
 export async function resolveBudgetSyncId(): Promise<{ syncId: string; budgetName: string | null }> {
@@ -135,17 +180,25 @@ export async function resolveBudgetSyncId(): Promise<{ syncId: string; budgetNam
 }
 
 export async function getAccounts(includeBalances = true): Promise<ActualAccount[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
+  const fullKey = `accounts:${syncId}:true`;
+  if (!includeBalances) {
+    // Reuse accounts-with-balances when cached or already in-flight (it's a strict superset).
+    const fullCached = getCached<ActualAccount[]>(fullKey);
+    if (fullCached) return fullCached;
+    const fullInflight = inflight.get(fullKey);
+    if (fullInflight) return fullInflight as Promise<ActualAccount[]>;
+  }
   const key = `accounts:${syncId}:${includeBalances}`;
-  const cached = getCached<ActualAccount[]>(key);
-  if (cached) return cached;
-  const qs = includeBalances ? '?include_balances=true' : '';
-  const res = await request<{ data: ActualAccount[] }>(`/budgets/${encodeURIComponent(syncId)}/accounts${qs}`);
-  return setCached(key, res.data || [], 10_000);
+  return cachedFetch(key, 10_000, async () => {
+    const qs = includeBalances ? '?include_balances=true' : '';
+    const res = await request<{ data: ActualAccount[] }>(`/budgets/${encodeURIComponent(syncId)}/accounts${qs}`);
+    return res.data || [];
+  });
 }
 
 export async function getAccountBalance(accountId: string): Promise<number> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const res = await request<{ data: number }>(
     `/budgets/${encodeURIComponent(syncId)}/accounts/${encodeURIComponent(accountId)}/balance`,
   );
@@ -153,12 +206,12 @@ export async function getAccountBalance(accountId: string): Promise<number> {
 }
 
 export async function getPayees(): Promise<ActualPayee[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `payees:${syncId}`;
-  const cached = getCached<ActualPayee[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: ActualPayee[] }>(`/budgets/${encodeURIComponent(syncId)}/payees`);
-  return setCached(key, res.data || [], 30_000);
+  return cachedFetch(key, 30_000, async () => {
+    const res = await request<{ data: ActualPayee[] }>(`/budgets/${encodeURIComponent(syncId)}/payees`);
+    return res.data || [];
+  });
 }
 
 export async function ensurePayeeByName(name: string): Promise<string> {
@@ -167,7 +220,7 @@ export async function ensurePayeeByName(name: string): Promise<string> {
   const existing = payees.find((p) => p.name.toLowerCase() === trimmed.toLowerCase() && !p.transfer_acct);
   if (existing) return existing.id;
 
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const created = await request<{ data?: string; id?: string }>(
     `/budgets/${encodeURIComponent(syncId)}/payees`,
     {
@@ -186,21 +239,21 @@ export async function ensurePayeeByName(name: string): Promise<string> {
 }
 
 export async function getCategories(): Promise<ActualCategory[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `categories:${syncId}`;
-  const cached = getCached<ActualCategory[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: ActualCategory[] }>(`/budgets/${encodeURIComponent(syncId)}/categories`);
-  return setCached(key, res.data || [], 30_000);
+  return cachedFetch(key, 30_000, async () => {
+    const res = await request<{ data: ActualCategory[] }>(`/budgets/${encodeURIComponent(syncId)}/categories`);
+    return res.data || [];
+  });
 }
 
 export async function getCategoryGroups(): Promise<ActualCategoryGroup[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `categorygroups:${syncId}`;
-  const cached = getCached<ActualCategoryGroup[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: ActualCategoryGroup[] }>(`/budgets/${encodeURIComponent(syncId)}/categorygroups`);
-  return setCached(key, res.data || [], 30_000);
+  return cachedFetch(key, 30_000, async () => {
+    const res = await request<{ data: ActualCategoryGroup[] }>(`/budgets/${encodeURIComponent(syncId)}/categorygroups`);
+    return res.data || [];
+  });
 }
 
 /** Creates a category in a group; returns the new id when actual-http-api reports it. */
@@ -245,20 +298,54 @@ export async function updateCategoryGroup(groupId: string, fields: { name?: stri
   invalidateBudgetCache();
 }
 
+interface InflightTxEntry {
+  syncId: string;
+  accountId: string;
+  since?: string;
+  until?: string;
+  promise: Promise<ActualTransaction[]>;
+}
+const inflightTxRanges: InflightTxEntry[] = [];
+
 export async function getAccountTransactions(
   accountId: string,
   sinceDate?: string,
   untilDate?: string,
 ): Promise<ActualTransaction[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
+  // Reuse an already in-flight request for the same account if its date window covers the requested range.
+  if (sinceDate && untilDate) {
+    const cover = inflightTxRanges.find(
+      (e) =>
+        e.syncId === syncId &&
+        e.accountId === accountId &&
+        e.since !== undefined &&
+        e.until !== undefined &&
+        e.since <= sinceDate &&
+        e.until >= untilDate,
+    );
+    if (cover) {
+      const txs = await cover.promise;
+      return txs.filter((t) => t.date >= sinceDate && t.date <= untilDate);
+    }
+  }
+
   const params = new URLSearchParams();
   if (sinceDate) params.set('since_date', sinceDate);
   if (untilDate) params.set('until_date', untilDate);
   const qs = params.toString() ? `?${params.toString()}` : '';
-  const res = await request<{ data: ActualTransaction[] }>(
-    `/budgets/${encodeURIComponent(syncId)}/accounts/${encodeURIComponent(accountId)}/transactions${qs}`,
-  );
-  return res.data || [];
+  const key = `tx:${syncId}:${accountId}:${qs}`;
+  return dedupeInflight(key, () => {
+    const promise = request<{ data: ActualTransaction[] }>(
+      `/budgets/${encodeURIComponent(syncId)}/accounts/${encodeURIComponent(accountId)}/transactions${qs}`,
+    ).then((res) => res.data || []);
+    const entry: InflightTxEntry = { syncId, accountId, since: sinceDate, until: untilDate, promise };
+    inflightTxRanges.push(entry);
+    return promise.finally(() => {
+      const idx = inflightTxRanges.indexOf(entry);
+      if (idx !== -1) inflightTxRanges.splice(idx, 1);
+    });
+  });
 }
 
 export async function addTransaction(
@@ -340,9 +427,11 @@ export async function importTransactions(
 }
 
 export async function getSchedules(): Promise<ActualSchedule[]> {
-  const { syncId } = await resolveBudgetSyncId();
-  const res = await request<{ data: ActualSchedule[] }>(`/budgets/${encodeURIComponent(syncId)}/schedules`);
-  return res.data || [];
+  const syncId = await resolveSyncIdOnly();
+  return dedupeInflight(`schedules:${syncId}`, async () => {
+    const res = await request<{ data: ActualSchedule[] }>(`/budgets/${encodeURIComponent(syncId)}/schedules`);
+    return res.data || [];
+  });
 }
 
 export async function createSchedule(schedule: {
@@ -432,20 +521,22 @@ export interface RawBudgetMonth {
 }
 
 export async function getBudgetMonths(): Promise<string[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `months:${syncId}`;
-  const cached = getCached<string[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: string[] }>(`/budgets/${encodeURIComponent(syncId)}/months`);
-  return setCached(key, res.data || [], 60_000);
+  return cachedFetch(key, 60_000, async () => {
+    const res = await request<{ data: string[] }>(`/budgets/${encodeURIComponent(syncId)}/months`);
+    return res.data || [];
+  });
 }
 
 export async function getBudgetMonth(month: string): Promise<RawBudgetMonth> {
-  const { syncId } = await resolveBudgetSyncId();
-  const res = await request<{ data: RawBudgetMonth }>(
-    `/budgets/${encodeURIComponent(syncId)}/months/${encodeURIComponent(month)}`,
-  );
-  return res.data;
+  const syncId = await resolveSyncIdOnly();
+  return dedupeInflight(`budgetMonth:${syncId}:${month}`, async () => {
+    const res = await request<{ data: RawBudgetMonth }>(
+      `/budgets/${encodeURIComponent(syncId)}/months/${encodeURIComponent(month)}`,
+    );
+    return res.data;
+  });
 }
 
 /** Sets a category's budgeted amount (cents) and/or overspending rollover for a month. */
@@ -516,12 +607,12 @@ export interface AccountGroup {
 }
 
 export async function getAccountGroups(): Promise<AccountGroup[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `accountgroups:${syncId}`;
-  const cached = getCached<AccountGroup[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: AccountGroup[] }>(`/budgets/${encodeURIComponent(syncId)}/accountgroups`);
-  return setCached(key, res.data || [], 10_000);
+  return cachedFetch(key, 10_000, async () => {
+    const res = await request<{ data: AccountGroup[] }>(`/budgets/${encodeURIComponent(syncId)}/accountgroups`);
+    return res.data || [];
+  });
 }
 
 export async function createAccountGroup(name: string): Promise<string | null> {
@@ -570,12 +661,12 @@ export interface ActualRule {
 }
 
 export async function getRules(): Promise<ActualRule[]> {
-  const { syncId } = await resolveBudgetSyncId();
+  const syncId = await resolveSyncIdOnly();
   const key = `rules:${syncId}`;
-  const cached = getCached<ActualRule[]>(key);
-  if (cached) return cached;
-  const res = await request<{ data: ActualRule[] }>(`/budgets/${encodeURIComponent(syncId)}/rules`);
-  return setCached(key, res.data || [], 30_000);
+  return cachedFetch(key, 30_000, async () => {
+    const res = await request<{ data: ActualRule[] }>(`/budgets/${encodeURIComponent(syncId)}/rules`);
+    return res.data || [];
+  });
 }
 
 export async function createRule(rule: Omit<ActualRule, 'id'>): Promise<string | null> {

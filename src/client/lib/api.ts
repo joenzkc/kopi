@@ -95,19 +95,29 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return data as T;
 }
 
+const moneyFormatCache = new Map<string, Intl.NumberFormat>();
+const priceFormatCache = new Map<string, Intl.NumberFormat>();
+
 export function formatMoney(amount: number, currency = 'SGD', compact = false): string {
   const safe = Object.is(amount, -0) || (compact && Math.abs(amount) < 0.5) ? 0 : amount;
   const compactWhole = compact && Math.abs(safe) < 1000;
+  const code = currency.toUpperCase();
+  const key = `${code}:${compact ? (compactWhole ? 'cw' : 'c') : 's'}`;
   try {
-    return new Intl.NumberFormat('en-SG', {
-      style: 'currency',
-      currency: currency.toUpperCase(),
-      notation: compact ? 'compact' : 'standard',
-      minimumFractionDigits: compact ? (compactWhole ? 0 : 1) : 2,
-      maximumFractionDigits: compact ? (compactWhole ? 0 : 2) : 2,
-    }).format(safe);
+    let fmt = moneyFormatCache.get(key);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat('en-SG', {
+        style: 'currency',
+        currency: code,
+        notation: compact ? 'compact' : 'standard',
+        minimumFractionDigits: compact ? (compactWhole ? 0 : 1) : 2,
+        maximumFractionDigits: compact ? (compactWhole ? 0 : 2) : 2,
+      });
+      moneyFormatCache.set(key, fmt);
+    }
+    return fmt.format(safe);
   } catch {
-    return `${currency.toUpperCase()} ${safe.toFixed(compactWhole ? 0 : 2)}`;
+    return `${code} ${safe.toFixed(compactWhole ? 0 : 2)}`;
   }
 }
 
@@ -124,13 +134,20 @@ export function formatPct(pct: number | null | undefined): string {
 
 export function formatPrice(price: number, currency = 'USD'): string {
   const digits = price >= 100 ? 2 : price >= 1 ? 3 : 5;
+  const code = currency.toUpperCase();
+  const key = `${code}:${digits}`;
   try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currency.toUpperCase(),
-      minimumFractionDigits: 2,
-      maximumFractionDigits: digits,
-    }).format(price);
+    let fmt = priceFormatCache.get(key);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: digits,
+      });
+      priceFormatCache.set(key, fmt);
+    }
+    return fmt.format(price);
   } catch {
     return `${currency} ${price.toFixed(digits)}`;
   }

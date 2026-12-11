@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Copy, PiggyBank, Plus, Repeat
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetCategory, BudgetHistoryResponse, BudgetMonthResponse } from '@shared/types';
 import { apiFetch } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
+import { currentMonthKey } from '../lib/recent';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { buildBudgetReferences, shiftMonth, shortMonth, type BudgetReferences } from '../lib/budgetPlanning';
 import { Tile } from '../components/Tile';
@@ -19,7 +20,7 @@ import { Card } from '@client/components/ui/card';
 import { Segmented } from '@client/components/ui/segmented';
 import { Skeleton } from '@client/components/ui/skeleton';
 
-export { ProgressBar, spentRatio };
+export { ProgressBar, spentRatio, currentMonthKey };
 
 interface BudgetPageProps {
   budgetId: string;
@@ -65,11 +66,6 @@ function BudgetPlanController({
 }
 
 type Filter = 'all' | 'overspent' | 'available';
-
-export function currentMonthKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-}
 
 function monthLabel(month: string): string {
   const [y, m] = month.split('-').map(Number);

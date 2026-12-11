@@ -1,16 +1,14 @@
 import { HIDDEN_VALUE, useFinancialValues } from '../lib/valueVisibility';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronRight, Mail, Plane } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetMonthResponse, MilesResponse, OverviewResponse, RecentTransaction, SnapshotPoint } from '@shared/types';
 import { formatMiles } from '@shared/miles';
 import { apiFetch, formatDueBadge } from '../lib/api';
-import { fetchRecent, friendlyDate } from '../lib/recent';
+import { currentMonthKey, fetchRecent, friendlyDate } from '../lib/recent';
 import { peekLaunchCache } from '../lib/launchCache';
 import { WIDE_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Tile } from '../components/Tile';
-import { EditTransactionSheet } from '../components/EditTransactionSheet';
 import { ProgressBar } from '../components/budget/ProgressBar';
-import { currentMonthKey } from './BudgetPage';
 import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { RadioGroup, RadioGroupItem } from '@client/components/ui/radio-group';
@@ -18,11 +16,23 @@ import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
 import { Skeleton } from '@client/components/ui/skeleton';
 
+const EditTransactionSheet = lazy(() =>
+  import('../components/EditTransactionSheet').then((m) => ({ default: m.EditTransactionSheet })),
+);
+
 /** Wide screens: a main column beside a phone-width rail. */
 const WIDE_GRID = 'grid grid-cols-[minmax(0,1fr)_22rem] items-start gap-8';
 
 /** `account` is one account's history; it isn't in the nav and is opened from an account. */
 export type AppTab = 'home' | 'activity' | 'budget' | 'accounts' | 'invest' | 'bills' | 'miles' | 'settings' | 'account';
+
+export interface HomeBootstrapState {
+  status: 'pending' | 'ready' | 'fallback';
+  overview?: OverviewResponse;
+  budget?: BudgetMonthResponse | null;
+  miles?: MilesResponse | null;
+  error?: string;
+}
 
 interface HomePageProps {
   onNavigate: (tab: AppTab) => void;
@@ -42,6 +52,10 @@ interface HomePageProps {
   hiddenAccountIds: string[];
   /** Experimental Miles tracker enabled in Settings. */
   milesEnabled?: boolean;
+  /** Initial Home data bundled into /api/bootstrap so Home avoids duplicate startup requests. */
+  bootstrapHome?: HomeBootstrapState;
+  /** Called once the initial background recent-transactions fetch settles so App can hydrate non-critical metadata next. */
+  onInitialRecentSettled?: () => void;
 }
 
 function Sparkline({ snapshots }: { snapshots: SnapshotPoint[] }) {
@@ -82,23 +96,27 @@ export function HomePage({
   pendingCount,
   hiddenAccountIds,
   milesEnabled = false,
+  bootstrapHome,
+  onInitialRecentSettled,
 }: HomePageProps) {
   const { valuesHidden, formatMoney, formatPct, formatSignedMoney, formatWhole } = useFinancialValues();
   const wide = useMediaQuery(WIDE_QUERY);
-  // After a cold start, open on what was shown last time; load() replaces it moments later.
-  const [data, setData] = useState<OverviewResponse | null>(() => peekLaunchCache<OverviewResponse>('/api/overview')?.data ?? null);
+  // After a cold start, open on what was shown last time (or bootstrap data if already resolved); load() refreshes later.
+  const [data, setData] = useState<OverviewResponse | null>(
+    () => bootstrapHome?.overview ?? peekLaunchCache<OverviewResponse>('/api/overview')?.data ?? null,
+  );
   const [recent, setRecent] = useState<RecentTransaction[]>(
     () => peekLaunchCache<{ transactions: RecentTransaction[] }>('/api/transactions/recent?days=60')?.data.transactions ?? [],
   );
   const [budget, setBudget] = useState<BudgetMonthResponse | null>(
-    () => peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null,
+    () => (bootstrapHome?.budget !== undefined ? bootstrapHome.budget : peekLaunchCache<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)?.data ?? null),
   );
   const [miles, setMiles] = useState<MilesResponse | null>(
-    () => (milesEnabled ? peekLaunchCache<MilesResponse>('/api/miles')?.data ?? null : null),
+    () => (milesEnabled ? (bootstrapHome?.miles !== undefined ? bootstrapHome.miles : peekLaunchCache<MilesResponse>('/api/miles')?.data ?? null) : null),
   );
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
   const editTrigger = useRef<HTMLElement | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !bootstrapHome?.overview && !peekLaunchCache<OverviewResponse>('/api/overview'));
   const [error, setError] = useState<string | null>(null);
   const [groupFilter, setGroupFilter] = useState<string>(() => {
     try {
@@ -116,28 +134,106 @@ export function HomePage({
     }
   };
 
+  // Load each section independently so slow endpoints (e.g. 60-day transactions across accounts)
+  // never block rendering Net worth, Accounts, Budget, or Coming up.
   const load = useCallback(async (force: boolean) => {
-    try {
-      const [ov, rc, bg, ml] = await Promise.all([
-        apiFetch<OverviewResponse>(`/api/overview${force ? '?refresh=1' : ''}`),
-        fetchRecent(force).catch(() => [] as RecentTransaction[]),
-        apiFetch<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`).catch(() => null),
-        milesEnabled ? apiFetch<MilesResponse>('/api/miles').catch(() => null) : Promise.resolve(null),
-      ]);
-      setData(ov);
-      setRecent(rc);
-      setBudget(bg);
-      setMiles(ml);
+    const overviewTask = apiFetch<OverviewResponse>(`/api/overview${force ? '?refresh=1' : ''}`)
+      .then((ov) => {
+        setData(ov);
+        setError(null);
+      })
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to load overview');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+
+    const recentTask = fetchRecent(force)
+      .then((rc) => setRecent(rc))
+      .catch(() => undefined);
+
+    const budgetTask = apiFetch<BudgetMonthResponse>(`/api/budget?month=${currentMonthKey()}`)
+      .then((bg) => setBudget(bg))
+      .catch(() => undefined);
+
+    const milesTask = milesEnabled
+      ? apiFetch<MilesResponse>('/api/miles')
+          .then((ml) => setMiles(ml))
+          .catch(() => undefined)
+      : Promise.resolve().then(() => setMiles(null));
+
+    await Promise.all([overviewTask, recentTask, budgetTask, milesTask]);
+  }, [milesEnabled]);
+
+  // Apply startup /api/bootstrap Home payload as soon as it resolves; only fall back to individual fetches if needed.
+  const handledInitialRef = useRef(false);
+  useEffect(() => {
+    if (!bootstrapHome) {
+      if (!handledInitialRef.current) {
+        handledInitialRef.current = true;
+        void load(false);
+      }
+      return;
+    }
+    if (bootstrapHome.status === 'pending') return;
+    if (bootstrapHome.status === 'ready' && bootstrapHome.overview) {
+      handledInitialRef.current = true;
+      setData(bootstrapHome.overview);
+      if (bootstrapHome.budget !== undefined) setBudget(bootstrapHome.budget);
+      if (bootstrapHome.miles !== undefined) setMiles(bootstrapHome.miles);
       setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load overview');
-    } finally {
+      setLoading(false);
+      return;
+    }
+    if (bootstrapHome.status === 'fallback') {
+      if (!handledInitialRef.current) {
+        handledInitialRef.current = true;
+        void load(false);
+      }
+    } else if (bootstrapHome.error) {
+      setError(bootstrapHome.error);
       setLoading(false);
     }
+  }, [bootstrapHome, load]);
+
+  // Fetch recent transactions once bootstrap settles so its multi-account scan never contends with bootstrap.
+  const recentLoadedForBootstrap = useRef(false);
+  const onInitialRecentSettledRef = useRef(onInitialRecentSettled);
+  onInitialRecentSettledRef.current = onInitialRecentSettled;
+  useEffect(() => {
+    if (!bootstrapHome || bootstrapHome.status !== 'ready' || bootstrapHome.error || recentLoadedForBootstrap.current) return;
+    recentLoadedForBootstrap.current = true;
+    let cancelled = false;
+    void fetchRecent(false)
+      .then((rc) => {
+        if (!cancelled) setRecent(rc);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) onInitialRecentSettledRef.current?.();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bootstrapHome]);
+
+  // If Miles tracker is toggled on in Settings after initial load, fetch it once.
+  const prevMilesEnabled = useRef(milesEnabled);
+  useEffect(() => {
+    if (prevMilesEnabled.current === milesEnabled) return;
+    prevMilesEnabled.current = milesEnabled;
+    if (!milesEnabled) {
+      setMiles(null);
+      return;
+    }
+    void apiFetch<MilesResponse>('/api/miles')
+      .then((ml) => setMiles(ml))
+      .catch(() => undefined);
   }, [milesEnabled]);
 
   useEffect(() => {
-    void load(refreshTrigger > 0);
+    if (refreshTrigger > 0) void load(true);
   }, [load, refreshTrigger]);
 
   useEffect(() => {
@@ -551,27 +647,29 @@ export function HomePage({
   );
 
   const editSheet = editTx && (
-    <EditTransactionSheet
-      key={editTx.id}
-      transaction={editTx}
-      accounts={allAccounts}
-      categories={categories}
-      payees={payees}
-      baseCurrency={cur}
-      onClose={() => {
-        setEditTx(null);
-        editTrigger.current?.focus({ preventScroll: true });
-      }}
-      onDeleted={() => {
-        const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted';
-        setEditTx(null);
-        onChanged(label);
-      }}
-      onSaved={() => {
-        setEditTx(null);
-        onChanged('Transaction updated');
-      }}
-    />
+    <Suspense fallback={null}>
+      <EditTransactionSheet
+        key={editTx.id}
+        transaction={editTx}
+        accounts={allAccounts}
+        categories={categories}
+        payees={payees}
+        baseCurrency={cur}
+        onClose={() => {
+          setEditTx(null);
+          editTrigger.current?.focus({ preventScroll: true });
+        }}
+        onDeleted={() => {
+          const label = editTx.isTransfer ? 'Transfer deleted' : 'Transaction deleted';
+          setEditTx(null);
+          onChanged(label);
+        }}
+        onSaved={() => {
+          setEditTx(null);
+          onChanged('Transaction updated');
+        }}
+      />
+    </Suspense>
   );
 
   // Wide screens: what you have (net worth, accounts) in the main column, and what's happening

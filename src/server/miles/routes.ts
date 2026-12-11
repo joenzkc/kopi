@@ -75,7 +75,7 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
-function readMilesState(): MilesResponse {
+export function readMilesState(): MilesResponse {
   const today = localISODate();
   const poolRows = db
     .query<MilesPoolRecord, []>(

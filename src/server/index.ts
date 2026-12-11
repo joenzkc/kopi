@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
+import { compress } from 'hono/compress';
 import { serveStatic } from 'hono/bun';
 import { config } from './config';
 import './db';
@@ -17,6 +18,9 @@ import { startEmailWorker } from './ingest/worker';
 import { startScheduleWatcher } from './schedules/watcher';
 
 const app = new Hono();
+
+// Compress JSON API responses and static JS/CSS/HTML payloads (cuts wire transfer by ~70%).
+app.use('*', compress());
 
 // Security headers for public HTTPS deployment
 app.use('*', async (c, next) => {
@@ -53,16 +57,41 @@ app.route('/api/email-rules', emailRulesRoutes);
 app.route('/api/notifications', notificationRoutes);
 app.route('/api', overviewRoutes);
 
-// Serve built Vite PWA assets in production
+// Serve built Vite PWA assets in production with optimal HTTP caching
 const clientDir = path.resolve(process.cwd(), 'dist/client');
 if (fs.existsSync(clientDir)) {
+  const indexHtmlPath = path.join(clientDir, 'index.html');
+  const cachedIndexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
+
+  app.use('/assets/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'public, max-age=31536000, immutable');
+  });
+  app.use('/fonts/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'public, max-age=31536000, immutable');
+  });
+  app.use('/sw.js', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-cache');
+  });
+  app.use('/manifest.webmanifest', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-cache');
+  });
+
   app.use('/*', serveStatic({ root: './dist/client' }));
   // SPA fallback for client routes
   app.get('*', async (c) => {
     if (c.req.path.startsWith('/api/')) {
       return c.json({ error: 'Not found' }, 404);
     }
-    const html = await Bun.file(path.join(clientDir, 'index.html')).text();
+    if (c.req.path.startsWith('/assets/')) {
+      return c.text('Not found', 404);
+    }
+    c.header('Cache-Control', 'no-cache');
+    if (cachedIndexHtml !== null) return c.html(cachedIndexHtml);
+    const html = await Bun.file(indexHtmlPath).text();
     return c.html(html);
   });
 }

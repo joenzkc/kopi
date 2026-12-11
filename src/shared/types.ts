@@ -444,6 +444,48 @@ export interface OverviewResponse {
   refreshedAt: string;
 }
 
+export interface AuthStatusPayload {
+  needsSetup: boolean;
+  authenticated: boolean;
+  user: { id: string; username: string } | null;
+  hasPasskeys: boolean;
+  webAuthnSupportedOrigin: boolean;
+}
+
+export interface ActualMetaPayload {
+  connected: boolean;
+  error?: string;
+  budgets: ActualBudget[];
+  activeBudgetName?: string | null;
+  activeBudgetSyncId?: string;
+  accounts: ActualAccount[];
+  categories: ActualCategory[];
+  categoryGroups: ActualCategoryGroup[];
+  payees: ActualPayee[];
+}
+
+export interface KopiSettingsPayload {
+  baseCurrency: string;
+  budgetSyncId?: string;
+  defaultEmailAccountId?: string;
+  webhookSecret?: string;
+  appearance?: Appearance;
+  hiddenHomeAccounts?: string[];
+  forwardingAddress?: string;
+  experimental?: ExperimentalFeatures;
+}
+
+export interface BootstrapResponse {
+  auth: AuthStatusPayload;
+  settings?: KopiSettingsPayload;
+  meta?: ActualMetaPayload;
+  pendingCount?: number;
+  overview?: OverviewResponse;
+  budget?: BudgetMonthResponse | null;
+  budgetMonth?: string;
+  miles?: MilesResponse | null;
+}
+
 // --- Zod Schemas ---
 
 const holdingBaseSchema = z.object({
@@ -620,13 +662,7 @@ export const appearanceSchema = z.object({
 
 export type Appearance = z.infer<typeof appearanceSchema>;
 
-export const DEFAULT_APPEARANCE: Appearance = {
-  base: 'midnight',
-  accent: 'lime',
-  custom: '#4F8CFF',
-  tiles: 'colour',
-  followSystem: false,
-};
+export { DEFAULT_APPEARANCE } from './defaults';
 
 // --- Push Notifications ---
 
@@ -639,12 +675,7 @@ export const notificationPrefsSchema = z.object({
 
 export type NotificationPrefs = z.infer<typeof notificationPrefsSchema>;
 
-export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
-  enabled: true,
-  emailTransactions: true,
-  emailMode: 'all',
-  scheduledPosted: true,
-};
+export { DEFAULT_NOTIFICATION_PREFS } from './defaults';
 
 export const pushSubscriptionInputSchema = z.object({
   endpoint: z.string().url().max(2048),
@@ -746,9 +777,7 @@ export const experimentalFeaturesSchema = z.object({
 
 export type ExperimentalFeatures = z.infer<typeof experimentalFeaturesSchema>;
 
-export const DEFAULT_EXPERIMENTAL_FEATURES: ExperimentalFeatures = {
-  milesTracker: false,
-};
+export { DEFAULT_EXPERIMENTAL_FEATURES } from './defaults';
 
 // --- Manual Miles & Rewards tracking (experimental) ---
 

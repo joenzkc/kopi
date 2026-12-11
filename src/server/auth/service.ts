@@ -113,16 +113,18 @@ export function clearSession(c: Context): void {
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
 }
 
+const SESSION_TOUCH_INTERVAL_MS = 60_000;
+
 export function getSessionUser(c: Context): (AuthUser & { sessionId: string }) | null {
   const token = getCookie(c, SESSION_COOKIE);
   if (!token) return null;
   const hash = sha256(token);
   const row = db
     .query<
-      { session_id: string; user_id: string; username: string; expires_at: string },
+      { session_id: string; user_id: string; username: string; expires_at: string; last_seen_at: string },
       [string]
     >(
-      `SELECT s.id AS session_id, u.id AS user_id, u.username, s.expires_at
+      `SELECT s.id AS session_id, u.id AS user_id, u.username, s.expires_at, s.last_seen_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -130,12 +132,16 @@ export function getSessionUser(c: Context): (AuthUser & { sessionId: string }) |
     .get(hash);
 
   if (!row) return null;
-  if (new Date(row.expires_at).getTime() <= Date.now()) {
+  const nowMs = Date.now();
+  if (new Date(row.expires_at).getTime() <= nowMs) {
     db.query('DELETE FROM sessions WHERE id = ?').run(row.session_id);
     return null;
   }
 
-  db.query('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(new Date().toISOString(), row.session_id);
+  const lastSeenMs = row.last_seen_at ? new Date(row.last_seen_at).getTime() : 0;
+  if (!Number.isFinite(lastSeenMs) || nowMs - lastSeenMs >= SESSION_TOUCH_INTERVAL_MS) {
+    db.query('UPDATE sessions SET last_seen_at = ? WHERE id = ?').run(new Date(nowMs).toISOString(), row.session_id);
+  }
   return { id: row.user_id, username: row.username, sessionId: row.session_id };
 }
 
