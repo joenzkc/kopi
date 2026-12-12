@@ -77,15 +77,15 @@ export function SplitBreakdown({
         return (
           <li
             key={sub.id || `${id}-${index}`}
-            className={`flex items-baseline justify-between gap-3 py-1.5 ${index > 0 ? 'border-t' : ''}`}
+            className={`flex items-baseline justify-between gap-3 py-2 ${index > 0 ? 'border-t' : ''}`}
             style={{ borderColor: 'var(--border-subtle)' }}
           >
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="truncate text-caption font-medium" style={{ color: 'var(--text-primary)' }}>
                 {primary}
               </span>
               {secondary && (
-                <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                <span className="line-clamp-2 text-caption leading-snug" style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
                   {secondary}
                 </span>
               )}
