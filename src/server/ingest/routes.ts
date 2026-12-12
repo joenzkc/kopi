@@ -14,6 +14,7 @@ import {
   directTransactionIngestSchema,
   emailEventIngestSchema,
   emailRuleInputSchema,
+  splitItemInputSchema,
 } from '../../shared/types';
 import type { EmailEventRecord, EmailRuleRecord, ParsedEmailTx } from '../../shared/types';
 import { enqueueEmailEvent, processQueuedEmailEvents } from './worker';
@@ -22,6 +23,7 @@ import { parseEmailTransaction } from './parser';
 import { claimBankAlert, findBillReview, linkBill, lockEmail, recordRepeatedAlert } from './billMatches';
 import { getFxRate } from '../portfolio/prices';
 import * as actual from '../actual/client';
+import { prepareSubtransactions, SplitValidationError } from '../actual/splits';
 import { rememberPayeeCategory } from '../actual/categoryRules';
 
 export const ingestRoutes = new Hono();
@@ -201,8 +203,8 @@ inboxRoutes.get('/summary', requireApiKeyOrSession(['inbox:read', 'inbox:write']
   };
   for (const r of rows) {
     const s = bankSender(r);
-    // Skip Gmail's own confirmation mail and personal addresses (hand-forwarded tests).
-    if (/@(gmail|googlemail|outlook|hotmail|icloud|yahoo)\.|google\.com$/.test(s)) continue;
+    // Skip non-email notification sources, Gmail's own confirmation mail, and personal addresses (hand-forwarded tests).
+    if (!s.includes('@') || /@(gmail|googlemail|outlook|hotmail|icloud|yahoo)\.|google\.com$/.test(s)) continue;
     senders.add(s);
   }
   const by = Object.fromEntries(counts.map((x) => [x.status, x.n]));
@@ -378,9 +380,12 @@ inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmai
       /** Remember this card/account (or alert type) → accountId for next time. */
       remember: z.boolean().default(true),
       rememberCategory: z.boolean().default(false),
+      subtransactions: z.array(splitItemInputSchema).min(2).max(50).optional(),
     })
     .refine((d) => Boolean(d.transferAccountId) || Boolean(d.payee), { message: 'Payee is required' })
     .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' })
+    .refine((d) => !(d.transferAccountId && d.subtransactions), { message: 'Split transactions cannot be transfers.' })
+    .refine((d) => !(d.rememberCategory && d.subtransactions), { message: 'Default categories only apply to single-category transactions.' })
     .refine((d) => !d.rememberCategory || Boolean(!d.transferAccountId && d.payee && d.categoryId), { message: 'Choose a payee and category to remember' });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
@@ -388,6 +393,20 @@ inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmai
   }
 
   const d = parsed.data;
+  const amountCents = Math.round(d.amount * 100);
+  let preparedSubtransactions: actual.ActualSubtransactionWrite[] | undefined;
+  if (d.subtransactions) {
+    try {
+      preparedSubtransactions = await prepareSubtransactions({
+        accountId: d.accountId,
+        totalAmountCents: amountCents,
+        items: d.subtransactions,
+      });
+    } catch (err) {
+      if (err instanceof SplitValidationError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+  }
   const { syncId } = await actual.resolveBudgetSyncId();
   const previous = parsedEvent?.billReview;
   if (previous?.budgetId && previous.budgetId !== syncId) return c.json({ error: 'Switch back to the budget that received this email.' }, 409);
@@ -431,7 +450,7 @@ inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmai
     } else {
       const details = {
         date: d.date,
-        amount: Math.round(d.amount * 100),
+        amount: amountCents,
         notes: d.notes || undefined,
         cleared: true,
         imported_id: importedId,
@@ -439,8 +458,13 @@ inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmai
       if (transferPayee) {
         await actual.addTransaction(d.accountId, { ...details, payee: transferPayee.id }, { runTransfers: true });
       } else {
-        // An explicitly separate charge keeps the user-selected payee and category.
-        await actual.addTransaction(d.accountId, { ...details, payee_name: d.payee!, category: d.categoryId || undefined });
+        // An explicitly separate charge keeps the user-selected payee and category (or splits).
+        await actual.addTransaction(d.accountId, {
+          ...details,
+          payee_name: d.payee!,
+          category: preparedSubtransactions ? undefined : d.categoryId || undefined,
+          subtransactions: preparedSubtransactions,
+        });
       }
     }
   } else {
@@ -449,13 +473,14 @@ inboxRoutes.post('/:id/approve', requireApiKeyOrSession('inbox:write'), withEmai
     const res = await actual.importTransactions(d.accountId, [
       {
         date: d.date,
-        amount: Math.round(d.amount * 100),
+        amount: amountCents,
         payee_name: d.payee!,
         imported_payee: rawPayee,
-        category: d.categoryId || undefined,
+        category: preparedSubtransactions ? undefined : d.categoryId || undefined,
         notes: d.notes || undefined,
         cleared: true,
         imported_id: importedId,
+        subtransactions: preparedSubtransactions,
       },
     ]);
     txId = res.added[0] || res.updated[0] || importedId;

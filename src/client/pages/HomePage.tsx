@@ -3,6 +3,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { AlertTriangle, ChevronRight, Mail, Plane } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, BudgetMonthResponse, MilesResponse, OverviewResponse, RecentTransaction, SnapshotPoint } from '@shared/types';
 import { formatMiles } from '@shared/miles';
+import { formatTransactionCategory } from '@shared/splits';
 import { apiFetch, formatDueBadge } from '../lib/api';
 import { currentMonthKey, fetchRecent, friendlyDate } from '../lib/recent';
 import { peekLaunchCache } from '../lib/launchCache';
@@ -630,11 +631,11 @@ export function HomePage({
             title="Edit transaction"
             className="press flex w-full items-center gap-3 py-2 text-left"
           >
-            <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+            <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-body">{t.payeeName}</span>
               <span className="truncate text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                {t.isTransfer ? t.accountName : t.categoryName || 'Uncategorized'} · {friendlyDate(t.date)}
+                {t.isTransfer ? t.accountName : formatTransactionCategory(t)} · {friendlyDate(t.date)}
               </span>
             </div>
             <span className="text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>

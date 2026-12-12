@@ -1,5 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Split } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction, TransactionChanges } from '@shared/types';
+import { hasReconciledSubtransaction, hasTransferSubtransaction, isSplitTransaction } from '@shared/splits';
 import { Alert } from '@client/components/ui/alert';
 import { Button } from '@client/components/ui/button';
 import { DatePicker } from '@client/components/ui/date-picker';
@@ -12,6 +14,15 @@ import { Switch, SwitchThumb } from '@client/components/ui/switch';
 import { Textarea } from '@client/components/ui/textarea';
 import { apiFetch } from '../lib/api';
 import { Sheet } from './Sheet';
+import {
+  SplitEditor,
+  createInitialSplitDrafts,
+  draftsFromTransaction,
+  draftsToSplitInputs,
+  splitAllocationStats,
+  splitDraftSignature,
+  type SplitDraftItem,
+} from './SplitEditor';
 import { canDeleteTransaction, deleteTransaction } from '../lib/transactions';
 
 export interface EditTransactionSheetProps {
@@ -55,36 +66,85 @@ function EditTransactionForm({
   const initialCategory = transaction.category ?? '';
   const initialNotes = transaction.notes ?? '';
   const initialCleared = Boolean(transaction.cleared);
+  const initialDirection: 'out' | 'in' = transaction.amount < 0 ? 'out' : 'in';
+  const initialSplit = isSplitTransaction(transaction);
+  const initialSplitDrafts = useMemo(
+    () => (initialSplit ? draftsFromTransaction(transaction) : []),
+    [initialSplit, transaction],
+  );
+  const initialSplitSig = useMemo(
+    () => (initialSplit ? splitDraftSignature(initialSplitDrafts, initialDirection) : ''),
+    [initialDirection, initialSplit, initialSplitDrafts],
+  );
+
   const [amount, setAmount] = useState((Math.abs(transaction.amount) / 100).toFixed(2));
-  const [direction, setDirection] = useState(transaction.amount < 0 ? 'out' : 'in');
+  const [direction, setDirection] = useState<'out' | 'in'>(initialDirection);
   const [date, setDate] = useState(transaction.date);
   const [payeeName, setPayeeName] = useState(initialPayee);
   const [category, setCategory] = useState(initialCategory);
   const [notes, setNotes] = useState(initialNotes);
   const [cleared, setCleared] = useState(initialCleared);
+  const [splitMode, setSplitMode] = useState(initialSplit);
+  const [splitItems, setSplitItems] = useState<SplitDraftItem[]>(initialSplitDrafts);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const split = Boolean(transaction.is_parent || transaction.subtransactions?.length);
+  const splitLocked = Boolean(
+    transaction.reconciled ||
+      hasReconciledSubtransaction(transaction) ||
+      transaction.isTransfer ||
+      hasTransferSubtransaction(transaction),
+  );
+  const lockAmountAndSplit = initialSplit && splitLocked;
   const account = accounts.find((a) => a.id === transaction.account);
   const counterpart = accounts.find((a) => a.id === transaction.transferAccountId);
-  const canEditCategory = !split && account?.offbudget === false && (!transaction.isTransfer || counterpart?.offbudget === true);
+  const onBudget = account?.offbudget === false;
+  const canEditCategory = !splitMode && onBudget && (!transaction.isTransfer || counterpart?.offbudget === true);
+  const canSplit = !splitLocked && !transaction.is_child;
+
   const magnitude = amount.trim() ? Math.round(Number(amount) * 100) : NaN;
   const amountCents = direction === 'out' ? -magnitude : magnitude;
+  const currentSplitSig = splitMode ? splitDraftSignature(splitItems, direction) : '';
+  const splitChanged = !lockAmountAndSplit && (splitMode !== initialSplit || (splitMode && currentSplitSig !== initialSplitSig));
+  const splitStats = splitMode && Number.isSafeInteger(amountCents)
+    ? splitAllocationStats(splitItems, amountCents, direction)
+    : null;
+  const splitInputs = splitMode && splitChanged ? draftsToSplitInputs(splitItems, direction) : null;
+
   const changes: TransactionChanges = {
-    ...(!split && amountCents !== transaction.amount ? { amount: amountCents } : {}),
+    ...(!lockAmountAndSplit && amountCents !== transaction.amount ? { amount: amountCents } : {}),
     ...(date !== transaction.date ? { date } : {}),
     ...(!transaction.isTransfer && payeeName.trim() !== initialPayee.trim() ? { payeeName: payeeName.trim() || null } : {}),
-    ...(canEditCategory && category !== initialCategory ? { category: category || null } : {}),
+    ...(canEditCategory && (category !== initialCategory || (initialSplit && !splitMode)) ? { category: category || null } : {}),
     ...(notes !== initialNotes ? { notes: notes || null } : {}),
     ...(!transaction.reconciled && cleared !== initialCleared ? { cleared } : {}),
+    ...(splitChanged
+      ? splitMode
+        ? splitInputs
+          ? { subtransactions: splitInputs }
+          : {}
+        : { subtransactions: null }
+      : {}),
   };
-  const hasChanges = Object.keys(changes).length > 0;
+  const hasChanges = Object.keys(changes).length > 0 || splitChanged;
 
   useEffect(() => {
     onStateChange?.({ busy, dirty: hasChanges });
   }, [busy, hasChanges, onStateChange]);
+
+  function startSplit() {
+    setSplitItems(createInitialSplitDrafts({ category: onBudget ? category : '', notes }));
+    setSplitMode(true);
+    setError(null);
+  }
+
+  function removeSplit() {
+    const firstCat = splitItems.find((item) => item.category)?.category ?? '';
+    if (onBudget && firstCat && !category) setCategory(firstCat);
+    setSplitMode(false);
+    setError(null);
+  }
 
   async function remove() {
     if (busy) return;
@@ -114,6 +174,20 @@ function EditTransactionForm({
       setAmountInvalid(true);
       setError('Enter a valid amount.');
       return;
+    }
+    if (splitMode && !lockAmountAndSplit) {
+      if (!splitStats || splitStats.hasInvalidAmount) {
+        setError('Enter a valid amount for every split item.');
+        return;
+      }
+      if (!splitStats.isBalanced) {
+        setError('Split items must add up to the transaction total.');
+        return;
+      }
+      if (!splitInputs || splitInputs.length < 2) {
+        setError('A split transaction needs at least 2 items.');
+        return;
+      }
     }
 
     setAmountInvalid(false);
@@ -174,7 +248,7 @@ function EditTransactionForm({
               min="0"
               step="0.01"
               required
-              readOnly={split}
+              readOnly={lockAmountAndSplit}
               value={amount}
               onChange={(e) => {
                 setAmount(e.target.value);
@@ -192,8 +266,8 @@ function EditTransactionForm({
             <Segmented
               ariaLabel="Direction"
               value={direction}
-              disabled={split}
-              onChange={(next) => { if (!split) setDirection(next); }}
+              disabled={lockAmountAndSplit}
+              onChange={(next) => { if (!lockAmountAndSplit) setDirection(next as 'out' | 'in'); }}
               options={[
                 { value: 'out', label: 'Out' },
                 { value: 'in', label: 'In' },
@@ -207,30 +281,79 @@ function EditTransactionForm({
           </Label>
           <DatePicker id="edit-tx-date" value={date} onValueChange={setDate} align="start" />
         </div>
-        {canEditCategory && (
-          <div>
-            <Label htmlFor="edit-tx-category" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
-              Category
-            </Label>
-            <Select
-              id="edit-tx-category"
-              aria-label="Category"
-              value={category}
-              onValueChange={setCategory}
-              options={[
-                { value: '', label: 'Uncategorized' },
-                ...(initialCategory && !categories.some((c) => c.id === initialCategory)
-                  ? [{ value: initialCategory, label: transaction.categoryName || 'Current category' }]
-                  : []),
-                ...categories.map((c) => ({ value: c.id, label: c.name })),
-              ]}
-            />
-          </div>
-        )}
-        {split && (
-          <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
-            Edit split amounts and categories in Actual.
-          </p>
+        {splitMode ? (
+          <SplitEditor
+            items={splitItems}
+            onChange={(next) => {
+              setSplitItems(next);
+              setError(null);
+            }}
+            totalCents={Number.isSafeInteger(amountCents) ? amountCents : 0}
+            direction={direction}
+            categories={categories}
+            showCategory={onBudget}
+            baseCurrency={baseCurrency}
+            parentPayeeName={payeeName}
+            disabled={busy}
+            readOnly={lockAmountAndSplit}
+            readOnlyNote={
+              transaction.reconciled || hasReconciledSubtransaction(transaction)
+                ? 'Reconciled split transactions can only be changed in Actual.'
+                : 'Splits containing transfers can only be changed in Actual.'
+            }
+            onRemoveSplit={!lockAmountAndSplit ? removeSplit : undefined}
+            onMatchTotalToSum={!lockAmountAndSplit ? (sumMag) => setAmount((sumMag / 100).toFixed(2)) : undefined}
+            compact={compact}
+          />
+        ) : (
+          <>
+            {canEditCategory && (
+              <div>
+                <div className="mb-1 flex items-baseline justify-between gap-2">
+                  <Label htmlFor="edit-tx-category" className="block text-label" style={{ color: 'var(--text-secondary)' }}>
+                    Category
+                  </Label>
+                  {canSplit && (
+                    <Button
+                      type="button"
+                      onClick={startSplit}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-caption font-medium transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      <Split className="h-3.5 w-3.5" />
+                      Split transaction
+                    </Button>
+                  )}
+                </div>
+                <Select
+                  id="edit-tx-category"
+                  aria-label="Category"
+                  value={category}
+                  onValueChange={setCategory}
+                  options={[
+                    { value: '', label: 'Uncategorized' },
+                    ...(initialCategory && !categories.some((c) => c.id === initialCategory)
+                      ? [{ value: initialCategory, label: transaction.categoryName || 'Current category' }]
+                      : []),
+                    ...categories.map((c) => ({ value: c.id, label: c.name })),
+                  ]}
+                />
+              </div>
+            )}
+            {!canEditCategory && canSplit && (
+              <div className="flex justify-start">
+                <Button
+                  type="button"
+                  onClick={startSplit}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-label transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  <Split className="h-4 w-4" />
+                  Split transaction
+                </Button>
+              </div>
+            )}
+          </>
         )}
         <div>
           <Label htmlFor="edit-tx-notes" className="mb-1 block text-label" style={{ color: 'var(--text-secondary)' }}>
@@ -294,6 +417,11 @@ function EditTransactionForm({
             {confirmDelete && transaction.isTransfer && (
               <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
                 Removes both sides of this transfer.
+              </p>
+            )}
+            {confirmDelete && !transaction.isTransfer && initialSplit && (
+              <p className="text-caption" style={{ color: 'var(--text-muted)' }}>
+                Removes this transaction and all {transaction.subtransactions?.length ?? 0} split items.
               </p>
             )}
           </div>

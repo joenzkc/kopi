@@ -91,12 +91,12 @@ test('delete refuses a missing, moved or redated transaction', async () => {
   }
 });
 
-test('delete refuses reconciled transactions and every split shape', async () => {
+test('delete refuses reconciled transactions, split children, and reconciled or transfer splits', async () => {
   const cases: Array<[Partial<ActualTransaction>, string]> = [
     [{ reconciled: true }, 'Delete reconciled transactions in Actual.'],
-    [{ is_parent: true }, 'Delete split transactions in Actual.'],
-    [{ is_child: true }, 'Delete split transactions in Actual.'],
-    [{ subtransactions: [{ ...baseTx, id: 'child' }] }, 'Delete split transactions in Actual.'],
+    [{ is_child: true }, 'Edit split items on the parent transaction instead.'],
+    [{ is_parent: true, subtransactions: [{ ...baseTx, id: 'child', reconciled: true }] }, 'Delete reconciled split transactions in Actual.'],
+    [{ is_parent: true, subtransactions: [{ ...baseTx, id: 'child', transfer_id: 'other-tx' }] }, 'Delete split transfers in Actual.'],
   ];
   for (const [fields, error] of cases) {
     transactions = [{ ...baseTx, ...fields }];
@@ -107,6 +107,23 @@ test('delete refuses reconciled transactions and every split shape', async () =>
   transactions = [{ ...baseTx, id: 'parent', subtransactions: [{ ...baseTx }] }];
   expect((await remove()).status).toBe(400);
   expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+test('delete allows non-reconciled non-transfer split parents', async () => {
+  transactions = [
+    {
+      ...baseTx,
+      is_parent: true,
+      subtransactions: [
+        { ...baseTx, id: 'child-1', is_child: true, amount: -60 },
+        { ...baseTx, id: 'child-2', is_child: true, amount: -40 },
+      ],
+    },
+  ];
+  const response = await remove();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ ok: true });
+  expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
 });
 
 test('delete allows transfers and cleans up email links on both legs', async () => {

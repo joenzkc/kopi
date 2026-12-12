@@ -5,6 +5,7 @@ import { db, getAccountOrder, getAccountTxOrder, getSetting, saveAccountTxOrder,
 import { requireApiKeyOrSession, requireSession } from '../auth/service';
 import { getAuthStatusPayload } from '../auth/routes';
 import * as actual from '../actual/client';
+import { prepareSubtransactions, SplitValidationError } from '../actual/splits';
 import { rememberPayeeCategory, withCategoryDefaults } from '../actual/categoryRules';
 import { localISODate } from '../dates';
 import { getEnrichedPortfolio } from '../portfolio/prices';
@@ -18,6 +19,7 @@ import {
   DEFAULT_APPEARANCE,
   DEFAULT_EXPERIMENTAL_FEATURES,
   experimentalFeaturesSchema,
+  splitItemInputSchema,
   transactionChangesSchema,
 } from '../../shared/types';
 import type {
@@ -26,6 +28,7 @@ import type {
   Appearance,
   BootstrapResponse,
   BudgetMonthResponse,
+  EnrichedSubtransaction,
   ExperimentalFeatures,
   OverviewResponse,
   ActualTransaction,
@@ -259,7 +262,7 @@ overviewRoutes.get('/actual/meta', requireApiKeyOrSession(['budget:read', 'budge
 
 type PayeeLike = { name?: string | null; transfer_acct?: string | null };
 
-/** Adds display names (account, payee, category) and transfer info to a raw Actual transaction. */
+/** Adds display names (account, payee, category) and transfer info to a raw Actual transaction and its split items. */
 function enrichTransaction(
   t: ActualTransaction,
   accountMap: Map<string, string>,
@@ -272,6 +275,23 @@ function enrichTransaction(
   const payeeName = transferAcct
     ? `Transfer · ${accountMap.get(transferAcct) || 'Account'}`
     : payee?.name || t.imported_payee || 'Unknown';
+  const subtransactions: EnrichedSubtransaction[] | undefined = t.subtransactions?.length
+    ? t.subtransactions.map((sub) => {
+        const subPayee = sub.payee ? payeeMap.get(sub.payee) : undefined;
+        const subTransferAcct = subPayee?.transfer_acct || null;
+        const subIsTransfer = Boolean(subTransferAcct || sub.transfer_id);
+        const subPayeeName = subTransferAcct
+          ? `Transfer · ${accountMap.get(subTransferAcct) || 'Account'}`
+          : subPayee?.name || sub.imported_payee || null;
+        return {
+          ...sub,
+          payeeName: subPayeeName,
+          categoryName: sub.category ? catMap.get(sub.category) || null : null,
+          isTransfer: subIsTransfer,
+          transferAccountId: subTransferAcct,
+        };
+      })
+    : t.subtransactions;
   return {
     ...t,
     accountName: accountMap.get(t.account) || 'Account',
@@ -279,6 +299,7 @@ function enrichTransaction(
     categoryName: t.category ? catMap.get(t.category) || null : null,
     isTransfer,
     transferAccountId: transferAcct,
+    subtransactions,
   };
 }
 
@@ -307,23 +328,29 @@ overviewRoutes.get('/budget/:month/categories/:categoryId/transactions', require
       budgetAccounts.map((a) => actual.getAccountTransactions(a.id, since, until).catch(() => [] as ActualTransaction[])),
     );
 
-    const matches: ActualTransaction[] = [];
+    const transactions: RecentTransaction[] = [];
     for (const t of perAccount.flat()) {
       if (t.is_child) continue; // children are reached through their parent below
       if (t.subtransactions?.length) {
+        let enrichedParent: RecentTransaction | null = null;
         for (const sub of t.subtransactions) {
           if (sub.category === categoryId) {
-            matches.push({ ...sub, account: t.account, date: t.date, payee: sub.payee ?? t.payee, imported_payee: t.imported_payee, cleared: t.cleared });
+            if (!enrichedParent) enrichedParent = enrichTransaction(t, accountMap, payeeMap, catMap);
+            const enrichedSub = enrichTransaction(
+              { ...sub, account: t.account, date: t.date, payee: sub.payee ?? t.payee, imported_payee: t.imported_payee, cleared: t.cleared, is_child: true },
+              accountMap,
+              payeeMap,
+              catMap,
+            );
+            transactions.push({ ...enrichedSub, parentTransaction: enrichedParent });
           }
         }
       } else if (t.category === categoryId) {
-        matches.push(t);
+        transactions.push(enrichTransaction(t, accountMap, payeeMap, catMap));
       }
     }
 
-    const transactions = matches
-      .map((t) => enrichTransaction(t, accountMap, payeeMap, catMap))
-      .sort((a, b) => b.date.localeCompare(a.date) || a.amount - b.amount);
+    transactions.sort((a, b) => b.date.localeCompare(a.date) || a.amount - b.amount);
     return c.json({ month, categoryId, transactions });
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Could not load transactions from Actual' }, 502);
@@ -413,6 +440,7 @@ overviewRoutes.get('/transactions/recent', requireApiKeyOrSession(['budget:read'
 
   const merged: RecentTransaction[] = perAccount
     .flat()
+    .filter((t) => !t.is_child)
     .map((t) => enrichTransaction(t, accountMap, payeeMap, catMap))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 120);
@@ -433,15 +461,19 @@ overviewRoutes.post('/transactions', requireApiKeyOrSession('budget:write'), asy
       notes: z.string().max(500).optional(),
       cleared: z.boolean().default(true),
       rememberCategory: z.boolean().default(false),
+      subtransactions: z.array(splitItemInputSchema).min(2).max(50).optional(),
     })
     .refine((d) => Boolean(d.transferAccountId) || Boolean(d.payee), { message: 'Payee is required' })
     .refine((d) => d.transferAccountId !== d.accountId, { message: 'Pick a different account to transfer to' })
+    .refine((d) => !(d.transferAccountId && d.subtransactions), { message: 'Split transactions cannot be transfers.' })
+    .refine((d) => !(d.rememberCategory && d.subtransactions), { message: 'Default categories only apply to single-category transactions.' })
     .refine((d) => !d.rememberCategory || Boolean(!d.transferAccountId && d.payee && d.categoryId), { message: 'Choose a payee and category to remember' });
   const parsed = schema.safeParse(body);
   if (!parsed.success) {
     return c.json({ error: parsed.error.issues[0]?.message || 'Invalid transaction' }, 400);
   }
   const d = parsed.data;
+  const amountCents = Math.round(d.amount * 100);
 
   if (d.transferAccountId) {
     const payees = await actual.getPayees();
@@ -453,7 +485,7 @@ overviewRoutes.post('/transactions', requireApiKeyOrSession('budget:write'), asy
       d.accountId,
       {
         date: d.date,
-        amount: Math.round(d.amount * 100),
+        amount: amountCents,
         payee: transferPayee.id,
         category: d.categoryId || undefined,
         notes: d.notes || undefined,
@@ -464,10 +496,33 @@ overviewRoutes.post('/transactions', requireApiKeyOrSession('budget:write'), asy
     return c.json({ ok: true }, 201);
   }
 
+  if (d.subtransactions) {
+    let prepared: actual.ActualSubtransactionWrite[];
+    try {
+      prepared = await prepareSubtransactions({
+        accountId: d.accountId,
+        totalAmountCents: amountCents,
+        items: d.subtransactions,
+      });
+    } catch (err) {
+      if (err instanceof SplitValidationError) return c.json({ error: err.message }, 400);
+      throw err;
+    }
+    await actual.addTransaction(d.accountId, {
+      date: d.date,
+      amount: amountCents,
+      payee_name: d.payee,
+      notes: d.notes || undefined,
+      cleared: d.cleared,
+      subtransactions: prepared,
+    });
+    return c.json({ ok: true, categoryLinkSaved: false }, 201);
+  }
+
   if (d.rememberCategory) await rememberPayeeCategory(d.payee!, d.categoryId!);
   await actual.addTransaction(d.accountId, {
     date: d.date,
-    amount: Math.round(d.amount * 100),
+    amount: amountCents,
     payee_name: d.payee,
     category: d.categoryId || undefined,
     notes: d.notes || undefined,
@@ -489,44 +544,124 @@ overviewRoutes.patch('/transactions/:id', requireApiKeyOrSession('budget:write')
   }
 
   const id = c.req.param('id');
-  const { accountId, originalDate, changes: { payeeName, ...fields } } = parsed.data;
+  const { accountId, originalDate, changes: { payeeName, subtransactions, ...fields } } = parsed.data;
   const transactions = await actual.getAccountTransactions(accountId, originalDate, originalDate);
   const current = transactions.find((tx) => tx.id === id && tx.account === accountId && tx.date === originalDate);
   if (!current) {
     return c.json({ error: 'This transaction changed or was removed. Refresh Activity and try again.' }, 409);
   }
 
-  if ((current.is_parent || current.subtransactions?.length) && (fields.amount !== undefined || fields.category !== undefined)) {
-    return c.json({ error: 'Change split amounts and categories in Actual.' }, 400);
-  }
+  const isCurrentlySplit = Boolean(current.is_parent || current.subtransactions?.length);
   if (current.reconciled && fields.cleared !== undefined) {
     return c.json({ error: 'Change the cleared status of reconciled transactions in Actual.' }, 400);
   }
 
-  const payee = current.payee && (payeeName !== undefined || fields.category !== undefined)
-    ? (await actual.getPayees()).find((p) => p.id === current.payee)
-    : undefined;
+  const needsPayees = Boolean(
+    current.payee && (payeeName !== undefined || fields.category !== undefined || subtransactions !== undefined),
+  ) || Boolean(subtransactions !== undefined && current.subtransactions?.some((sub) => sub.payee));
+  const payees = needsPayees ? await actual.getPayees() : [];
+  const payeeById = new Map(payees.map((p) => [p.id, p]));
+  const payee = current.payee ? payeeById.get(current.payee) : undefined;
   const isTransfer = Boolean(current.transfer_id || payee?.transfer_acct);
+  const hasTransferChild = Boolean(
+    current.subtransactions?.some((sub) => sub.transfer_id || (sub.payee && payeeById.get(sub.payee)?.transfer_acct)),
+  );
+  const hasReconciledChild = Boolean(current.subtransactions?.some((sub) => sub.reconciled));
+
   if (isTransfer && payeeName !== undefined) {
     return c.json({ error: 'Change the transfer account in Actual.' }, 400);
   }
-  if (fields.category !== undefined) {
-    const accounts = await actual.getAccounts(false);
-    const account = accounts.find((a) => a.id === accountId);
-    const counterpart = accounts.find((a) => a.id === payee?.transfer_acct);
-    if (account?.offbudget !== false || (isTransfer && counterpart?.offbudget !== true)) {
-      return c.json({ error: 'This transaction does not have an editable budget category.' }, 400);
+
+  if (subtransactions === undefined) {
+    if (isCurrentlySplit && (fields.amount !== undefined || fields.category !== undefined)) {
+      return c.json({ error: 'Edit split items to change split amounts or categories.' }, 400);
     }
-    if (fields.category && !(await actual.getCategories()).some((cat) => cat.id === fields.category)) {
-      return c.json({ error: 'This category no longer exists. Pick another category.' }, 400);
+    if (fields.category !== undefined) {
+      const accounts = await actual.getAccounts(false);
+      const account = accounts.find((a) => a.id === accountId);
+      const counterpart = accounts.find((a) => a.id === payee?.transfer_acct);
+      if (account?.offbudget !== false || (isTransfer && counterpart?.offbudget !== true)) {
+        return c.json({ error: 'This transaction does not have an editable budget category.' }, 400);
+      }
+      if (fields.category && !(await actual.getCategories()).some((cat) => cat.id === fields.category)) {
+        return c.json({ error: 'This category no longer exists. Pick another category.' }, 400);
+      }
     }
+
+    const payload: Parameters<typeof actual.updateTransaction>[1] = fields;
+    if (payeeName !== undefined) {
+      payload.payee = payeeName ? await actual.ensurePayeeByName(payeeName) : null;
+    }
+    await actual.updateTransaction(id, payload);
+    return c.json({ ok: true });
   }
 
-  const payload: Parameters<typeof actual.updateTransaction>[1] = fields;
-  if (payeeName !== undefined) {
-    payload.payee = payeeName ? await actual.ensurePayeeByName(payeeName) : null;
+  // Creating, updating, or collapsing split subtransactions
+  if (current.reconciled || hasReconciledChild) {
+    return c.json({ error: 'Change reconciled split transactions in Actual.' }, 400);
   }
-  await actual.updateTransaction(id, payload);
+  if (isTransfer || hasTransferChild) {
+    return c.json({ error: 'Change split transfers in Actual.' }, 400);
+  }
+
+  if (subtransactions === null) {
+    if (!isCurrentlySplit) {
+      return c.json({ error: 'This transaction is not split.' }, 400);
+    }
+    if (fields.category !== undefined) {
+      const accounts = await actual.getAccounts(false);
+      const account = accounts.find((a) => a.id === accountId);
+      if (account?.offbudget !== false && fields.category) {
+        return c.json({ error: 'This transaction does not have an editable budget category.' }, 400);
+      }
+      if (fields.category && !(await actual.getCategories()).some((cat) => cat.id === fields.category)) {
+        return c.json({ error: 'This category no longer exists. Pick another category.' }, 400);
+      }
+    }
+    // Deleting each child lets Actual's own deleteTransaction turn the parent back into a regular transaction cleanly.
+    for (const sub of current.subtransactions || []) {
+      await actual.deleteTransaction(sub.id);
+    }
+    const payload: Parameters<typeof actual.updateTransaction>[1] = { ...fields };
+    if (payeeName !== undefined) {
+      payload.payee = payeeName ? await actual.ensurePayeeByName(payeeName) : null;
+    }
+    if (Object.keys(payload).length > 0) {
+      await actual.updateTransaction(id, payload);
+    }
+    return c.json({ ok: true });
+  }
+
+  // Splitting a regular transaction or replacing/updating split items (>= 2 items)
+  const targetAmount = fields.amount ?? current.amount;
+  const targetParentPayeeId =
+    payeeName !== undefined
+      ? payeeName
+        ? await actual.ensurePayeeByName(payeeName)
+        : null
+      : (current.payee ?? null);
+
+  let prepared: actual.ActualSubtransactionWrite[];
+  try {
+    prepared = await prepareSubtransactions({
+      accountId,
+      totalAmountCents: targetAmount,
+      items: subtransactions,
+      defaultPayeeId: targetParentPayeeId,
+      existingChildIds: new Set((current.subtransactions || []).map((s) => s.id)),
+      includeDefaultPayee: true,
+    });
+  } catch (err) {
+    if (err instanceof SplitValidationError) return c.json({ error: err.message }, 400);
+    throw err;
+  }
+
+  await actual.updateTransaction(id, {
+    ...fields,
+    category: null,
+    payee: targetParentPayeeId,
+    subtransactions: prepared,
+  });
   return c.json({ ok: true });
 });
 
@@ -551,11 +686,31 @@ overviewRoutes.delete('/transactions/:id', requireApiKeyOrSession('budget:write'
     return c.json({ error: 'This transaction changed or was removed. Refresh Activity and try again.' }, 409);
   }
   if (current.reconciled) return c.json({ error: 'Delete reconciled transactions in Actual.' }, 400);
-  if (current.is_parent || current.is_child || current.subtransactions?.length ||
-      transactions.some((tx) => tx.subtransactions?.some((sub) => sub.id === id))) {
-    return c.json({ error: 'Delete split transactions in Actual.' }, 400);
+  const isChild = Boolean(
+    current.is_child || transactions.some((tx) => tx.subtransactions?.some((sub) => sub.id === id)),
+  );
+  if (isChild) {
+    return c.json({ error: 'Edit split items on the parent transaction instead.' }, 400);
   }
-  const payee = current.payee ? (await actual.getPayees()).find((p) => p.id === current.payee) : undefined;
+  const isParentSplit = Boolean(current.is_parent || current.subtransactions?.length);
+  const payees = current.payee || current.subtransactions?.some((sub) => sub.payee)
+    ? await actual.getPayees()
+    : [];
+  const payeeById = new Map(payees.map((p) => [p.id, p]));
+  const payee = current.payee ? payeeById.get(current.payee) : undefined;
+  if (isParentSplit) {
+    if (current.subtransactions?.some((sub) => sub.reconciled)) {
+      return c.json({ error: 'Delete reconciled split transactions in Actual.' }, 400);
+    }
+    const parentOrChildTransfer = Boolean(
+      current.transfer_id ||
+      payee?.transfer_acct ||
+      current.subtransactions?.some((sub) => sub.transfer_id || (sub.payee && payeeById.get(sub.payee)?.transfer_acct)),
+    );
+    if (parentOrChildTransfer) {
+      return c.json({ error: 'Delete split transfers in Actual.' }, 400);
+    }
+  }
   let counterpart: ActualTransaction | undefined;
   if (current.transfer_id && payee?.transfer_acct) {
     const counterpartTxs = await actual.getAccountTransactions(payee.transfer_acct, date, date);

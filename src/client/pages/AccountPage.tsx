@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GripVertical } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction } from '@shared/types';
+import { formatTransactionCategory } from '@shared/splits';
 import { apiFetch } from '../lib/api';
 import { friendlyDate, localISODate } from '../lib/recent';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { useFinancialValues } from '../lib/valueVisibility';
 import { Tile } from '../components/Tile';
 import { EditTransactionSheet } from '../components/EditTransactionSheet';
+import { SplitBreakdown, SplitToggleButton } from '../components/SplitBreakdown';
 import { Button } from '@client/components/ui/button';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
@@ -53,6 +55,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
   /** Set when "Show earlier" found nothing in the months it added. */
   const [emptyRange, setEmptyRange] = useState<string | null>(null);
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
+  const [expandedSplits, setExpandedSplits] = useState<ReadonlySet<string>>(() => new Set());
   const editTrigger = useRef<HTMLElement | null>(null);
   const countBeforeEarlier = useRef<number | null>(null);
   const [retry, setRetry] = useState(0);
@@ -218,10 +221,22 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
                 </span>
               </div>
               {d.items.map((t) => {
-                const category = t.isTransfer ? null : t.categoryName || (t.subtransactions?.length ? 'Split' : 'Uncategorized');
+                const category = formatTransactionCategory(t);
+                const subCount = t.subtransactions?.length ?? 0;
+                const isExpanded = subCount > 0 && expandedSplits.has(t.id);
+                const splitListId = `acct-split-${t.id}`;
                 const isDragging = draggingTx?.id === t.id;
                 const showBefore = dropSlot?.id === t.id && dropSlot.position === 'before' && draggingTx?.id !== t.id;
                 const showAfter = dropSlot?.id === t.id && dropSlot.position === 'after' && draggingTx?.id !== t.id;
+
+                const toggleSplit = () => {
+                  setExpandedSplits((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(t.id)) next.delete(t.id);
+                    else next.add(t.id);
+                    return next;
+                  });
+                };
 
                 return (
                   <div
@@ -261,7 +276,7 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
                       setDraggingTx(null);
                       setDropSlot(null);
                     }}
-                    className="group relative flex items-center rounded-2xl transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+                    className="group relative flex flex-col rounded-2xl transition-colors duration-150 hover:bg-[var(--bg-hover)]"
                     style={{ opacity: isDragging ? 0.45 : 1 }}
                   >
                     {showBefore && (
@@ -271,48 +286,85 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
                         style={{ backgroundColor: 'var(--accent)' }}
                       />
                     )}
-                    {canReorderDay ? (
+                    <div className="flex items-center">
+                      {canReorderDay ? (
+                        <Button
+                          type="button"
+                          aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
+                          title="Drag to reorder"
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault();
+                              nudgeInDay(d.date, t.id, -1);
+                            } else if (e.key === 'ArrowDown') {
+                              e.preventDefault();
+                              nudgeInDay(d.date, t.id, 1);
+                            }
+                          }}
+                          className="flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-30 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-75 active:cursor-grabbing"
+                          style={muted}
+                        >
+                          <GripVertical className="h-4 w-4" />
+                        </Button>
+                      ) : hasReorderableDay ? (
+                        <span aria-hidden="true" className="w-6 shrink-0" />
+                      ) : null}
                       <Button
                         type="button"
-                        aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
-                        title="Drag to reorder"
-                        onKeyDown={(e) => {
-                          if (e.key === 'ArrowUp') {
-                            e.preventDefault();
-                            nudgeInDay(d.date, t.id, -1);
-                          } else if (e.key === 'ArrowDown') {
-                            e.preventDefault();
-                            nudgeInDay(d.date, t.id, 1);
-                          }
+                        onClick={(event) => {
+                          editTrigger.current = event.currentTarget;
+                          setEditTx(t);
                         }}
-                        className="flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-30 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-75 active:cursor-grabbing"
-                        style={muted}
+                        className={`press flex min-w-0 flex-1 items-center gap-3 py-2 text-left ${hasReorderableDay ? 'pl-1' : 'pl-2'} ${subCount > 0 ? 'pr-1' : 'pr-2'}`}
+                        title="Edit transaction"
                       >
-                        <GripVertical className="h-4 w-4" />
-                      </Button>
-                    ) : hasReorderableDay ? (
-                      <span aria-hidden="true" className="w-6 shrink-0" />
-                    ) : null}
-                    <Button
-                      type="button"
-                      onClick={(event) => {
-                        editTrigger.current = event.currentTarget;
-                        setEditTx(t);
-                      }}
-                      className={`press flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 text-left ${hasReorderableDay ? 'pl-1' : 'pl-2'}`}
-                      title="Edit transaction"
-                    >
-                      <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-                      <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-body">{t.payeeName}</span>
-                        <span className="truncate text-caption" style={muted}>
-                          {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
+                        <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-body">{t.payeeName}</span>
+                          <span className="truncate text-caption" style={muted}>
+                            {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
+                          </span>
                         </span>
-                      </span>
-                      <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                        {formatSignedMoney(t.amount / 100, baseCurrency)}
-                      </span>
-                    </Button>
+                        {subCount === 0 && (
+                          <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                            {formatSignedMoney(t.amount / 100, baseCurrency)}
+                          </span>
+                        )}
+                      </Button>
+                      {subCount > 0 && (
+                        <>
+                          <SplitToggleButton
+                            count={subCount}
+                            expanded={isExpanded}
+                            onToggle={toggleSplit}
+                            controlsId={splitListId}
+                            compact
+                          />
+                          <Button
+                            type="button"
+                            onClick={(event) => {
+                              editTrigger.current = event.currentTarget;
+                              setEditTx(t);
+                            }}
+                            aria-label={`Edit ${t.payeeName}`}
+                            className="press shrink-0 py-2 pl-2 pr-2 text-right text-body font-semibold tabular-nums"
+                            style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                          >
+                            {formatSignedMoney(t.amount / 100, baseCurrency)}
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                    {isExpanded && t.subtransactions && (
+                      <SplitBreakdown
+                        id={splitListId}
+                        subtransactions={t.subtransactions}
+                        parentPayeeName={t.payeeName}
+                        baseCurrency={baseCurrency}
+                        indentClass={hasReorderableDay ? 'pl-[4.75rem]' : 'pl-[3.75rem]'}
+                        className="pr-2 pb-1"
+                      />
+                    )}
                     {showAfter && (
                       <span
                         aria-hidden="true"

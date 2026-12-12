@@ -348,6 +348,15 @@ export async function getAccountTransactions(
   });
 }
 
+export interface ActualSubtransactionWrite {
+  id?: string;
+  amount: number;
+  payee?: string | null;
+  category?: string | null;
+  notes?: string | null;
+  sort_order?: number;
+}
+
 export async function addTransaction(
   accountId: string,
   tx: {
@@ -359,6 +368,7 @@ export async function addTransaction(
     notes?: string;
     cleared?: boolean;
     imported_id?: string;
+    subtransactions?: ActualSubtransactionWrite[];
   },
   opts: { runTransfers?: boolean } = {},
 ): Promise<void> {
@@ -379,7 +389,9 @@ export async function addTransaction(
 
 export async function updateTransaction(
   id: string,
-  transaction: Partial<Pick<ActualTransaction, 'amount' | 'date' | 'payee' | 'category' | 'notes' | 'cleared'>>,
+  transaction: Partial<Pick<ActualTransaction, 'amount' | 'date' | 'payee' | 'category' | 'notes' | 'cleared'>> & {
+    subtransactions?: ActualSubtransactionWrite[];
+  },
 ): Promise<void> {
   const { syncId } = await resolveBudgetSyncId();
   await request(`/budgets/${encodeURIComponent(syncId)}/transactions/${encodeURIComponent(id)}`, {
@@ -408,6 +420,7 @@ export async function importTransactions(
     notes?: string;
     cleared?: boolean;
     imported_id?: string;
+    subtransactions?: ActualSubtransactionWrite[];
   }>,
 ): Promise<{ added: string[]; updated: string[] }> {
   const { syncId } = await resolveBudgetSyncId();

@@ -2,6 +2,7 @@ import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, ActualPayee, EmailEventRecord, RecentTransaction } from '@shared/types';
+import { formatTransactionCategory } from '@shared/splits';
 import { ApiError, apiFetch } from '../lib/api';
 import { peekLaunchCache } from '../lib/launchCache';
 import { fetchRecent, friendlyDate, localISODate, relativeTime, senderLabel } from '../lib/recent';
@@ -11,6 +12,7 @@ import { Tile } from '../components/Tile';
 import { LinkPayeeSheet } from '../components/LinkPayeeSheet';
 import { BillMatchSheet } from '../components/BillMatchSheet';
 import { EditTransactionPanel, EditTransactionSheet } from '../components/EditTransactionSheet';
+import { SplitBreakdown, SplitToggleButton } from '../components/SplitBreakdown';
 import type { FlowRequest } from '../components/TransactionFlow';
 import {
   ANY_FILTER,
@@ -88,6 +90,7 @@ export function ActivityPage({
   const searchRef = useRef<HTMLInputElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editTxId, setEditTxId] = useState<string | null>(null);
+  const [expandedSplits, setExpandedSplits] = useState<ReadonlySet<string>>(() => new Set());
   const [linkTx, setLinkTx] = useState<RecentTransaction | null>(null);
   const transactionTrigger = useRef<HTMLButtonElement | null>(null);
   const [reviewBillId, setReviewBillId] = useState<string | null>(null);
@@ -359,9 +362,25 @@ export function ActivityPage({
     return shownTxs.filter((t) => {
       if (!matchesFilters(t, filters)) return false;
       if (!q) return true;
-      return [t.payeeName, t.categoryName, t.accountName, t.notes].some((v) => v && v.toLowerCase().includes(q));
+      if ([t.payeeName, t.categoryName, t.accountName, t.notes].some((v) => v && v.toLowerCase().includes(q))) {
+        return true;
+      }
+      return Boolean(
+        t.subtransactions?.some((sub) =>
+          [sub.payeeName, sub.categoryName, sub.notes].some((v) => v && v.toLowerCase().includes(q)),
+        ),
+      );
     });
   }, [shownTxs, filters, query]);
+
+  const toggleSplit = useCallback((id: string) => {
+    setExpandedSplits((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   const groups = useMemo(() => {
     const map = new Map<string, RecentTransaction[]>();
@@ -869,133 +888,205 @@ export function ActivityPage({
               <Card variant="flat" className="divider-list overflow-hidden rounded-3xl">
                 {g.items.map((t) => {
                   const selected = editTx?.id === t.id;
-                  const meta = [t.isTransfer ? null : t.categoryName || 'Uncategorized', t.accountName, t.notes || null].filter(Boolean).join(' · ');
+                  const subCount = t.subtransactions?.length ?? 0;
+                  const isExpanded = subCount > 0 && expandedSplits.has(t.id);
+                  const splitListId = `act-split-wide-${t.id}`;
+                  const meta = [formatTransactionCategory(t), t.accountName, t.notes || null].filter(Boolean).join(' · ');
                   return (
                     <div
                       key={t.id}
-                      className={`group flex items-center gap-2 px-3.5 py-2.5 transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
+                      className={`flex flex-col transition-colors${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
                       style={{
                         backgroundColor: selected ? 'var(--accent-soft)' : undefined,
                       }}
                     >
-                      <Button
-                        type="button"
-                        aria-current={selected ? 'true' : undefined}
-                        onClick={(event) => {
-                          transactionTrigger.current = event.currentTarget;
-                          setEditTxId(selected ? null : t.id);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      >
-                        <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate text-body font-medium">{t.payeeName}</span>
-                            {t.cleared === false && (
-                              <Badge
-                                className="shrink-0 px-2 py-0.5 text-caption"
-                                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
-                              >
-                                Uncleared
-                              </Badge>
-                            )}
-                          </span>
-                          <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-                            {meta}
-                          </span>
-                        </span>
-                      </Button>
-
                       <div
-                        className={`flex shrink-0 items-center gap-1 transition-opacity ${
-                          selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                        className={`group flex items-center gap-2 px-3.5 py-2.5 ${
+                          selected ? '' : '[@media(hover:hover)]:hover:bg-[var(--bg-hover)]'
                         }`}
                       >
-                        {!t.reconciled && (
-                          <Button
-                            type="button"
-                            onClick={() => void toggleCleared(t)}
-                            aria-label={t.cleared ? `Mark ${t.payeeName} uncleared` : `Mark ${t.payeeName} cleared`}
-                            title={t.cleared ? 'Mark uncleared' : 'Mark cleared'}
-                            className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
-                            style={{ color: t.cleared ? 'var(--accent-text)' : 'var(--text-muted)' }}
-                          >
-                            <Check className="h-4 w-4" />
-                          </Button>
-                        )}
-                        {canDeleteTransaction(t) && (
-                          <Button
-                            type="button"
-                            onClick={() => deleteWithUndo(t)}
-                            aria-label={`Delete ${t.payeeName}`}
-                            title={t.isTransfer ? 'Delete transfer' : 'Delete transaction'}
-                            className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--negative-soft)]"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                      </div>
+                        <Button
+                          type="button"
+                          aria-current={selected ? 'true' : undefined}
+                          onClick={(event) => {
+                            transactionTrigger.current = event.currentTarget;
+                            setEditTxId(selected ? null : t.id);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="flex items-center gap-2">
+                              <span className="truncate text-body font-medium">{t.payeeName}</span>
+                              {t.cleared === false && (
+                                <Badge
+                                  className="shrink-0 px-2 py-0.5 text-caption"
+                                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                                >
+                                  Uncleared
+                                </Badge>
+                              )}
+                            </span>
+                            <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                              {meta}
+                            </span>
+                          </span>
+                        </Button>
 
-                      <span
-                        className="min-w-[5.5rem] shrink-0 text-right text-body font-semibold tabular-nums"
-                        style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
-                      >
-                        {formatSignedMoney(t.amount / 100, baseCurrency)}
-                      </span>
+                        {subCount > 0 && (
+                          <SplitToggleButton
+                            count={subCount}
+                            expanded={isExpanded}
+                            onToggle={() => toggleSplit(t.id)}
+                            controlsId={splitListId}
+                            compact
+                          />
+                        )}
+
+                        <div
+                          className={`flex shrink-0 items-center gap-1 transition-opacity ${
+                            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                          }`}
+                        >
+                          {!t.reconciled && (
+                            <Button
+                              type="button"
+                              onClick={() => void toggleCleared(t)}
+                              aria-label={t.cleared ? `Mark ${t.payeeName} uncleared` : `Mark ${t.payeeName} cleared`}
+                              title={t.cleared ? 'Mark uncleared' : 'Mark cleared'}
+                              className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-subtle)]"
+                              style={{ color: t.cleared ? 'var(--accent-text)' : 'var(--text-muted)' }}
+                            >
+                              <Check className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {canDeleteTransaction(t) && (
+                            <Button
+                              type="button"
+                              onClick={() => deleteWithUndo(t)}
+                              aria-label={`Delete ${t.payeeName}`}
+                              title={t.isTransfer ? 'Delete transfer' : 'Delete transaction'}
+                              className="flex h-8 min-h-0 w-8 min-w-0 items-center justify-center rounded-lg transition-colors [@media(hover:hover)]:hover:bg-[var(--negative-soft)]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+
+                        <span
+                          className="min-w-[5.5rem] shrink-0 text-right text-body font-semibold tabular-nums"
+                          style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                        >
+                          {formatSignedMoney(t.amount / 100, baseCurrency)}
+                        </span>
+                      </div>
+                      {isExpanded && t.subtransactions && (
+                        <SplitBreakdown
+                          id={splitListId}
+                          subtransactions={t.subtransactions}
+                          parentPayeeName={t.payeeName}
+                          baseCurrency={baseCurrency}
+                          indentClass="pl-[4.25rem]"
+                          className="pr-3.5 pb-1.5"
+                        />
+                      )}
                     </div>
                   );
                 })}
               </Card>
             ) : (
               /* Rows run edge to edge on phones so a swiped row slides off the screen edge like a native list. */
-              g.items.map((t) => (
-                <SwipeRow
-                  key={t.id}
-                  className={`-mx-5 md:-mx-10${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
-                  right={
-                    !t.reconciled
-                      ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) }
-                      : undefined
-                  }
-                  left={
-                    canDeleteTransaction(t)
-                      ? {
-                          label: 'Delete',
-                          icon: <Trash2 />,
-                          tone: 'negative',
-                          mode: 'reveal',
-                          fullSwipe: true,
-                          onAction: () => true,
-                          onComplete: () => deleteWithUndo(t),
-                        }
-                      : undefined
-                  }
-                >
-                  <Button
-                    type="button"
-                    onClick={(event) => {
-                      transactionTrigger.current = event.currentTarget;
-                      setEditTxId(t.id);
-                    }}
-                    className="flex w-full items-center gap-3 px-5 py-2 text-left md:px-10"
-                    title="Edit transaction"
-                  >
-                    <Tile colorKey={t.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body">{t.payeeName}</span>
-                      <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
-                        {[t.isTransfer ? null : t.categoryName || 'Uncategorized', t.accountName, t.cleared === false ? 'uncleared' : null]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </span>
-                    </div>
-                    <span className="text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                      {formatSignedMoney(t.amount / 100, baseCurrency)}
-                    </span>
-                  </Button>
-                </SwipeRow>
-              ))
+              g.items.map((t) => {
+                const subCount = t.subtransactions?.length ?? 0;
+                const isExpanded = subCount > 0 && expandedSplits.has(t.id);
+                const splitListId = `act-split-mob-${t.id}`;
+                return (
+                  <div key={t.id} className="flex flex-col">
+                    <SwipeRow
+                      className={`-mx-5 md:-mx-10${restoredTx.has(t.id) ? ' swipe-row-enter' : ''}`}
+                      right={
+                        !t.reconciled
+                          ? { label: t.cleared ? 'Uncleared' : 'Cleared', icon: <Check />, tone: 'accent', mode: 'return', onAction: () => toggleCleared(t) }
+                          : undefined
+                      }
+                      left={
+                        canDeleteTransaction(t)
+                          ? {
+                              label: 'Delete',
+                              icon: <Trash2 />,
+                              tone: 'negative',
+                              mode: 'reveal',
+                              fullSwipe: true,
+                              onAction: () => true,
+                              onComplete: () => deleteWithUndo(t),
+                            }
+                          : undefined
+                      }
+                    >
+                      <div className="flex w-full items-center gap-2 px-5 py-2 md:px-10">
+                        <Button
+                          type="button"
+                          onClick={(event) => {
+                            transactionTrigger.current = event.currentTarget;
+                            setEditTxId(t.id);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          title="Edit transaction"
+                        >
+                          <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-body">{t.payeeName}</span>
+                            <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
+                              {[formatTransactionCategory(t), t.accountName, t.cleared === false ? 'uncleared' : null]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
+                          </div>
+                          {subCount === 0 && (
+                            <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                              {formatSignedMoney(t.amount / 100, baseCurrency)}
+                            </span>
+                          )}
+                        </Button>
+                        {subCount > 0 && (
+                          <>
+                            <SplitToggleButton
+                              count={subCount}
+                              expanded={isExpanded}
+                              onToggle={() => toggleSplit(t.id)}
+                              controlsId={splitListId}
+                              compact
+                            />
+                            <Button
+                              type="button"
+                              onClick={(event) => {
+                                transactionTrigger.current = event.currentTarget;
+                                setEditTxId(t.id);
+                              }}
+                              aria-label={`Edit ${t.payeeName}`}
+                              className="shrink-0 text-right text-body font-semibold tabular-nums"
+                              style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                            >
+                              {formatSignedMoney(t.amount / 100, baseCurrency)}
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </SwipeRow>
+                    {isExpanded && t.subtransactions && (
+                      <SplitBreakdown
+                        id={splitListId}
+                        subtransactions={t.subtransactions}
+                        parentPayeeName={t.payeeName}
+                        baseCurrency={baseCurrency}
+                        indentClass="pl-[3.25rem]"
+                        className="pb-1"
+                      />
+                    )}
+                  </div>
+                );
+              })
             )}
           </section>
         ))}

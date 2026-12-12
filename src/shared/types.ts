@@ -701,13 +701,33 @@ export interface NotificationsStatusResponse {
   subscriptions: PushSubscriptionRecord[];
 }
 
-export interface RecentTransaction extends ActualTransaction {
+export interface EnrichedSubtransaction extends ActualTransaction {
+  payeeName?: string | null;
+  categoryName?: string | null;
+  isTransfer?: boolean;
+  transferAccountId?: string | null;
+}
+
+export interface RecentTransaction extends Omit<ActualTransaction, 'subtransactions'> {
   accountName: string;
   payeeName: string;
   categoryName: string | null;
   isTransfer: boolean;
   transferAccountId?: string | null;
+  subtransactions?: EnrichedSubtransaction[];
+  /** Populated on split-child matches in category drilldowns so opening them edits the full split. */
+  parentTransaction?: RecentTransaction;
 }
+
+export const splitItemInputSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  amount: z.number().int().safe(), // minor units (cents)
+  category: z.string().min(1).nullable().optional(),
+  payeeName: z.string().trim().max(120).nullable().optional(),
+  notes: z.string().max(500).nullable().optional(),
+});
+
+export type SplitItemInput = z.infer<typeof splitItemInputSchema>;
 
 export const transactionChangesSchema = z.object({
   amount: z.number().int().safe().optional(), // minor units
@@ -716,6 +736,8 @@ export const transactionChangesSchema = z.object({
   category: z.string().min(1).nullable().optional(),
   notes: z.string().max(500).nullable().optional(),
   cleared: z.boolean().optional(),
+  /** Provide >=2 items to create/update splits, or null to collapse a split back to a single transaction. */
+  subtransactions: z.array(splitItemInputSchema).min(2).max(50).nullable().optional(),
 }).strict().refine((changes) => Object.keys(changes).length > 0, { message: 'Change at least one field' });
 
 export type TransactionChanges = z.infer<typeof transactionChangesSchema>;

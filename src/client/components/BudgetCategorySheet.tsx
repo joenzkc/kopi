@@ -243,7 +243,7 @@ export function BudgetCategorySheet({ budgetId, category, groupName, data, month
       {over && <Button type="button" variant="destructive-soft" onClick={() => openView('cover')} className="-mt-3 flex min-h-12 items-center justify-between gap-3 rounded-2xl px-4 text-left text-label tabular-nums"><span>Cover {money(shortage)} overspending</span><ChevronRight className="h-4 w-4 shrink-0" /></Button>}
       <Button type="button" onClick={() => openView('settings')} className="-mt-3 flex min-h-11 items-center gap-2 self-start rounded-lg px-1 text-label" style={muted}><Settings2 className="h-4 w-4" />Category settings</Button>
       {history && history.months.length > 1 && <CategoryHistory months={history.months} points={history.points} baseCurrency={baseCurrency} />}
-      <CategoryTransactions key={budgetId + ':' + data.month + ':' + category.id} budgetId={budgetId} month={data.month} monthName={monthName} categoryId={category.id} categoryName={category.name} baseCurrency={baseCurrency} reloadKey={data} onSelect={(transaction, trigger) => { txTrigger.current = trigger; setEditTx(transaction); }} />
+      <CategoryTransactions key={budgetId + ':' + data.month + ':' + category.id} budgetId={budgetId} month={data.month} monthName={monthName} categoryId={category.id} categoryName={category.name} baseCurrency={baseCurrency} reloadKey={data} onSelect={(transaction, trigger) => { txTrigger.current = trigger; setEditTx(transaction.parentTransaction ?? transaction); }} />
     </div>}
 
     {view === 'budget' && <form id={formId} noValidate onSubmit={saveBudget}>

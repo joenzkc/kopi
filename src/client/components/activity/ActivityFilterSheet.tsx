@@ -42,8 +42,20 @@ export function useActivityFilterOptions({
     const accts = new Map<string, number>();
     let none = 0;
     for (const t of transactions) {
-      if (t.category) cats.set(t.category, (cats.get(t.category) || 0) + 1);
-      else if (!t.isTransfer) none++;
+      if (t.subtransactions?.length) {
+        const subCats = new Set<string>();
+        let subUncat = false;
+        for (const sub of t.subtransactions) {
+          if (sub.category) subCats.add(sub.category);
+          else if (!sub.isTransfer) subUncat = true;
+        }
+        for (const id of subCats) cats.set(id, (cats.get(id) || 0) + 1);
+        if (subUncat) none++;
+      } else if (t.category) {
+        cats.set(t.category, (cats.get(t.category) || 0) + 1);
+      } else if (!t.isTransfer) {
+        none++;
+      }
       accts.set(t.account, (accts.get(t.account) || 0) + 1);
     }
     return { categoryCounts: cats, accountCounts: accts, uncategorized: none };
@@ -86,9 +98,17 @@ export function matchesFilters(t: RecentTransaction, f: ActivityFilters): boolea
   if (f.kind === 'in' && (t.amount <= 0 || t.isTransfer)) return false;
   if (f.kind === 'transfers' && !t.isTransfer) return false;
   if (f.categoryId !== null) {
-    if (f.categoryId === '') {
+    if (t.subtransactions?.length) {
+      if (f.categoryId === '') {
+        if (!t.subtransactions.some((sub) => !sub.category && !sub.isTransfer)) return false;
+      } else if (!t.subtransactions.some((sub) => sub.category === f.categoryId)) {
+        return false;
+      }
+    } else if (f.categoryId === '') {
       if (t.category || t.isTransfer) return false;
-    } else if (t.category !== f.categoryId) return false;
+    } else if (t.category !== f.categoryId) {
+      return false;
+    }
   }
   if (f.accountId !== null && t.account !== f.accountId) return false;
   return true;

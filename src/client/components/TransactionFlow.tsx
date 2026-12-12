@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, CreditCard, Delete, EyeOff, Link2, Mail, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, CreditCard, Delete, EyeOff, Link2, Mail, Plus, Search, Split, X } from 'lucide-react';
 import type {
   ActualAccount,
   ActualCategory,
@@ -18,6 +18,13 @@ import { filterPayees, hasExactPayee, normalizePayeeName, uniquePayees } from '.
 import { Tile } from './Tile';
 import { LinkPayeeSheet } from './LinkPayeeSheet';
 import { ConfirmDialog } from './Sheet';
+import {
+  SplitEditor,
+  createInitialSplitDrafts,
+  draftsToSplitInputs,
+  splitAllocationStats,
+  type SplitDraftItem,
+} from './SplitEditor';
 import { Button } from '@client/components/ui/button';
 import { Checkbox } from '@client/components/ui/checkbox';
 import { Segmented } from '@client/components/ui/segmented';
@@ -220,6 +227,8 @@ export function TransactionFlow({
   const [date, setDate] = useState(() => initialReview?.date ?? today);
   const [notes, setNotes] = useState(() => initialReview?.notes ?? '');
   const [cleared, setCleared] = useState(true);
+  const [splitMode, setSplitMode] = useState(false);
+  const [splitItems, setSplitItems] = useState<SplitDraftItem[]>([]);
   const [query, setQuery] = useState('');
   const [catQuery, setCatQuery] = useState('');
   const [busy, setBusy] = useState(false);
@@ -295,10 +304,13 @@ export function TransactionFlow({
   const linkedCategoryId = savedCategoryLinks.get(payeeKey) || dedupedPayees.find((p) => normalizePayeeName(p.name) === payeeKey)?.defaultCategoryId;
   const linkedCategory = linkedCategoryId ? catMap.get(linkedCategoryId) : null;
   const categoryAlreadyLinked = Boolean(linkedCategory && linkedCategoryId === categoryId);
-  const categoryLinkKey = !isTransfer && categoryId && payeeName.trim()
+  const categoryLinkKey = !isTransfer && !splitMode && categoryId && payeeName.trim()
     ? JSON.stringify([payeeName.trim().toLowerCase(), categoryId]) : null;
   const rememberCategory = Boolean(categoryLinkKey && !categoryAlreadyLinked && rememberCategoryFor === categoryLinkKey);
   useEffect(() => { setRememberCategoryFor(null); }, [categoryLinkKey]);
+  const selectedAccount = openAccounts.find((a) => a.id === accountId);
+  const splitDirection: 'out' | 'in' = direction === 'income' ? 'in' : 'out';
+  const totalCents = Math.round(signed * 100);
 
   const dirty = step !== 'done' && (
     initialReview
@@ -313,8 +325,9 @@ export function TransactionFlow({
         notes !== initialReview.notes ||
         remember !== initialReview.remember ||
         rememberCategory ||
+        splitMode ||
         Boolean(query.trim())
-      : Boolean(amt || payeeName.trim() || query.trim() || notes.trim() || categoryId || toAccountId)
+      : Boolean(amt || payeeName.trim() || query.trim() || notes.trim() || categoryId || toAccountId || splitMode)
   );
 
   useOverlayHistory(open, () => {
@@ -508,9 +521,27 @@ export function TransactionFlow({
       setStep('payee');
       return;
     }
+    let subtransactionsPayload: ReturnType<typeof draftsToSplitInputs> = null;
+    if (!isTransfer && splitMode) {
+      const stats = splitAllocationStats(splitItems, totalCents, splitDirection);
+      if (stats.hasInvalidAmount) {
+        setError('Enter a valid amount for every split item.');
+        return;
+      }
+      if (!stats.isBalanced) {
+        setError('Split items must add up to the transaction total.');
+        return;
+      }
+      subtransactionsPayload = draftsToSplitInputs(splitItems, splitDirection);
+      if (!subtransactionsPayload || subtransactionsPayload.length < 2) {
+        setError('A split transaction needs at least 2 items.');
+        return;
+      }
+    }
     setBusy(true);
     try {
       let categoryLinkSaved = false;
+      const isSplitSubmit = Boolean(!isTransfer && splitMode && subtransactionsPayload);
       if (review) {
         const result = await apiFetch<{ categoryLinkSaved?: boolean }>(`/api/inbox/${review.id}/approve`, {
           method: 'POST',
@@ -518,14 +549,15 @@ export function TransactionFlow({
             accountId,
             amount: signed,
             ...(isTransfer ? { transferAccountId: toAccountId } : { payee: payeeName.trim() }),
-            categoryId: isTransfer ? null : categoryId || null,
+            categoryId: isTransfer || isSplitSubmit ? null : categoryId || null,
+            ...(isSplitSubmit ? { subtransactions: subtransactionsPayload } : {}),
             date,
             notes: notes.trim() || undefined,
             remember: Boolean(rememberLabel) && remember,
-            rememberCategory,
+            rememberCategory: isSplitSubmit ? false : rememberCategory,
           }),
         });
-        categoryLinkSaved = rememberCategory && result.categoryLinkSaved === true;
+        categoryLinkSaved = !isSplitSubmit && rememberCategory && result.categoryLinkSaved === true;
       } else {
         const result = await apiFetch<{ categoryLinkSaved?: boolean }>('/api/transactions', {
           method: 'POST',
@@ -533,14 +565,15 @@ export function TransactionFlow({
             accountId,
             amount: signed,
             ...(isTransfer ? { transferAccountId: toAccountId } : { payee: payeeName.trim() }),
-            categoryId: isTransfer ? null : categoryId || null,
+            categoryId: isTransfer || isSplitSubmit ? null : categoryId || null,
+            ...(isSplitSubmit ? { subtransactions: subtransactionsPayload } : {}),
             date,
             notes: notes.trim() || undefined,
             cleared,
-            rememberCategory,
+            rememberCategory: isSplitSubmit ? false : rememberCategory,
           }),
         });
-        categoryLinkSaved = rememberCategory && result.categoryLinkSaved === true;
+        categoryLinkSaved = !isSplitSubmit && rememberCategory && result.categoryLinkSaved === true;
       }
       if (categoryLinkSaved) setSavedCategoryLinks((links) => new Map(links).set(payeeKey, categoryId));
       invalidateRecent();
@@ -550,7 +583,7 @@ export function TransactionFlow({
         : payeeName.trim();
       setDone({
         title,
-        line1: isTransfer ? who : `${who} · ${catName}`,
+        line1: isTransfer ? who : `${who} · ${isSplitSubmit ? `${splitItems.length} split items` : catName}`,
         line2: `${isTransfer ? '' : accountName(accountId) + ' · '}${friendlyDate(date)}${!review && !cleared ? ' · Uncleared' : ''}`,
         categoryLinkSaved,
       });
@@ -587,6 +620,8 @@ export function TransactionFlow({
     setToAccountId('');
     setNotes('');
     setCleared(true);
+    setSplitMode(false);
+    setSplitItems([]);
     setDate(today);
     setDone(null);
     setError(null);
@@ -596,6 +631,10 @@ export function TransactionFlow({
   function chooseKind(k: FlowKind) {
     if (k === kind) return;
     setIsTransfer(k === 'transfer');
+    if (k === 'transfer') {
+      setSplitMode(false);
+      setSplitItems([]);
+    }
     if (!review || (k !== 'transfer' && k !== direction)) {
       setCategoryId('');
       setSuggested(false);
@@ -1086,68 +1125,110 @@ export function TransactionFlow({
 
               {!isTransfer && (
                 <section className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between">
-                    <h2 className={sectionLabel} style={{ color: 'var(--text-muted)' }}>
-                      Category
-                    </h2>
-                    {suggested && categoryId && (
-                      <span className="text-caption font-semibold" style={{ color: 'var(--accent-text)' }}>
-                        {review && categoryId === (review.parsed?.categoryId || '') ? review.parsed?.categoryFromPayee ? 'Linked to payee' : 'From email' : 'Suggested from payee'}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {quickCats.map((id) => {
-                      const on = id === categoryId;
-                      return (
-                        <Toggle
-                          key={id}
-                          pressed={on}
-                          onPressedChange={(pressed) => {
-                            setCategoryId(pressed ? id : '');
-                            setSuggested(false);
-                          }}
-                          className="press h-10 rounded-xl border px-3 text-label"
-                          style={chip(on)}
-                        >
-                          {catMap.get(id)?.name}
-                        </Toggle>
-                      );
-                    })}
-                    <Button
-                      type="button"
-                      onClick={() => setStep('category')}
-                      className="press flex h-10 items-center gap-1 rounded-xl border px-3 text-label"
-                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}
-                    >
-                      All categories
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                  {categoryLinkKey && (categoryAlreadyLinked ? (
-                    <div className="flex min-h-11 items-start gap-2.5 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                      <Check aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ color: 'var(--accent-text)' }} />
-                      <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
-                        <span><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> is the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
-                        <span className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>For future transactions.</span>
-                      </span>
-                    </div>
+                  {splitMode ? (
+                    <SplitEditor
+                      items={splitItems}
+                      onChange={(next) => {
+                        setSplitItems(next);
+                        setError(null);
+                      }}
+                      totalCents={totalCents}
+                      direction={splitDirection}
+                      categories={categories}
+                      showCategory={!selectedAccount?.offbudget}
+                      baseCurrency={baseCurrency}
+                      parentPayeeName={payeeName}
+                      disabled={busy}
+                      onRemoveSplit={() => {
+                        const firstCat = splitItems.find((item) => item.category)?.category ?? '';
+                        if (firstCat && !categoryId) setCategoryId(firstCat);
+                        setSplitMode(false);
+                        setSplitItems([]);
+                        setError(null);
+                      }}
+                      onMatchTotalToSum={(sumMag) => setAmt((sumMag / 100).toFixed(2))}
+                    />
                   ) : (
-                    <Label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
-                      <Checkbox
-                        className="-ml-2.5 -mt-2"
-                        disabled={busy}
-                        checked={rememberCategory}
-                        aria-labelledby={`${categoryLinkId}-label`}
-                        aria-describedby={`${categoryLinkId}-help`}
-                        onCheckedChange={(checked) => setRememberCategoryFor(checked ? categoryLinkKey : null)}
-                      />
-                      <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
-                        <span id={`${categoryLinkId}-label`}>Save <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> as the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
-                        <span id={`${categoryLinkId}-help`} className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>{linkedCategory ? `Replaces ${linkedCategory.name} for future transactions.` : 'For future transactions.'}</span>
-                      </span>
-                    </Label>
-                  ))}
+                    <>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <div className="flex items-baseline gap-2">
+                          <h2 className={sectionLabel} style={{ color: 'var(--text-muted)' }}>
+                            Category
+                          </h2>
+                          {suggested && categoryId && (
+                            <span className="text-caption font-semibold" style={{ color: 'var(--accent-text)' }}>
+                              {review && categoryId === (review.parsed?.categoryId || '') ? review.parsed?.categoryFromPayee ? 'Linked to payee' : 'From email' : 'Suggested from payee'}
+                            </span>
+                          )}
+                        </div>
+                        <Button
+                          type="button"
+                          onClick={() => {
+                            setSplitItems(createInitialSplitDrafts({ category: selectedAccount?.offbudget ? '' : categoryId }));
+                            setSplitMode(true);
+                            setError(null);
+                          }}
+                          className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-caption font-medium transition-colors [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
+                          style={{ color: 'var(--accent-text)' }}
+                        >
+                          <Split className="h-3.5 w-3.5" />
+                          Split
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {quickCats.map((id) => {
+                          const on = id === categoryId;
+                          return (
+                            <Toggle
+                              key={id}
+                              pressed={on}
+                              onPressedChange={(pressed) => {
+                                setCategoryId(pressed ? id : '');
+                                setSuggested(false);
+                              }}
+                              className="press h-10 rounded-xl border px-3 text-label"
+                              style={chip(on)}
+                            >
+                              {catMap.get(id)?.name}
+                            </Toggle>
+                          );
+                        })}
+                        <Button
+                          type="button"
+                          onClick={() => setStep('category')}
+                          className="press flex h-10 items-center gap-1 rounded-xl border px-3 text-label"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-text)' }}
+                        >
+                          All categories
+                          <ChevronRight className="h-4 w-4" />
+                        </Button>
+                      </div>
+                      {categoryLinkKey && (categoryAlreadyLinked ? (
+                        <div className="flex min-h-11 items-start gap-2.5 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                          <Check aria-hidden="true" className="mt-0.5 h-[18px] w-[18px] shrink-0" style={{ color: 'var(--accent-text)' }} />
+                          <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
+                            <span><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> is the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
+                            <span className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>For future transactions.</span>
+                          </span>
+                        </div>
+                      ) : (
+                        <Label className="flex min-h-11 cursor-pointer items-start gap-2 py-2 text-body" style={{ color: 'var(--text-secondary)' }}>
+                          <Checkbox
+                            className="-ml-2.5 -mt-2"
+                            disabled={busy}
+                            checked={rememberCategory}
+                            aria-labelledby={`${categoryLinkId}-label`}
+                            aria-describedby={`${categoryLinkId}-help`}
+                            onCheckedChange={(checked) => setRememberCategoryFor(checked ? categoryLinkKey : null)}
+                          />
+                          <span className="min-w-0" style={{ overflowWrap: 'anywhere' }}>
+                            <span id={`${categoryLinkId}-label`}>Save <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{catName}</span> as the default for <span className="font-semibold" style={{ color: 'var(--accent-text)' }}>“{payeeName.trim()}”</span></span>
+                            <span id={`${categoryLinkId}-help`} className="mt-0.5 block text-caption" style={{ color: 'var(--text-muted)' }}>{linkedCategory ? `Replaces ${linkedCategory.name} for future transactions.` : 'For future transactions.'}</span>
+                          </span>
+                        </Label>
+                      ))}
+                    </>
+                  )}
                 </section>
               )}
 

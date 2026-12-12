@@ -71,7 +71,9 @@ const CURRENCY_TOKENS: Array<[string, string]> = [
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const CUR_ALT = CURRENCY_TOKENS.map(([t]) => escapeRe(t)).join('|');
-const NUM = '([0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+const NUM_NC = '(?:[0-9]{1,3}(?:,[0-9]{3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+const NUM = `(${NUM_NC})`;
+const MONEY_NC = `(?:(?:${CUR_ALT}|\\$)\\s?${NUM_NC}|${NUM_NC}\\s?(?:${CUR_ALT}))`;
 const MONEY_PREFIX = new RegExp(`(?<![A-Za-z])(${CUR_ALT}|\\$)\\s?${NUM}(?![0-9])`, 'i');
 const MONEY_SUFFIX = new RegExp(`(?<![0-9.,])${NUM}\\s?(${CUR_ALT})(?![A-Za-z])`, 'i');
 
@@ -291,14 +293,16 @@ export function extractTransaction(input: { sender: string; subject: string; bod
   if (amtField) money = parseMoney(amtField.value);
   if (!money) {
     const phrase = all.match(
-      new RegExp(`\\b(?:transaction of|received|charged(?: with)?|payment of|spent|debited(?: with)?|credited(?: with)?|purchase of|paid|sent|transferred)\\s+((?:${CUR_ALT}|\\$)\\s?${NUM}|${NUM}\\s?(?:${CUR_ALT}))`, 'i'),
+      new RegExp(`\\b(?:transaction of|received|charged(?: with)?|payment of|spent|debited(?: with)?|credited(?: with)?|purchase of|(?:paid|sent|transferred)(?:\\s+you)?)\\s+(${MONEY_NC})`, 'i'),
     );
     if (phrase) money = parseMoney(phrase[1]);
   }
   if (!money) money = parseMoney(all);
 
   // Direction
-  const incomeHint = /\b(you have received|you've received|received (?:a |an )?(?:transfer|payment|funds)|has been credited|credited to your|incoming|refund(?:ed)?|cashback|reversal)\b/i.test(all);
+  const incomeHint =
+    /\b(you(?:'ve| have)? received|received (?:a |an )?(?:transfer|payment|funds)|has been credited|credited to your|incoming|refund(?:ed)?|cashback|reversal)\b/i.test(all) ||
+    new RegExp(`\\b(?:(?:has\\s+)?(?:sent|paid|transferred)\\s+you|received)\\s+${MONEY_NC}`, 'i').test(all);
   const expenseHint = /\b(charged|debited|spent|paid to|payment to|made a payment|purchase|transaction of .* was made|we refer to your|scan & pay|transfer to)\b/i.test(all);
   const direction: 'expense' | 'income' = incomeHint && !/\b(charged|debited|made a payment|payment to)\b/i.test(all) ? 'income' : expenseHint || !incomeHint ? 'expense' : 'income';
 
@@ -337,6 +341,10 @@ export function extractTransaction(input: { sender: string; subject: string; bod
   }
   if (!rawPayee) {
     const sentence =
+      (direction === 'income'
+        ? text.match(new RegExp(`(?:^|[.!?:]\\s+)((?:[^.!?\\n]|(?<![A-Za-z])[A-Za-z]\\.){1,60}?)\\s+(?:has\\s+)?(?:sent|paid|transferred)\\s+you\\s+${MONEY_NC}`, 'i')) ||
+          text.match(new RegExp(`\\breceived\\s+${MONEY_NC}\\s+from\\s+([^.!?\\n]{1,60}?)(?=\\s+(?:on|to|via|for)\\b|[.!?]\\s|[.!?]$|$)`, 'i'))
+        : text.match(new RegExp(`\\b(?:paid|sent|transferred)\\s+${MONEY_NC}\\s+to\\s+([^.!?\\n]{1,60}?)(?=\\s+(?:on|using|with|via|from|for)\\b|[.!?]\\s|[.!?]$|$)`, 'i'))) ||
       text.match(/\b(?:made a payment to|payment to|paid to|transfer(?:red)? to|sent to)\s+(.+?)(?=\s+(?:on|using|with|via|from)\b|\.\s|\.$|$)/i) ||
       text.match(/\b(?:at|@)\s+([A-Z0-9][^.]{1,60}?)(?=\s+(?:on|using|with|via)\b|\.\s|\.$|\s+If\b|$)/) ||
       (direction === 'income' ? text.match(/\bfrom\s+([A-Z][^.]{1,60}?)(?=\s+(?:on|to|via)\b|\.\s|$)/) : null);

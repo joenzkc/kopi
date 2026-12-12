@@ -1,9 +1,13 @@
 import type { RecentTransaction } from '@shared/types';
+import { hasReconciledSubtransaction, hasTransferSubtransaction } from '@shared/splits';
 import { apiFetch } from './api';
 
 export function canDeleteTransaction(transaction: RecentTransaction): boolean {
-  return !transaction.reconciled && !transaction.is_parent && !transaction.is_child &&
-    !transaction.subtransactions?.length;
+  if (transaction.reconciled || transaction.is_child) return false;
+  if (hasReconciledSubtransaction(transaction) || hasTransferSubtransaction(transaction)) {
+    return false;
+  }
+  return true;
 }
 
 export async function deleteTransaction(transaction: RecentTransaction, init?: RequestInit): Promise<void> {

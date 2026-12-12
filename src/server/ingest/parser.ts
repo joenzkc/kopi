@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { localISODate } from '../dates';
 import { db, getSetting } from '../db';
 import { getFxRate } from '../portfolio/prices';
 import type { EmailRuleRecord, ParsedEmailTx } from '../../shared/types';
@@ -103,6 +104,13 @@ async function tryLlmParse(input: {
   } catch {
     return null;
   }
+}
+
+function dateFromReceivedAt(receivedAt?: string): string {
+  if (!receivedAt) return localISODate();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(receivedAt)) return receivedAt;
+  const parsed = new Date(receivedAt);
+  return Number.isNaN(parsed.getTime()) ? localISODate() : localISODate(0, parsed);
 }
 
 /** Accounts that exist and are open, so stale links to closed accounts are ignored. */
@@ -252,7 +260,7 @@ export async function parseEmailTransaction(input: {
     currency,
     amountBase,
     payee: payee || null,
-    date: date || (input.receivedAt ? input.receivedAt.slice(0, 10) : new Date().toISOString().slice(0, 10)),
+    date: date || dateFromReceivedAt(input.receivedAt),
     accountId,
     categoryId: linkedCategory || matchedRule?.actual_category_id || null,
     categoryFromPayee: Boolean(linkedCategory),

@@ -771,7 +771,63 @@ function shiftSampleMonth(month: string, delta: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 const sampleAvailableMonths = [-3, -2, -1, 0, 1].map((d) => shiftSampleMonth(sampleMonth, d));
-const transactions = [
+const transactions: Array<Record<string, any>> = [
+  {
+    id: 'sample-split-market',
+    account: 'sample-citi',
+    accountName: 'Citi Rewards',
+    date: sampleDate,
+    amount: -6450,
+    payee: 'sample-market',
+    payeeName: 'Corner Market',
+    category: null,
+    categoryName: null,
+    cleared: true,
+    isTransfer: false,
+    is_parent: true,
+    notes: 'Online order',
+    subtransactions: [
+      {
+        id: 'sample-split-1',
+        account: 'sample-citi',
+        date: sampleDate,
+        amount: -3200,
+        payee: 'sample-bakery',
+        payeeName: 'North Bakery',
+        category: 'sample-food',
+        categoryName: 'Food',
+        notes: 'Sourdough loaf and pastries',
+        is_child: true,
+        isTransfer: false,
+      },
+      {
+        id: 'sample-split-2',
+        account: 'sample-citi',
+        date: sampleDate,
+        amount: -1950,
+        payee: 'sample-home-goods',
+        payeeName: 'Harbor Home',
+        category: 'sample-shopping',
+        categoryName: 'Shopping',
+        notes: 'Ceramic mug set',
+        is_child: true,
+        isTransfer: false,
+      },
+      {
+        id: 'sample-split-3',
+        account: 'sample-citi',
+        date: sampleDate,
+        amount: -1300,
+        payee: 'sample-market',
+        payeeName: 'Corner Market',
+        category: 'sample-food',
+        categoryName: 'Food',
+        notes: 'Coffee beans',
+        is_child: true,
+        isTransfer: false,
+      },
+    ],
+  },
   {
     id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
     date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
@@ -1299,6 +1355,84 @@ function shellResponse(url: URL, init: RequestInit): Response {
     if (typeof body.name === 'string' && body.name.trim()) acc.name = body.name.trim();
     if (typeof body.offbudget === 'boolean') acc.offbudget = body.offbudget;
     if (body.accountGroupId !== undefined) acc.account_group_id = body.accountGroupId;
+    return Response.json({ ok: true });
+  }
+  if (route === '/api/transactions' && method === 'POST') {
+    const body = JSON.parse(String(init.body));
+    const acc = accounts.find((a) => a.id === body.accountId);
+    const catById = new Map(categories.map((c) => [c.id, c.name]));
+    const amountCents = Math.round(Number(body.amount) * 100);
+    const subs = Array.isArray(body.subtransactions)
+      ? body.subtransactions.map((s: any, idx: number) => ({
+          id: `sample-sub-${Date.now()}-${idx}`,
+          account: body.accountId,
+          date: body.date,
+          amount: s.amount,
+          payeeName: s.payeeName || body.payee || null,
+          category: s.category || null,
+          categoryName: s.category ? catById.get(s.category) ?? null : null,
+          notes: s.notes || null,
+          is_child: true,
+          isTransfer: false,
+        }))
+      : undefined;
+    transactions.unshift({
+      id: `sample-tx-${Date.now()}`,
+      account: body.accountId,
+      accountName: acc?.name || 'Account',
+      date: body.date,
+      amount: amountCents,
+      payee: `payee-${Date.now()}`,
+      payeeName: body.payee || 'Payee',
+      category: subs ? null : body.categoryId || null,
+      categoryName: subs ? null : body.categoryId ? catById.get(body.categoryId) ?? null : null,
+      cleared: body.cleared ?? true,
+      isTransfer: Boolean(body.transferAccountId),
+      is_parent: Boolean(subs?.length),
+      notes: body.notes || '',
+      ...(subs ? { subtransactions: subs } : {}),
+    });
+    return Response.json({ ok: true, categoryLinkSaved: false }, { status: 201 });
+  }
+  if (/^\/api\/transactions\/[^/]+$/.test(route) && method === 'PATCH') {
+    const id = decodeURIComponent(route.split('/')[3]);
+    const target = transactions.find((t) => t.id === id);
+    if (!target) return Response.json({ error: 'Transaction not found' }, { status: 404 });
+    const body = JSON.parse(String(init.body));
+    const ch = body.changes || {};
+    const catById = new Map(categories.map((c) => [c.id, c.name]));
+    if (ch.amount !== undefined) target.amount = ch.amount;
+    if (ch.date !== undefined) target.date = ch.date;
+    if (ch.payeeName !== undefined) target.payeeName = ch.payeeName || 'Unknown';
+    if (ch.notes !== undefined) target.notes = ch.notes || '';
+    if (ch.cleared !== undefined) target.cleared = ch.cleared;
+    if (ch.subtransactions === null) {
+      target.is_parent = false;
+      target.subtransactions = undefined;
+      if (ch.category !== undefined) {
+        target.category = ch.category;
+        target.categoryName = ch.category ? catById.get(ch.category) ?? null : null;
+      }
+    } else if (Array.isArray(ch.subtransactions)) {
+      target.is_parent = true;
+      target.category = null;
+      target.categoryName = null;
+      target.subtransactions = ch.subtransactions.map((s: any, idx: number) => ({
+        id: s.id || `sample-sub-${Date.now()}-${idx}`,
+        account: target.account,
+        date: target.date,
+        amount: s.amount,
+        payeeName: s.payeeName || target.payeeName,
+        category: s.category || null,
+        categoryName: s.category ? catById.get(s.category) ?? null : null,
+        notes: s.notes || null,
+        is_child: true,
+        isTransfer: false,
+      }));
+    } else if (ch.category !== undefined) {
+      target.category = ch.category;
+      target.categoryName = ch.category ? catById.get(ch.category) ?? null : null;
+    }
     return Response.json({ ok: true });
   }
   if (/^\/api\/transactions\/[^/]+$/.test(route) && method === 'DELETE') {
