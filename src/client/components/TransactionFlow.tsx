@@ -178,6 +178,7 @@ export function TransactionFlow({
 }: TransactionFlowProps) {
   const review = request.mode === 'review' ? request.event : null;
   const reviewDraft = request.mode === 'review' ? request.draft : undefined;
+  const reviewFallbackNote = review?.parsed?.notes?.trim() || '';
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed), [accounts]);
   const defaultAccountId = openAccounts.find((a) => !a.offbudget)?.id || openAccounts[0]?.id || '';
   const today = localISODate();
@@ -203,7 +204,7 @@ export function TransactionFlow({
       accountId: review.parsed?.accountId || '',
       toAccountId: review.parsed?.transferAccountId || '',
       date: review.parsed?.date || review.received_at.slice(0, 10) || today,
-      notes: reviewDraft?.notes !== undefined ? reviewDraft.notes : review.parsed?.notes || '',
+      notes: reviewDraft?.notes ?? '',
       remember: true,
     };
   }, [review, reviewDraft, today]);
@@ -563,7 +564,7 @@ export function TransactionFlow({
             categoryId: isTransfer || isSplitSubmit ? null : categoryId || null,
             ...(isSplitSubmit ? { subtransactions: subtransactionsPayload } : {}),
             date,
-            notes: notes.trim() || undefined,
+            notes: notes.trim() || reviewFallbackNote || undefined,
             remember: Boolean(rememberLabel) && remember,
             rememberCategory: isSplitSubmit ? false : rememberCategory,
           }),
@@ -1339,7 +1340,7 @@ export function TransactionFlow({
                       variant="unstyled"
                       value={notes}
                       onChange={(e) => setNotes(e.target.value)}
-                      placeholder="Optional"
+                      placeholder={reviewFallbackNote || 'Optional'}
                       maxLength={500}
                       className="min-w-0 flex-1 rounded-xl bg-transparent px-2.5 py-2 text-right text-body outline-none transition-[background-color,box-shadow] duration-150 focus:bg-[var(--bg-subtle)] focus:shadow-[inset_0_0_0_1.5px_var(--accent-border)]"
                     />

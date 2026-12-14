@@ -1,5 +1,6 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, ActualPayee, EmailEventRecord, RecentTransaction } from '@shared/types';
 import { formatTransactionCategory } from '@shared/splits';
@@ -72,6 +73,7 @@ export function ActivityPage({
 }: ActivityPageProps) {
   const { valuesHidden, formatMoney, formatSignedMoney } = useFinancialValues();
   const wide = useMediaQuery(WIDE_QUERY);
+  const coarsePointer = useMediaQuery('(pointer: coarse)');
 
   // After a cold start, open on what was shown last time; load() replaces it moments later.
   const [launchInbox] = useState(() => peekLaunchCache<{ events: EmailEventRecord[] }>('/api/inbox'));
@@ -91,6 +93,7 @@ export function ActivityPage({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const noteInputRef = useRef<HTMLInputElement>(null);
   const [editTxId, setEditTxId] = useState<string | null>(null);
   const [expandedSplits, setExpandedSplits] = useState<ReadonlySet<string>>(() => new Set());
   const [linkTx, setLinkTx] = useState<RecentTransaction | null>(null);
@@ -235,7 +238,7 @@ export function ActivityPage({
       return false;
     }
     const resolvedCategoryId = draft?.categoryId !== undefined ? draft.categoryId : p.categoryId;
-    const resolvedNotes = (draft?.notes !== undefined ? draft.notes : p.notes)?.trim() || undefined;
+    const resolvedNotes = draft?.notes?.trim() || p.notes?.trim() || undefined;
     setBusyId(ev.id);
     try {
       await apiFetch(`/api/inbox/${ev.id}/approve`, {
@@ -484,7 +487,10 @@ export function ActivityPage({
     const draft = reviewDrafts[ev.id];
     const resolvedCategoryId = draft?.categoryId !== undefined ? draft.categoryId : p?.categoryId || '';
     const validCategoryId = resolvedCategoryId && categories.some((c) => c.id === resolvedCategoryId) ? resolvedCategoryId : '';
-    const resolvedNotes = draft?.notes !== undefined ? draft.notes : p?.notes || '';
+    const userNotes = draft?.notes ?? '';
+    const fallbackNote = p?.notes?.trim() || '';
+    const notePlaceholder = fallbackNote || 'Add note…';
+    const editingThisNote = coarsePointer && editingNoteId === ev.id;
     const cat = categoryName(validCategoryId);
     const acct = accountName(p?.accountId);
     const account = accounts.find((a) => a.id === p?.accountId);
@@ -615,55 +621,125 @@ export function ActivityPage({
         )}
         {readyForQuickAdd && (
           <div className="flex items-center gap-2" data-swipe-ignore="">
-            {showInlineCategory && (
-              <Select
-                aria-label={`Category for ${payee}`}
-                value={validCategoryId}
-                onValueChange={(next) => updateReviewDraft(ev.id, { categoryId: next })}
-                options={reviewCategoryOptions}
-                disabled={busy}
-                className={[
-                  compact ? 'h-9 min-h-9 rounded-xl px-2.5 py-0 text-caption font-semibold' : 'h-11 min-h-11 rounded-xl px-3 py-0 text-label font-semibold',
-                  'w-auto max-w-[48%] shrink-0',
-                  !validCategoryId
-                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] [&_[data-slot=select-icon]]:text-[var(--accent-text)]'
-                    : '',
-                ].join(' ')}
-              />
+            {editingThisNote ? (
+              <div
+                className="focus-ring-within flex h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border pl-3 pr-1.5"
+                style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--accent-border)' }}
+              >
+                <Pencil
+                  className="h-3.5 w-3.5 shrink-0"
+                  aria-hidden="true"
+                  style={{ color: userNotes.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+                />
+                <Input
+                  ref={noteInputRef}
+                  variant="unstyled"
+                  aria-label={`Note for ${payee}`}
+                  value={userNotes}
+                  disabled={busy}
+                  onChange={(e) => updateReviewDraft(ev.id, { notes: e.target.value })}
+                  onBlur={() => setEditingNoteId((cur) => (cur === ev.id ? null : cur))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'Escape') {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder={notePlaceholder}
+                  enterKeyHint="done"
+                  maxLength={500}
+                  className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--text-muted)]"
+                  style={{ color: 'var(--text-primary)' }}
+                />
+                <Button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    noteInputRef.current?.blur();
+                    setEditingNoteId(null);
+                  }}
+                  className="-mr-1.5 flex h-11 min-h-11 shrink-0 items-center rounded-xl px-3 text-label font-semibold"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  Done
+                </Button>
+              </div>
+            ) : (
+              <>
+                {showInlineCategory && (
+                  <Select
+                    aria-label={`Category for ${payee}`}
+                    value={validCategoryId}
+                    onValueChange={(next) => updateReviewDraft(ev.id, { categoryId: next })}
+                    options={reviewCategoryOptions}
+                    disabled={busy}
+                    className={[
+                      compact ? 'h-9 min-h-9 rounded-xl px-2.5 py-0 text-caption font-semibold' : 'h-11 min-h-11 rounded-xl px-3 py-0 text-label font-semibold',
+                      'w-auto max-w-[48%] shrink-0',
+                      !validCategoryId
+                        ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] [&_[data-slot=select-icon]]:text-[var(--accent-text)]'
+                        : '',
+                    ].join(' ')}
+                  />
+                )}
+                {coarsePointer ? (
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    aria-label={`Note for ${payee}`}
+                    onClick={() => {
+                      flushSync(() => setEditingNoteId(ev.id));
+                      noteInputRef.current?.focus();
+                    }}
+                    className="flex h-11 min-h-11 min-w-0 flex-1 items-center gap-1.5 rounded-xl border px-3 text-left text-label font-medium transition-colors disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: userNotes.trim() ? 'var(--border-strong)' : 'var(--border-subtle)',
+                      color: userNotes.trim() ? 'var(--text-primary)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <Pencil
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                      style={{ color: userNotes.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{userNotes.trim() || notePlaceholder}</span>
+                  </Button>
+                ) : (
+                  <div
+                    className={`focus-ring-within flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border ${compact ? 'h-9 px-2.5' : 'h-11 px-3'}`}
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      borderColor: userNotes.trim() ? 'var(--border-strong)' : 'var(--border-subtle)',
+                    }}
+                  >
+                    <Pencil
+                      className="h-3.5 w-3.5 shrink-0"
+                      aria-hidden="true"
+                      style={{ color: userNotes.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+                    />
+                    <Input
+                      variant="unstyled"
+                      aria-label={`Note for ${payee}`}
+                      value={userNotes}
+                      disabled={busy}
+                      onChange={(e) => updateReviewDraft(ev.id, { notes: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      placeholder={notePlaceholder}
+                      enterKeyHint="done"
+                      maxLength={500}
+                      className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--text-muted)] ${compact ? 'text-caption font-medium' : 'text-label font-medium'}`}
+                      style={{ color: 'var(--text-primary)' }}
+                    />
+                  </div>
+                )}
+              </>
             )}
-            <div
-              className={`focus-ring-within flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border ${compact ? 'h-9 px-2.5' : 'h-11 px-3'}`}
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: resolvedNotes.trim() ? 'var(--border-strong)' : 'var(--border-subtle)',
-              }}
-            >
-              <Pencil
-                className="h-3.5 w-3.5 shrink-0"
-                aria-hidden="true"
-                style={{ color: resolvedNotes.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}
-              />
-              <Input
-                variant="unstyled"
-                aria-label={`Note for ${payee}`}
-                value={resolvedNotes}
-                disabled={busy}
-                onChange={(e) => updateReviewDraft(ev.id, { notes: e.target.value })}
-                onFocus={() => setEditingNoteId(ev.id)}
-                onBlur={() => setEditingNoteId((cur) => (cur === ev.id ? null : cur))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                  }
-                }}
-                placeholder="Add note…"
-                enterKeyHint="done"
-                maxLength={500}
-                className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--text-muted)] ${compact ? 'text-caption font-medium' : 'text-label font-medium'}`}
-                style={{ color: 'var(--text-primary)' }}
-              />
-            </div>
           </div>
         )}
         <div className={compact ? 'flex items-center gap-1.5 pt-0.5' : 'grid grid-cols-4 gap-2'}>

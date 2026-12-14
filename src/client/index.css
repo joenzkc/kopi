@@ -189,12 +189,12 @@
 }
 
 /* iOS zooms the whole page into any text field smaller than 16px when it gets focus (and leaves it zoomed).
-   Unlayered, so it wins over Tailwind's text-sm/text-[15px] utilities on inputs, without blocking pinch-zoom. */
+   Unlayered, so it wins over Tailwind's text-sm/text-[15px] utilities on inputs, without blocking pinch-zoom.
+   Custom button triggers (.select-field) never trigger iOS zoom, so they keep their component/utility size. */
 @media (pointer: coarse) {
   input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']),
   select,
   select.input-field,
-  .select-field,
   textarea,
   textarea.input-field {
     font-size: 16px;
