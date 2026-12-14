@@ -1122,11 +1122,11 @@ export function TransactionFlow({
                   type="button"
                   ref={linkPayeeOpenerRef}
                   onClick={() => setLinkOpen(true)}
-                  className="-mt-2 flex min-h-11 min-w-0 items-center gap-1.5 self-start px-1 text-left text-label"
+                  className="-mt-2 flex min-h-11 max-w-full min-w-0 items-center gap-1.5 self-start px-1 text-left text-label"
                   style={{ color: 'var(--accent-text)' }}
                 >
                   <Link2 className="h-4 w-4 shrink-0" />
-                  <span className="truncate">Always rename “{rawPayee}”…</span>
+                  <span className="min-w-0 truncate">Always rename “{rawPayee}”…</span>
                 </Button>
               )}
               {review && n <= 0 && (
