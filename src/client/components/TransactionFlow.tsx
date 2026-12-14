@@ -12,6 +12,7 @@ import { apiFetch } from '../lib/api';
 import { parseAmountCents } from '../lib/amount';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { useOverlayHistory } from '../lib/overlayHistory';
+import { useDialogVirtualKeyboard } from '../lib/useVirtualKeyboard';
 import { HIDDEN_VALUE, financialFormats, useFinancialValues } from '../lib/valueVisibility';
 import { fetchRecent, friendlyDate, invalidateRecent, localISODate, senderLabel, shiftDays } from '../lib/recent';
 import { filterPayees, hasExactPayee, normalizePayeeName, uniquePayees } from '../lib/payees';
@@ -39,7 +40,10 @@ import { Alert } from '@client/components/ui/alert';
 import { Dialog } from '@base-ui/react/dialog';
 
 export type FlowKind = 'expense' | 'income' | 'transfer';
-export type FlowRequest = { mode: 'add'; kind?: FlowKind } | { mode: 'review'; event: EmailEventRecord };
+export type ReviewDraft = { categoryId?: string; notes?: string };
+export type FlowRequest =
+  | { mode: 'add'; kind?: FlowKind }
+  | { mode: 'review'; event: EmailEventRecord; draft?: ReviewDraft };
 
 type Step = 'amount' | 'payee' | 'details' | 'category' | 'done';
 
@@ -173,6 +177,7 @@ export function TransactionFlow({
   onChanged,
 }: TransactionFlowProps) {
   const review = request.mode === 'review' ? request.event : null;
+  const reviewDraft = request.mode === 'review' ? request.draft : undefined;
   const openAccounts = useMemo(() => accounts.filter((a) => !a.closed), [accounts]);
   const defaultAccountId = openAccounts.find((a) => !a.offbudget)?.id || openAccounts[0]?.id || '';
   const today = localISODate();
@@ -194,14 +199,14 @@ export function TransactionFlow({
       isTransfer: Boolean(review.parsed?.transferAccountId),
       amt: amountBase !== null && amountBase !== undefined ? Math.abs(amountBase).toFixed(2) : '',
       payeeName: review.parsed?.payee || review.subject || '',
-      categoryId: review.parsed?.categoryId || '',
+      categoryId: reviewDraft?.categoryId !== undefined ? reviewDraft.categoryId : review.parsed?.categoryId || '',
       accountId: review.parsed?.accountId || '',
       toAccountId: review.parsed?.transferAccountId || '',
       date: review.parsed?.date || review.received_at.slice(0, 10) || today,
-      notes: review.parsed?.notes || '',
+      notes: reviewDraft?.notes !== undefined ? reviewDraft.notes : review.parsed?.notes || '',
       remember: true,
     };
-  }, [review, today]);
+  }, [review, reviewDraft, today]);
   const [step, setStep] = useState<Step>(review ? 'details' : 'amount');
   const [direction, setDirection] = useState<'expense' | 'income'>(() => {
     if (initialReview) return initialReview.direction;
@@ -213,7 +218,9 @@ export function TransactionFlow({
   const [amt, setAmt] = useState(() => initialReview?.amt ?? '');
   const [payeeName, setPayeeName] = useState(() => initialReview?.payeeName ?? '');
   const [categoryId, setCategoryId] = useState(() => initialReview?.categoryId ?? '');
-  const [suggested, setSuggested] = useState(Boolean(review?.parsed?.categoryId));
+  const [suggested, setSuggested] = useState(
+    Boolean(review?.parsed?.categoryId && (reviewDraft?.categoryId === undefined || reviewDraft.categoryId === review.parsed.categoryId)),
+  );
   // For an email from an unrecognised card, leave the account blank rather than guessing.
   const [accountId, setAccountId] = useState(() => (initialReview ? initialReview.accountId : defaultAccountId));
   const [toAccountId, setToAccountId] = useState(() => initialReview?.toAccountId ?? '');
@@ -241,6 +248,8 @@ export function TransactionFlow({
   const dialogRef = useRef<HTMLDivElement>(null);
   const payeeInputRef = useRef<HTMLInputElement>(null);
   const linkPayeeOpenerRef = useRef<HTMLButtonElement>(null);
+
+  useDialogVirtualKeyboard(dialogRef, open && !linkOpen);
 
   useEffect(() => {
     fetchRecent()
@@ -405,7 +414,9 @@ export function TransactionFlow({
   }, [step]);
 
   useEffect(() => {
-    if (step === 'payee' && !pickingTransferAccount) payeeInputRef.current?.focus();
+    if (step === 'payee' && !pickingTransferAccount) {
+      payeeInputRef.current?.focus({ preventScroll: true });
+    }
   }, [step, pickingTransferAccount]);
 
   useLayoutEffect(() => {

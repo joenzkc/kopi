@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Drawer } from '@base-ui/react/drawer';
 import { AlertDialog } from '@base-ui/react/alert-dialog';
@@ -23,7 +23,7 @@ interface SheetProps {
   dismissible?: boolean;
   /** Render in place as a side panel (wide screens' list + detail) instead of a modal sheet. */
   inline?: boolean;
-  /** A stable top edge and keyboard-aware height for search-heavy forms. */
+  /** Fills available mobile height with a stable top edge for search-heavy or multi-section forms. */
   layout?: 'content' | 'tall';
   /** Modal width on md+ viewports; mobile (< 768px) always uses the full-width bottom sheet. */
   size?: 'default' | 'wide';
@@ -131,7 +131,6 @@ export function Sheet({
   const { valuesHidden } = useFinancialValues();
   const popupRef = useRef<HTMLDivElement>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const KeyboardProvider = layout === 'tall' ? Drawer.VirtualKeyboardProvider : Fragment;
 
   // Pages often mount a sheet already open (`{x && <Sheet open …/>}`) and unmount it on close.
   // The drawer only animates a closed→open change, so open one frame after mount, and on dismiss
@@ -301,7 +300,7 @@ export function Sheet({
       }}
       swipeDirection="down"
     >
-      <KeyboardProvider>
+      <Drawer.VirtualKeyboardProvider>
         <Drawer.Portal>
           <Drawer.Backdrop className="sheet-backdrop" />
           <Drawer.Viewport className="sheet-viewport" data-layout={layout}>
@@ -347,7 +346,7 @@ export function Sheet({
             </Drawer.Popup>
           </Drawer.Viewport>
         </Drawer.Portal>
-      </KeyboardProvider>
+      </Drawer.VirtualKeyboardProvider>
       {discardDialog}
     </Drawer.Root>
   );

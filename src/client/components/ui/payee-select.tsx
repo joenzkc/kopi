@@ -245,7 +245,7 @@ export function PayeeSelect({
               ref={listRef}
               role="listbox"
               aria-label="Payees"
-              className="max-h-[min(var(--available-height),18rem)] overflow-y-auto overscroll-contain p-1.5"
+              className="max-h-[min(var(--available-height),max(8rem,calc(100dvh-var(--pwa-keyboard-inset,0px)-12rem)),18rem)] overflow-y-auto overscroll-contain p-1.5"
             >
               {options.length === 0 ? (
                 <p className="px-3 py-4 text-center text-caption" style={{ color: 'var(--text-muted)' }}>

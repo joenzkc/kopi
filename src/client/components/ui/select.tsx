@@ -109,7 +109,7 @@ export function Select<V extends string = string>({
           className="min-w-0 flex-1 truncate data-placeholder:text-[var(--text-muted)]"
           placeholder={placeholder}
         />
-        <BaseSelect.Icon className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+        <BaseSelect.Icon data-slot="select-icon" className="shrink-0 text-[var(--text-muted)]">
           <ChevronsUpDown className="h-4 w-4" />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
@@ -120,9 +120,11 @@ export function Select<V extends string = string>({
               {isGrouped(options)
                 ? options.map((g, idx) => (
                     <BaseSelect.Group key={g.key ?? `${g.label}-${idx}`} className="[&+&]:mt-1.5">
-                      <BaseSelect.GroupLabel className="px-3 pb-1 pt-2 text-caption" style={{ color: 'var(--text-muted)' }}>
-                        {g.label}
-                      </BaseSelect.GroupLabel>
+                      {g.label && (
+                        <BaseSelect.GroupLabel className="px-3 pb-1 pt-2 text-caption" style={{ color: 'var(--text-muted)' }}>
+                          {g.label}
+                        </BaseSelect.GroupLabel>
+                      )}
                       {g.options.map((o) => (
                         <SelectItem key={o.value} option={o} />
                       ))}

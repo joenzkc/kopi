@@ -9,6 +9,7 @@ import { applyAppearance, loadCachedAppearance } from './lib/theme';
 import { invalidateRecent } from './lib/recent';
 import { categoryTransactionCache } from './lib/categoryTransactionCache';
 import { listenToPageHistory, pushPageHistory } from './lib/overlayHistory';
+import { usePwaKeyboard } from './lib/useVirtualKeyboard';
 import { HomePage, type AppTab, type HomeBootstrapState } from './pages/HomePage';
 import type { FlowRequest } from './components/TransactionFlow';
 import { ValueVisibilityButton } from './components/ValueVisibilityButton';
@@ -161,6 +162,8 @@ export function App() {
   // The last sync failed outright (no signal, server down): what's shown is from `syncedAt`.
   const [unreachable, setUnreachable] = useState(false);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  usePwaKeyboard();
 
   // --- appearance ---
   useEffect(() => {
@@ -890,7 +893,7 @@ export function App() {
       {/* Fades content out behind and below the floating nav, so rows don't peek out under it. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 bottom-0 z-[29] md:hidden"
+        className="mobile-nav-chrome pointer-events-none fixed inset-x-0 bottom-0 z-[29] md:hidden"
         style={{
           height: 'calc(max(16px, calc(env(safe-area-inset-bottom) + 8px)) + 100px)',
           background:
@@ -901,7 +904,7 @@ export function App() {
       {/* Mobile floating pill nav */}
       <nav
         aria-label="Primary"
-        className="fixed inset-x-4 z-30 mx-auto grid h-[68px] max-w-md grid-cols-5 items-center rounded-full border px-1.5 md:hidden"
+        className="mobile-nav-chrome fixed inset-x-4 z-30 mx-auto grid h-[68px] max-w-md grid-cols-5 items-center rounded-full border px-1.5 md:hidden"
         style={{
           bottom: 'max(16px, calc(env(safe-area-inset-bottom) + 8px))',
           backgroundColor: 'var(--bg-glass)',

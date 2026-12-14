@@ -1,6 +1,6 @@
 import { useFinancialValues } from '../lib/valueVisibility';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { CalendarCheck, Check, CreditCard, FlaskConical, ListFilter, Mail, MoreHorizontal, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualCategoryGroup, ActualPayee, EmailEventRecord, RecentTransaction } from '@shared/types';
 import { formatTransactionCategory } from '@shared/splits';
 import { ApiError, apiFetch } from '../lib/api';
@@ -13,7 +13,7 @@ import { LinkPayeeSheet } from '../components/LinkPayeeSheet';
 import { BillMatchSheet } from '../components/BillMatchSheet';
 import { EditTransactionPanel, EditTransactionSheet } from '../components/EditTransactionSheet';
 import { SplitBreakdown, SplitToggleButton } from '../components/SplitBreakdown';
-import type { FlowRequest } from '../components/TransactionFlow';
+import type { FlowRequest, ReviewDraft } from '../components/TransactionFlow';
 import {
   ANY_FILTER,
   ActivityFilterSheet,
@@ -31,7 +31,7 @@ import { Menu } from '@client/components/ui/menu';
 import { Input } from '@client/components/ui/input';
 import { Label } from '@client/components/ui/label';
 import { Segmented } from '@client/components/ui/segmented';
-import { Select } from '@client/components/ui/select';
+import { Select, type SelectGroup, type SelectOption } from '@client/components/ui/select';
 import { Separator } from '@client/components/ui/separator';
 import { Textarea } from '@client/components/ui/textarea';
 import { Badge } from '@client/components/ui/badge';
@@ -89,6 +89,8 @@ export function ActivityPage({
   const [query, setQuery] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, ReviewDraft>>({});
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editTxId, setEditTxId] = useState<string | null>(null);
   const [expandedSplits, setExpandedSplits] = useState<ReadonlySet<string>>(() => new Set());
   const [linkTx, setLinkTx] = useState<RecentTransaction | null>(null);
@@ -149,6 +151,40 @@ export function ActivityPage({
     accounts,
   });
 
+  const reviewCategoryOptions = useMemo<SelectGroup[] | SelectOption[]>(() => {
+    const uncategorizedOption: SelectOption = { value: '', label: 'Uncategorized', text: 'Category' };
+    if (categoryGroups.length === 0) {
+      return [uncategorizedOption, ...categories.map((c) => ({ value: c.id, label: c.name }))];
+    }
+    const groups: SelectGroup[] = [{ key: '__uncategorized__', label: '', options: [uncategorizedOption] }];
+    const seen = new Set<string>();
+    for (const g of categoryGroups) {
+      const opts = categories
+        .filter((c) => c.group_id === g.id)
+        .map((c) => {
+          seen.add(c.id);
+          return { value: c.id, label: c.name };
+        });
+      if (opts.length > 0) groups.push({ key: g.id, label: g.name, options: opts });
+    }
+    const rest = categories.filter((c) => !seen.has(c.id)).map((c) => ({ value: c.id, label: c.name }));
+    if (rest.length > 0) groups.push({ key: '__other__', label: 'Other', options: rest });
+    return groups;
+  }, [categories, categoryGroups]);
+
+  function updateReviewDraft(id: string, patch: Partial<ReviewDraft>) {
+    setReviewDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  }
+
+  function clearReviewDraft(id: string) {
+    setReviewDrafts((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  }
+
   const closeTransactionSheet = useCallback(() => {
     setEditTxId(null);
     setLinkTx(null);
@@ -192,11 +228,14 @@ export function ActivityPage({
 
   async function quickAdd(ev: EmailEventRecord, swiped = false): Promise<boolean> {
     const p = ev.parsed;
+    const draft = reviewDrafts[ev.id];
     // Unknown account, missing details or an FX estimate: open the full review instead of guessing.
     if (!p || p.amountBase === null || !p.accountId || (!p.payee && !p.transferAccountId) || p.fxEstimated) {
-      onOpenFlow({ mode: 'review', event: ev });
+      onOpenFlow({ mode: 'review', event: ev, draft });
       return false;
     }
+    const resolvedCategoryId = draft?.categoryId !== undefined ? draft.categoryId : p.categoryId;
+    const resolvedNotes = (draft?.notes !== undefined ? draft.notes : p.notes)?.trim() || undefined;
     setBusyId(ev.id);
     try {
       await apiFetch(`/api/inbox/${ev.id}/approve`, {
@@ -205,11 +244,12 @@ export function ActivityPage({
           accountId: p.accountId,
           amount: p.amountBase,
           ...(p.transferAccountId ? { transferAccountId: p.transferAccountId } : { payee: p.payee }),
-          categoryId: p.transferAccountId ? null : p.categoryId || null,
+          categoryId: p.transferAccountId ? null : resolvedCategoryId || null,
           date: p.date || ev.received_at.slice(0, 10),
-          notes: p.notes || undefined,
+          notes: resolvedNotes,
         }),
       });
+      clearReviewDraft(ev.id);
       const message = p.transferAccountId ? `Transfer to ${accountName(p.transferAccountId)} recorded` : `Imported "${p.payee}"`;
       if (swiped) onToast(message);
       else onChanged(message);
@@ -260,6 +300,7 @@ export function ActivityPage({
     setBusyId(ev.id);
     try {
       await apiFetch(`/api/inbox/${ev.id}/dismiss`, { method: 'POST' });
+      clearReviewDraft(ev.id);
       if (!swiped) skipped(ev);
       return true;
     } catch (err) {
@@ -440,12 +481,28 @@ export function ActivityPage({
     const p = ev.parsed;
     const failed = ev.status === 'failed';
     const payee = p?.payee || (!valuesHidden && ev.subject) || 'Email transaction';
-    const cat = categoryName(p?.categoryId);
+    const draft = reviewDrafts[ev.id];
+    const resolvedCategoryId = draft?.categoryId !== undefined ? draft.categoryId : p?.categoryId || '';
+    const validCategoryId = resolvedCategoryId && categories.some((c) => c.id === resolvedCategoryId) ? resolvedCategoryId : '';
+    const resolvedNotes = draft?.notes !== undefined ? draft.notes : p?.notes || '';
+    const cat = categoryName(validCategoryId);
     const acct = accountName(p?.accountId);
+    const account = accounts.find((a) => a.id === p?.accountId);
     const busy = busyId === ev.id;
     const billReview = p?.billReview;
     const candidate = billReview?.candidates[0];
     const checkBill = billReview && !billReview.dismissed && (billReview.waitingForBill || billReview.needsReview);
+    const readyForQuickAdd = Boolean(
+      !failed &&
+        !candidate &&
+        !checkBill &&
+        p &&
+        p.amountBase !== null &&
+        p.accountId &&
+        (p.payee || p.transferAccountId) &&
+        !p.fxEstimated,
+    );
+    const showInlineCategory = readyForQuickAdd && !p?.transferAccountId && account?.offbudget !== true;
     const badge: { text: string; bg: string; fg: string } | null = failed
       ? { text: 'Couldn’t parse', bg: 'var(--negative-soft)', fg: 'var(--negative)' }
       : candidate || checkBill || billReview?.dismissed
@@ -490,7 +547,9 @@ export function ActivityPage({
             <span className="truncate text-caption" style={{ color: 'var(--text-muted)' }}>
               {p?.transferAccountId
                 ? `Transfer · ${acct || 'account'} → ${accountName(p.transferAccountId)}`
-                : [cat || 'Uncategorized', acct || (p?.accountRef ? null : 'No account')].filter(Boolean).join(' · ')}
+                : showInlineCategory
+                  ? acct || 'Account'
+                  : [cat || 'Uncategorized', acct || (p?.accountRef ? null : 'No account')].filter(Boolean).join(' · ')}
             </span>
             {p?.accountRef && !p.accountId && (
               <Badge
@@ -554,11 +613,64 @@ export function ActivityPage({
             </Button>
           </div>
         )}
+        {readyForQuickAdd && (
+          <div className="flex items-center gap-2" data-swipe-ignore="">
+            {showInlineCategory && (
+              <Select
+                aria-label={`Category for ${payee}`}
+                value={validCategoryId}
+                onValueChange={(next) => updateReviewDraft(ev.id, { categoryId: next })}
+                options={reviewCategoryOptions}
+                disabled={busy}
+                className={[
+                  compact ? 'h-9 min-h-9 rounded-xl px-2.5 py-0 text-caption font-semibold' : 'h-11 min-h-11 rounded-xl px-3 py-0 text-label font-semibold',
+                  'w-auto max-w-[48%] shrink-0',
+                  !validCategoryId
+                    ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-text)] [&_[data-slot=select-icon]]:text-[var(--accent-text)]'
+                    : '',
+                ].join(' ')}
+              />
+            )}
+            <div
+              className={`focus-ring-within flex min-w-0 flex-1 items-center gap-1.5 rounded-xl border ${compact ? 'h-9 px-2.5' : 'h-11 px-3'}`}
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: resolvedNotes.trim() ? 'var(--border-strong)' : 'var(--border-subtle)',
+              }}
+            >
+              <Pencil
+                className="h-3.5 w-3.5 shrink-0"
+                aria-hidden="true"
+                style={{ color: resolvedNotes.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+              />
+              <Input
+                variant="unstyled"
+                aria-label={`Note for ${payee}`}
+                value={resolvedNotes}
+                disabled={busy}
+                onChange={(e) => updateReviewDraft(ev.id, { notes: e.target.value })}
+                onFocus={() => setEditingNoteId(ev.id)}
+                onBlur={() => setEditingNoteId((cur) => (cur === ev.id ? null : cur))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                  }
+                }}
+                placeholder="Add note…"
+                enterKeyHint="done"
+                maxLength={500}
+                className={`h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-[var(--text-muted)] ${compact ? 'text-caption font-medium' : 'text-label font-medium'}`}
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
+          </div>
+        )}
         <div className={compact ? 'flex items-center gap-1.5 pt-0.5' : 'grid grid-cols-4 gap-2'}>
           <Button type="button" disabled={busy} onClick={() => void skip(ev)} variant="secondary" className={action}>
             Skip
           </Button>
-          <Button type="button" disabled={busy} onClick={() => onOpenFlow({ mode: 'review', event: ev })} variant="secondary" className={action}>
+          <Button type="button" disabled={busy} onClick={() => onOpenFlow({ mode: 'review', event: ev, draft })} variant="secondary" className={action}>
             Edit
           </Button>
           {candidate ? (
@@ -782,7 +894,7 @@ export function ActivityPage({
                 key={ev.id}
                 className="rounded-3xl"
                 surface="var(--bg-surface)"
-                disabled={busy}
+                disabled={busy || editingNoteId === ev.id}
                 left={{
                   label: 'Skip',
                   icon: <X />,

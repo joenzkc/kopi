@@ -122,6 +122,8 @@ export function SwipeRow({ children, right, left, disabled = false, className = 
       // A new touch is a fresh tap: only the click that ends a swipe gets swallowed.
       suppressClick.current = 0;
       if (!window.matchMedia('(pointer: coarse)').matches || latest.current.disabled || workingRef.current || event.touches.length !== 1) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [data-swipe-ignore]')) return;
       startX = lastX = event.touches[0].clientX;
       startY = event.touches[0].clientY;
       lastAt = performance.now();
