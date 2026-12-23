@@ -368,6 +368,7 @@ export async function addTransaction(
     notes?: string;
     cleared?: boolean;
     imported_id?: string;
+    schedule?: string;
     subtransactions?: ActualSubtransactionWrite[];
   },
   opts: { runTransfers?: boolean } = {},

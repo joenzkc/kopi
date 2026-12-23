@@ -231,8 +231,21 @@ export function SchedulesPage({
     if (posting) return;
     setPosting(true);
     try {
-      const result = await apiFetch<{ alreadyPosted?: boolean }>(`/api/schedules/${s.id}/post-now`, { method: 'POST' });
-      onToast(result.alreadyPosted ? `"${s.name || s.payeeName}" is already paid` : `Posted "${s.name || s.payeeName}" to Actual`);
+      const result = await apiFetch<{
+        alreadyPosted?: boolean;
+        early?: boolean;
+        nextDate?: string | null;
+      }>(`/api/schedules/${s.id}/post-now`, { method: 'POST' });
+      const label = s.name || s.payeeName || 'Untitled bill';
+      onToast(
+        result.alreadyPosted
+          ? `"${label}" is already paid`
+          : result.early && result.nextDate
+            ? `Posted "${label}" for today (next due ${friendlyDate(result.nextDate)})`
+            : result.early
+              ? `Posted "${label}" for today`
+              : `Posted "${label}" to Actual`,
+      );
       setPostCandidate(null);
       if (editing?.id === s.id) {
         setEditorOpen(false);
@@ -623,11 +636,22 @@ export function SchedulesPage({
       <ConfirmDialog
         open={postCandidate !== null}
         onOpenChange={(open) => { if (!open && !posting) setPostCandidate(null); }}
-        title="Post bill now?"
+        title={postCandidate && postCandidate.daysUntilNext !== null && postCandidate.daysUntilNext > 0 ? 'Post bill early?' : 'Post bill now?'}
         description={
           <span className="tabular-nums">
-            Record “{postCandidate?.name || postCandidate?.payeeName || 'Untitled bill'}” (
-            {postCandidate ? formatSignedMoney(postCandidate.amountCents / 100, baseCurrency) : ''}) in Actual now?
+            {postCandidate && postCandidate.daysUntilNext !== null && postCandidate.daysUntilNext > 0 && postCandidate.next_date ? (
+              <>
+                Record “{postCandidate.name || postCandidate.payeeName || 'Untitled bill'}” (
+                {formatSignedMoney(postCandidate.amountCents / 100, baseCurrency)}) dated today instead of{' '}
+                {friendlyDate(postCandidate.next_date)}
+                {postCandidate.date && typeof postCandidate.date === 'object' ? ', and move the next due date forward' : ''}?
+              </>
+            ) : (
+              <>
+                Record “{postCandidate?.name || postCandidate?.payeeName || 'Untitled bill'}” (
+                {postCandidate ? formatSignedMoney(postCandidate.amountCents / 100, baseCurrency) : ''}) in Actual now?
+              </>
+            )}
           </span>
         }
         cancelLabel="Cancel"

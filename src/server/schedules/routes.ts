@@ -5,6 +5,7 @@ import { localISODate } from '../dates';
 import { notifyScheduledPosted } from '../notifications/service';
 import { postedScheduleId, scheduleImportId } from './occurrence';
 import { getPaidScheduleTransactions, matchPaidScheduleTransactions } from './payments';
+import { advanceScheduleDate } from './recurrence';
 import {
   deleteScheduleWatchState,
   recordSchedulePostNotified,
@@ -208,35 +209,62 @@ scheduleRoutes.post('/:id/post-now', requireApiKeyOrSession('schedules:write'), 
   if (!target.account) return c.json({ error: 'Schedule has no account assigned' }, 400);
   if (target.completed) return c.json({ error: 'This bill is completed.' }, 409);
 
-  const date = target.next_date || localISODate();
-  if (target.status === 'paid') return c.json({ ok: true, alreadyPosted: true, postedDate: date, amountCents: target.amountCents });
+  const today = localISODate();
+  const occurrenceDate = target.next_date || today;
+  const isEarly = occurrenceDate > today;
+  const postDate = today;
+  if (target.status === 'paid') {
+    return c.json({ ok: true, alreadyPosted: true, postedDate: postDate, occurrenceDate, early: isEarly, amountCents: target.amountCents });
+  }
   const { syncId } = await actual.resolveBudgetSyncId();
-  const importedId = scheduleImportId(id, date);
+  const importedId = scheduleImportId(id, occurrenceDate);
   const occurrence = syncId + ':' + importedId;
   if (postingOccurrences.has(occurrence)) return c.json({ error: 'This bill is already being posted.' }, 409);
   postingOccurrences.add(occurrence);
+  let advancedNextDate: string | null = null;
   try {
-    const transactions = await actual.getAccountTransactions(target.account, date, date);
-    const existing = matchPaidScheduleTransactions(schedules, transactions, date).get(id)
-      || transactions.find((tx) => tx.date === date && postedScheduleId(tx, schedules) === id);
-    if (existing) return c.json({ ok: true, alreadyPosted: true, postedDate: date, amountCents: existing.amount });
+    const sinceDate = occurrenceDate < postDate ? occurrenceDate : postDate;
+    const untilDate = occurrenceDate > postDate ? occurrenceDate : postDate;
+    const transactions = await actual.getAccountTransactions(target.account, sinceDate, untilDate);
+    const existing = matchPaidScheduleTransactions(schedules, transactions, today).get(id)
+      || transactions.find((tx) => tx.imported_id === importedId)
+      || (!isEarly ? transactions.find((tx) => tx.date === occurrenceDate && postedScheduleId(tx, schedules) === id) : undefined);
+    if (existing) {
+      return c.json({ ok: true, alreadyPosted: true, postedDate: existing.date, occurrenceDate, early: isEarly, amountCents: existing.amount });
+    }
     if ((await actual.resolveBudgetSyncId()).syncId !== syncId) return c.json({ error: 'Actual budget changed while posting the bill.' }, 409);
     await actual.addTransaction(target.account, {
-      date,
+      date: postDate,
       amount: target.amountCents,
       payee: target.payee || undefined,
       payee_name: !target.payee ? target.name || 'Scheduled Transaction' : undefined,
+      schedule: target.id,
       notes: 'Posted from schedule: ' + (target.name || target.id),
       cleared: true,
       imported_id: importedId,
     });
+    if (isEarly) {
+      const advanced = advanceScheduleDate(target.date, occurrenceDate, today);
+      if (advanced) {
+        try {
+          const updated = await actual.updateSchedule(target.id, { date: advanced.nextDateConfig }, true);
+          advancedNextDate = advanced.advancedTo === null
+            ? null
+            : (typeof updated?.next_date === 'string' ? updated.next_date : advanced.advancedTo);
+          await syncScheduleWatchState(target.id);
+        } catch (err) {
+          console.warn('[schedules] failed to advance schedule after early post:', err);
+        }
+      }
+    }
   } finally {
     postingOccurrences.delete(occurrence);
   }
 
   recordSchedulePostNotified({
     scheduleId: target.id,
-    postedDate: date,
+    postedDate: postDate,
+    occurrenceDate,
     source: 'kopi_post_now',
   });
 
@@ -246,8 +274,15 @@ scheduleRoutes.post('/:id/post-now', requireApiKeyOrSession('schedules:write'), 
     payeeName: target.payeeName,
     amountCents: target.amountCents,
     accountName: target.accountName,
-    postedDate: date,
+    postedDate: postDate,
   }).catch((err) => console.warn('[notifications] schedule post-now push failed:', err));
 
-  return c.json({ ok: true, postedDate: date, amountCents: target.amountCents });
+  return c.json({
+    ok: true,
+    postedDate: postDate,
+    occurrenceDate,
+    early: isEarly,
+    nextDate: advancedNextDate,
+    amountCents: target.amountCents,
+  });
 });

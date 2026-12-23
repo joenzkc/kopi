@@ -1,7 +1,8 @@
 import type { ActualSchedule, ActualTransaction } from '../../shared/types';
 import * as actual from '../actual/client';
 import { localISODate } from '../dates';
-import { postedScheduleId } from './occurrence';
+import { parseScheduleImportId, postedScheduleId } from './occurrence';
+import { getEarlyPostedDate } from './watcher';
 
 /** Match the current occurrence, without changing Actual's recurrence or transactions. */
 export function matchPaidScheduleTransactions(
@@ -9,11 +10,24 @@ export function matchPaidScheduleTransactions(
   transactions: ActualTransaction[],
   today: string,
 ): Map<string, ActualTransaction> {
-  const due = schedules.filter((s) => !s.completed && s.account && s.next_date && s.next_date <= today);
+  const active = schedules.filter((s) => !s.completed && s.account && s.next_date);
+  const due = active.filter((s) => s.next_date! <= today);
   const paid = new Map<string, ActualTransaction>();
   const unlinked: ActualTransaction[] = [];
   for (const tx of transactions) {
     if (tx.date > today) continue;
+    const parsedImport = parseScheduleImportId(tx.imported_id);
+    if (parsedImport) {
+      const exact = active.find((s) =>
+        s.id === parsedImport.scheduleId &&
+        s.account === tx.account &&
+        s.next_date === parsedImport.occurrenceDate,
+      );
+      if (exact) {
+        paid.set(exact.id, tx);
+        continue;
+      }
+    }
     const scheduleId = postedScheduleId(tx, schedules);
     if (scheduleId) {
       const schedule = due.find((s) => s.id === scheduleId && s.account === tx.account && tx.date >= s.next_date!);
@@ -41,10 +55,19 @@ export function matchPaidScheduleTransactions(
 export async function getPaidScheduleTransactions(schedules: ActualSchedule[]): Promise<Map<string, ActualTransaction>> {
   const today = localISODate();
   const sinceByAccount = new Map<string, string>();
+  const extendSince = (account: string, date: string) => {
+    const clamped = date > today ? today : date;
+    const prev = sinceByAccount.get(account);
+    if (!prev || clamped < prev) sinceByAccount.set(account, clamped);
+  };
   for (const s of schedules) {
-    if (s.completed || !s.account || !s.next_date || s.next_date > today) continue;
-    const since = sinceByAccount.get(s.account);
-    if (!since || s.next_date < since) sinceByAccount.set(s.account, s.next_date);
+    if (s.completed || !s.account || !s.next_date) continue;
+    if (s.next_date <= today) {
+      extendSince(s.account, s.next_date);
+    } else {
+      const earlyPostedDate = getEarlyPostedDate(s.id, s.next_date);
+      if (earlyPostedDate) extendSince(s.account, earlyPostedDate);
+    }
   }
   const transactions = await Promise.all(Array.from(sinceByAccount, async ([account, since]) =>
     actual.getAccountTransactions(account, since, today),

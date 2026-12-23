@@ -20,6 +20,7 @@ const actual = await import('../actual/client');
 const { localISODate } = await import('../dates');
 const { matchPaidScheduleTransactions } = await import('./payments');
 const { scheduleImportId } = await import('./occurrence');
+const { advanceScheduleDate } = await import('./recurrence');
 const { scheduleRoutes } = await import('./routes');
 const { overviewRoutes } = await import('../overview/routes');
 const app = new Hono().route('/api/schedules', scheduleRoutes).route('/api', overviewRoutes);
@@ -44,7 +45,17 @@ let writes: object[];
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
   const url = new URL(String(input));
   if (init?.method && init.method !== 'GET') {
-    writes.push(JSON.parse(String(init.body)));
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    if (init.method === 'PATCH' && url.pathname.includes('/schedules/')) {
+      const id = decodeURIComponent(url.pathname.split('/').at(-1)!);
+      const sched = schedules.find((s) => s.id === id);
+      if (sched && body.schedule?.date) {
+        sched.date = body.schedule.date;
+        sched.next_date = typeof body.schedule.date === 'string' ? body.schedule.date : body.schedule.date.start;
+      }
+      return Response.json({ data: sched ?? { id } });
+    }
     return Response.json({ data: 'new-transaction' });
   }
   if (url.pathname.endsWith('/budgets')) return Response.json({ data: [{ groupId: 'budget/id', name: 'Test' }] });
@@ -179,8 +190,164 @@ test('an unpaid bill can still be posted, and a completed bill cannot', async ()
   const response = await app.request('/api/schedules/mom/post-now', { method: 'POST', headers });
   expect(response.status).toBe(200);
   expect(writes).toHaveLength(1);
-  expect(writes[0]).toMatchObject({ transaction: { amount: -140000, imported_id: scheduleImportId(bill.id, today) } });
+  expect(writes[0]).toMatchObject({ transaction: { date: today, schedule: bill.id, amount: -140000, imported_id: scheduleImportId(bill.id, today) } });
   schedules = [{ ...bill, completed: true }];
   expect((await app.request('/api/schedules/mom/post-now', { method: 'POST', headers })).status).toBe(409);
   expect(writes).toHaveLength(1);
+});
+
+test('posting a future recurring bill early posts for today and advances the schedule to the next cycle', async () => {
+  const dueDate = localISODate(5);
+  schedules = [{
+    ...bill,
+    id: 'rent',
+    name: 'Rent',
+    next_date: dueDate,
+    date: { frequency: 'weekly', interval: 1, start: dueDate, endMode: 'never' },
+  }];
+  const expectedNext = localISODate(12);
+  const response = await app.request('/api/schedules/rent/post-now', { method: 'POST', headers });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    ok: true,
+    early: true,
+    postedDate: today,
+    occurrenceDate: dueDate,
+    nextDate: expectedNext,
+  });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toMatchObject({
+    transaction: {
+      date: today,
+      amount: -140000,
+      schedule: 'rent',
+      imported_id: scheduleImportId('rent', dueDate),
+    },
+  });
+  expect(writes[1]).toMatchObject({
+    resetNextDate: true,
+    schedule: {
+      date: { frequency: 'weekly', interval: 1, start: expectedNext, endMode: 'never' },
+    },
+  });
+});
+
+test('posting a future one-time bill early posts for today and moves its schedule date to today', async () => {
+  const dueDate = localISODate(4);
+  schedules = [{
+    ...bill,
+    id: 'once-bill',
+    name: 'Annual fee',
+    next_date: dueDate,
+    date: dueDate,
+  }];
+  const response = await app.request('/api/schedules/once-bill/post-now', { method: 'POST', headers });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    ok: true,
+    early: true,
+    postedDate: today,
+    occurrenceDate: dueDate,
+    nextDate: null,
+  });
+  expect(writes).toHaveLength(2);
+  expect(writes[0]).toMatchObject({
+    transaction: { date: today, schedule: 'once-bill', imported_id: scheduleImportId('once-bill', dueDate) },
+  });
+  expect(writes[1]).toMatchObject({
+    resetNextDate: true,
+    schedule: { date: today },
+  });
+});
+
+test('early Kopi post still marks a future occurrence paid if the schedule was not advanced', async () => {
+  const dueDate = localISODate(6);
+  const customBill: ActualSchedule = {
+    ...bill,
+    id: 'custom-pattern',
+    next_date: dueDate,
+    date: { frequency: 'monthly', interval: 1, start: dueDate, endMode: 'never', patterns: [{ type: 'day', value: 15 }] },
+  };
+  schedules = [customBill];
+  const postRes = await app.request('/api/schedules/custom-pattern/post-now', { method: 'POST', headers });
+  expect(postRes.status).toBe(200);
+  // Only the transaction write occurs; custom patterns are not overwritten.
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({
+    transaction: { date: today, schedule: 'custom-pattern', imported_id: scheduleImportId('custom-pattern', dueDate) },
+  });
+
+  // With the early transaction in Actual, GET /api/schedules marks the future occurrence as paid.
+  transactions = [{
+    ...payment,
+    id: 'early-tx',
+    date: today,
+    schedule: 'custom-pattern',
+    imported_id: scheduleImportId('custom-pattern', dueDate),
+  }];
+  const listRes = await (await app.request('/api/schedules', { headers })).json() as ScheduleResponse;
+  expect(listRes.schedules[0].status).toBe('paid');
+
+  // Re-posting the same occurrence returns alreadyPosted without creating a duplicate.
+  const repeatRes = await app.request('/api/schedules/custom-pattern/post-now', { method: 'POST', headers });
+  expect(repeatRes.status).toBe(200);
+  expect(await repeatRes.json()).toMatchObject({ alreadyPosted: true });
+  expect(writes).toHaveLength(1);
+});
+
+test('advanceScheduleDate handles monthly, skipWeekend, endOccurrences, on_date, and anchor clamping', () => {
+  // Standard monthly
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-28', endMode: 'never' },
+    '2026-12-28',
+    '2026-12-23',
+  )).toEqual({
+    nextDateConfig: { frequency: 'monthly', interval: 1, start: '2027-01-28', endMode: 'never' },
+    advancedTo: '2027-01-28',
+  });
+
+  // Skip weekend preserves unshifted anchor day (2026-02-01 is Sunday -> shifted to 2026-01-30 Friday; next is 2026-03-01 Sunday -> 2026-02-27 Friday)
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-01', endMode: 'never', skipWeekend: true, weekendSolveMode: 'before' },
+    '2026-01-30',
+    '2026-01-25',
+  )).toEqual({
+    nextDateConfig: { frequency: 'monthly', interval: 1, start: '2026-03-01', endMode: 'never', skipWeekend: true, weekendSolveMode: 'before' },
+    advancedTo: '2026-02-27',
+  });
+
+  // after_n_occurrences decrements remaining count and finishes on the final occurrence
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-15', endMode: 'after_n_occurrences', endOccurrences: 3 },
+    '2026-02-15',
+    '2026-02-10',
+  )).toEqual({
+    nextDateConfig: { frequency: 'monthly', interval: 1, start: '2026-03-15', endMode: 'after_n_occurrences', endOccurrences: 1 },
+    advancedTo: '2026-03-15',
+  });
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-15', endMode: 'after_n_occurrences', endOccurrences: 2 },
+    '2026-02-15',
+    '2026-02-10',
+  )).toEqual({
+    nextDateConfig: '2026-02-10',
+    advancedTo: null,
+  });
+
+  // on_date finishes when no occurrence remains after occurrenceDate
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-15', endMode: 'on_date', endDate: '2026-02-20' },
+    '2026-02-15',
+    '2026-02-10',
+  )).toEqual({
+    nextDateConfig: '2026-02-10',
+    advancedTo: null,
+  });
+
+  // Monthly 31st landing on Feb 28 returns null rather than drifting anchor day to 28
+  expect(advanceScheduleDate(
+    { frequency: 'monthly', interval: 1, start: '2026-01-31', endMode: 'never' },
+    '2026-01-31',
+    '2026-01-25',
+  )).toBeNull();
 });

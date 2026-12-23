@@ -87,6 +87,7 @@ export interface RecurConfig {
   endDate?: string;
   skipWeekend?: boolean;
   weekendSolveMode?: 'before' | 'after';
+  patterns?: Array<{ value: number; type: string }>;
 }
 
 export interface ActualSchedule {

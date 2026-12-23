@@ -25,6 +25,7 @@ function daysBetween(dateA: string, dateB: string): number {
 export function recordSchedulePostNotified(input: {
   scheduleId: string;
   postedDate: string;
+  occurrenceDate?: string;
   source: 'kopi_post_now' | 'actual_watcher' | 'baseline';
   txId?: string | null;
 }): void {
@@ -34,9 +35,21 @@ export function recordSchedulePostNotified(input: {
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
   insert.run(`schedule:${input.scheduleId}:${input.postedDate}`, input.scheduleId, input.postedDate, input.txId || null, input.source, now);
+  if (input.occurrenceDate && input.occurrenceDate !== input.postedDate) {
+    insert.run(`early:${input.scheduleId}:${input.occurrenceDate}`, input.scheduleId, input.postedDate, input.txId || null, input.source, now);
+  }
   if (input.txId) {
     insert.run(`tx:${input.txId}`, input.scheduleId, input.postedDate, input.txId, input.source, now);
   }
+}
+
+export function getEarlyPostedDate(scheduleId: string, occurrenceDate: string): string | null {
+  const row = db
+    .query<{ posted_date: string }, [string]>(
+      'SELECT posted_date FROM notified_schedule_posts WHERE dedupe_key = ? LIMIT 1',
+    )
+    .get(`early:${scheduleId}:${occurrenceDate}`);
+  return row?.posted_date ?? null;
 }
 
 function isAlreadyNotified(scheduleId: string, postedDate: string, txId?: string | null): boolean {
