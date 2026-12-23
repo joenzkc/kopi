@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GripVertical } from 'lucide-react';
+import { CalendarClock, ChevronDown, GripVertical } from 'lucide-react';
 import type { ActualAccount, ActualCategory, ActualPayee, RecentTransaction } from '@shared/types';
 import { formatTransactionCategory } from '@shared/splits';
 import { apiFetch } from '../lib/api';
@@ -12,6 +12,7 @@ import { SplitBreakdown, SplitToggleButton } from '../components/SplitBreakdown'
 import { Button } from '@client/components/ui/button';
 import { Badge } from '@client/components/ui/badge';
 import { Card } from '@client/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@client/components/ui/collapsible';
 import { Skeleton } from '@client/components/ui/skeleton';
 
 const muted = { color: 'var(--text-muted)' };
@@ -56,9 +57,14 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
   const [emptyRange, setEmptyRange] = useState<string | null>(null);
   const [editTx, setEditTx] = useState<RecentTransaction | null>(null);
   const [expandedSplits, setExpandedSplits] = useState<ReadonlySet<string>>(() => new Set());
+  const [futureOpen, setFutureOpen] = useState(false);
   const editTrigger = useRef<HTMLElement | null>(null);
   const countBeforeEarlier = useRef<number | null>(null);
   const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    setFutureOpen(false);
+  }, [account.id]);
 
   // Drag-and-drop reordering within a date group
   const [draggingTx, setDraggingTx] = useState<{ id: string; date: string } | null>(null);
@@ -135,24 +141,219 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
     reorderDay(date, txId, dayItems[nextIdx].id, delta < 0 ? 'before' : 'after');
   }
 
-  const days = useMemo(() => {
-    const map = new Map<string, RecentTransaction[]>();
-    for (const t of txs ?? []) map.set(t.date, [...(map.get(t.date) ?? []), t]);
-    return [...map.entries()].map(([date, items]) => ({ date, items, total: items.reduce((s, t) => s + t.amount, 0) / 100 }));
+  const { futureDays, futureCount, futureTotal, days } = useMemo(() => {
+    const today = localISODate();
+    const futureMap = new Map<string, RecentTransaction[]>();
+    const pastMap = new Map<string, RecentTransaction[]>();
+    let upcomingCount = 0;
+    let upcomingCents = 0;
+    for (const t of txs ?? []) {
+      if (t.date > today) {
+        upcomingCount += 1;
+        upcomingCents += t.amount;
+        futureMap.set(t.date, [...(futureMap.get(t.date) ?? []), t]);
+      } else {
+        pastMap.set(t.date, [...(pastMap.get(t.date) ?? []), t]);
+      }
+    }
+    const groupedFuture = [...futureMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, items]) => ({ date, items, total: items.reduce((s, t) => s + t.amount, 0) / 100 }));
+    const groupedPast = [...pastMap.entries()].map(([date, items]) => ({
+      date,
+      items,
+      total: items.reduce((s, t) => s + t.amount, 0) / 100,
+    }));
+    return {
+      futureDays: groupedFuture,
+      futureCount: upcomingCount,
+      futureTotal: upcomingCents / 100,
+      days: groupedPast,
+    };
   }, [txs]);
-  const hasReorderableDay = finePointer && days.some((d) => d.items.length > 1);
-
-  const thisMonth = useMemo(() => {
-    const prefix = localISODate().slice(0, 7);
-    return (txs ?? []).filter((t) => t.date.startsWith(prefix)).reduce((s, t) => s + t.amount, 0) / 100;
-  }, [txs]);
+  const hasReorderablePastDay = finePointer && days.some((d) => d.items.length > 1);
+  const hasReorderableFutureDay = finePointer && futureDays.some((d) => d.items.length > 1);
 
   const balance = (account.workingBalance ?? 0) / 100;
   const stats = [
     { label: 'Cleared', value: formatMoney((account.clearedBalance ?? 0) / 100, baseCurrency) },
     { label: 'Uncleared', value: formatMoney((account.unclearedBalance ?? 0) / 100, baseCurrency) },
-    { label: `${new Date().toLocaleDateString('en-SG', { month: 'long' })} so far`, value: txs ? formatSignedMoney(thisMonth, baseCurrency) : '…' },
   ];
+
+  function renderDayGroup(
+    d: { date: string; items: RecentTransaction[]; total: number },
+    hasReorderableDay: boolean,
+    insideCard = false,
+  ) {
+    const canReorderDay = finePointer && d.items.length > 1;
+    return (
+      <div key={d.date} className="flex flex-col">
+        <div className={`mb-1 flex items-baseline justify-between ${insideCard ? 'px-2' : ''}`}>
+          <h2 className={insideCard ? 'text-label font-semibold' : 'text-heading'} style={insideCard ? { color: 'var(--text-secondary)' } : undefined}>
+            {friendlyDate(d.date)}
+          </h2>
+          <span className={`${insideCard ? 'text-caption' : 'text-body'} tabular-nums`} style={muted}>
+            {formatSignedMoney(d.total, baseCurrency)}
+          </span>
+        </div>
+        {d.items.map((t) => {
+          const category = formatTransactionCategory(t);
+          const subCount = t.subtransactions?.length ?? 0;
+          const isExpanded = subCount > 0 && expandedSplits.has(t.id);
+          const splitListId = `acct-split-${t.id}`;
+          const isDragging = draggingTx?.id === t.id;
+          const showBefore = dropSlot?.id === t.id && dropSlot.position === 'before' && draggingTx?.id !== t.id;
+          const showAfter = dropSlot?.id === t.id && dropSlot.position === 'after' && draggingTx?.id !== t.id;
+
+          const toggleSplit = () => {
+            setExpandedSplits((prev) => {
+              const next = new Set(prev);
+              if (next.has(t.id)) next.delete(t.id);
+              else next.add(t.id);
+              return next;
+            });
+          };
+
+          return (
+            <div
+              key={t.id}
+              draggable={canReorderDay}
+              onDragStart={(e) => {
+                if (!canReorderDay) return;
+                setDraggingTx({ id: t.id, date: d.date });
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', t.id);
+              }}
+              onDragOver={(e) => {
+                if (!draggingTx || draggingTx.date !== d.date || draggingTx.id === t.id) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                const rect = e.currentTarget.getBoundingClientRect();
+                const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                if (dropSlot?.id !== t.id || dropSlot.position !== pos) {
+                  setDropSlot({ id: t.id, position: pos });
+                }
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropSlot?.id === t.id) {
+                  setDropSlot(null);
+                }
+              }}
+              onDrop={(e) => {
+                if (!draggingTx || draggingTx.date !== d.date) return;
+                e.preventDefault();
+                const sourceId = e.dataTransfer.getData('text/plain') || draggingTx.id;
+                const pos = dropSlot?.id === t.id ? dropSlot.position : 'before';
+                setDraggingTx(null);
+                setDropSlot(null);
+                reorderDay(d.date, sourceId, t.id, pos);
+              }}
+              onDragEnd={() => {
+                setDraggingTx(null);
+                setDropSlot(null);
+              }}
+              className="group relative flex flex-col rounded-2xl transition-colors duration-150 hover:bg-[var(--bg-hover)]"
+              style={{ opacity: isDragging ? 0.45 : 1 }}
+            >
+              {showBefore && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
+              <div className="flex items-center">
+                {canReorderDay ? (
+                  <Button
+                    type="button"
+                    aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
+                    title="Drag to reorder"
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        nudgeInDay(d.date, t.id, -1);
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        nudgeInDay(d.date, t.id, 1);
+                      }
+                    }}
+                    className="flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-30 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-75 active:cursor-grabbing"
+                    style={muted}
+                  >
+                    <GripVertical className="h-4 w-4" />
+                  </Button>
+                ) : hasReorderableDay ? (
+                  <span aria-hidden="true" className="w-6 shrink-0" />
+                ) : null}
+                <Button
+                  type="button"
+                  onClick={(event) => {
+                    editTrigger.current = event.currentTarget;
+                    setEditTx(t);
+                  }}
+                  className={`press flex min-w-0 flex-1 items-center gap-3 py-2 text-left ${hasReorderableDay ? 'pl-1' : 'pl-2'} ${subCount > 0 ? 'pr-1' : 'pr-2'}`}
+                  title="Edit transaction"
+                >
+                  <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-body">{t.payeeName}</span>
+                    <span className="truncate text-caption" style={muted}>
+                      {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                  {subCount === 0 && (
+                    <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
+                      {formatSignedMoney(t.amount / 100, baseCurrency)}
+                    </span>
+                  )}
+                </Button>
+                {subCount > 0 && (
+                  <>
+                    <SplitToggleButton
+                      count={subCount}
+                      expanded={isExpanded}
+                      onToggle={toggleSplit}
+                      controlsId={splitListId}
+                      compact
+                    />
+                    <Button
+                      type="button"
+                      onClick={(event) => {
+                        editTrigger.current = event.currentTarget;
+                        setEditTx(t);
+                      }}
+                      aria-label={`Edit ${t.payeeName}`}
+                      className="press shrink-0 py-2 pl-2 pr-2 text-right text-body font-semibold tabular-nums"
+                      style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                    >
+                      {formatSignedMoney(t.amount / 100, baseCurrency)}
+                    </Button>
+                  </>
+                )}
+              </div>
+              {isExpanded && t.subtransactions && (
+                <SplitBreakdown
+                  id={splitListId}
+                  subtransactions={t.subtransactions}
+                  parentPayeeName={t.payeeName}
+                  baseCurrency={baseCurrency}
+                  indentClass={hasReorderableDay ? 'pl-[4.75rem]' : 'pl-[3.75rem]'}
+                  className="pr-2 pb-1"
+                />
+              )}
+              {showAfter && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     // Phones: summary above the history. Wide screens: history in the main column, summary in a rail.
@@ -210,174 +411,54 @@ export function AccountPage({ account, accounts, categories, payees, baseCurrenc
           </p>
         )}
 
-        {days.map((d) => {
-          const canReorderDay = finePointer && d.items.length > 1;
-          return (
-            <div key={d.date} className="flex flex-col">
-              <div className="mb-1 flex items-baseline justify-between">
-                <h2 className="text-heading">{friendlyDate(d.date)}</h2>
-                <span className="text-body tabular-nums" style={muted}>
-                  {formatSignedMoney(d.total, baseCurrency)}
-                </span>
-              </div>
-              {d.items.map((t) => {
-                const category = formatTransactionCategory(t);
-                const subCount = t.subtransactions?.length ?? 0;
-                const isExpanded = subCount > 0 && expandedSplits.has(t.id);
-                const splitListId = `acct-split-${t.id}`;
-                const isDragging = draggingTx?.id === t.id;
-                const showBefore = dropSlot?.id === t.id && dropSlot.position === 'before' && draggingTx?.id !== t.id;
-                const showAfter = dropSlot?.id === t.id && dropSlot.position === 'after' && draggingTx?.id !== t.id;
+        {futureCount > 0 && (
+          <Card variant="flat" className="overflow-hidden rounded-3xl">
+            <Collapsible open={futureOpen} onOpenChange={setFutureOpen}>
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  className="press flex min-h-12 w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors duration-150 [@media(hover:hover)]:hover:bg-[var(--bg-hover)]"
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <CalendarClock className="h-4 w-4 shrink-0" style={muted} aria-hidden="true" />
+                    <span className="text-body font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Future
+                    </span>
+                    <Badge
+                      className="px-2 py-0.5 text-caption font-semibold tabular-nums"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                    >
+                      {futureCount}
+                    </Badge>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
+                    <span
+                      className="text-body font-semibold tabular-nums"
+                      style={{ color: futureTotal > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
+                    >
+                      {formatSignedMoney(futureTotal, baseCurrency)}
+                    </span>
+                    <ChevronDown
+                      className={`h-4 w-4 shrink-0 transition-transform duration-200 ${futureOpen ? 'rotate-180' : ''}`}
+                      style={muted}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div
+                  className="flex flex-col gap-3 border-t px-2 pb-2 pt-3"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {futureDays.map((d) => renderDayGroup(d, hasReorderableFutureDay, true))}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </Card>
+        )}
 
-                const toggleSplit = () => {
-                  setExpandedSplits((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(t.id)) next.delete(t.id);
-                    else next.add(t.id);
-                    return next;
-                  });
-                };
-
-                return (
-                  <div
-                    key={t.id}
-                    draggable={canReorderDay}
-                    onDragStart={(e) => {
-                      if (!canReorderDay) return;
-                      setDraggingTx({ id: t.id, date: d.date });
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', t.id);
-                    }}
-                    onDragOver={(e) => {
-                      if (!draggingTx || draggingTx.date !== d.date || draggingTx.id === t.id) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-                      if (dropSlot?.id !== t.id || dropSlot.position !== pos) {
-                        setDropSlot({ id: t.id, position: pos });
-                      }
-                    }}
-                    onDragLeave={(e) => {
-                      if (!e.currentTarget.contains(e.relatedTarget as Node | null) && dropSlot?.id === t.id) {
-                        setDropSlot(null);
-                      }
-                    }}
-                    onDrop={(e) => {
-                      if (!draggingTx || draggingTx.date !== d.date) return;
-                      e.preventDefault();
-                      const sourceId = e.dataTransfer.getData('text/plain') || draggingTx.id;
-                      const pos = dropSlot?.id === t.id ? dropSlot.position : 'before';
-                      setDraggingTx(null);
-                      setDropSlot(null);
-                      reorderDay(d.date, sourceId, t.id, pos);
-                    }}
-                    onDragEnd={() => {
-                      setDraggingTx(null);
-                      setDropSlot(null);
-                    }}
-                    className="group relative flex flex-col rounded-2xl transition-colors duration-150 hover:bg-[var(--bg-hover)]"
-                    style={{ opacity: isDragging ? 0.45 : 1 }}
-                  >
-                    {showBefore && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded-full"
-                        style={{ backgroundColor: 'var(--accent)' }}
-                      />
-                    )}
-                    <div className="flex items-center">
-                      {canReorderDay ? (
-                        <Button
-                          type="button"
-                          aria-label={`Reorder ${t.payeeName} (use Up or Down arrows)`}
-                          title="Drag to reorder"
-                          onKeyDown={(e) => {
-                            if (e.key === 'ArrowUp') {
-                              e.preventDefault();
-                              nudgeInDay(d.date, t.id, -1);
-                            } else if (e.key === 'ArrowDown') {
-                              e.preventDefault();
-                              nudgeInDay(d.date, t.id, 1);
-                            }
-                          }}
-                          className="flex h-8 min-h-0 w-6 min-w-0 shrink-0 cursor-grab items-center justify-center rounded-lg opacity-30 transition-opacity duration-150 hover:opacity-80 focus-visible:opacity-100 group-hover:opacity-75 active:cursor-grabbing"
-                          style={muted}
-                        >
-                          <GripVertical className="h-4 w-4" />
-                        </Button>
-                      ) : hasReorderableDay ? (
-                        <span aria-hidden="true" className="w-6 shrink-0" />
-                      ) : null}
-                      <Button
-                        type="button"
-                        onClick={(event) => {
-                          editTrigger.current = event.currentTarget;
-                          setEditTx(t);
-                        }}
-                        className={`press flex min-w-0 flex-1 items-center gap-3 py-2 text-left ${hasReorderableDay ? 'pl-1' : 'pl-2'} ${subCount > 0 ? 'pr-1' : 'pr-2'}`}
-                        title="Edit transaction"
-                      >
-                        <Tile colorKey={t.categoryName || t.subtransactions?.[0]?.categoryName || t.payeeName} label={t.payeeName} transfer={t.isTransfer} />
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-body">{t.payeeName}</span>
-                          <span className="truncate text-caption" style={muted}>
-                            {[category, t.notes || null, t.cleared === false ? 'uncleared' : null].filter(Boolean).join(' · ')}
-                          </span>
-                        </span>
-                        {subCount === 0 && (
-                          <span className="shrink-0 text-body font-semibold tabular-nums" style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}>
-                            {formatSignedMoney(t.amount / 100, baseCurrency)}
-                          </span>
-                        )}
-                      </Button>
-                      {subCount > 0 && (
-                        <>
-                          <SplitToggleButton
-                            count={subCount}
-                            expanded={isExpanded}
-                            onToggle={toggleSplit}
-                            controlsId={splitListId}
-                            compact
-                          />
-                          <Button
-                            type="button"
-                            onClick={(event) => {
-                              editTrigger.current = event.currentTarget;
-                              setEditTx(t);
-                            }}
-                            aria-label={`Edit ${t.payeeName}`}
-                            className="press shrink-0 py-2 pl-2 pr-2 text-right text-body font-semibold tabular-nums"
-                            style={{ color: t.amount > 0 ? 'var(--positive)' : 'var(--text-primary)' }}
-                          >
-                            {formatSignedMoney(t.amount / 100, baseCurrency)}
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                    {isExpanded && t.subtransactions && (
-                      <SplitBreakdown
-                        id={splitListId}
-                        subtransactions={t.subtransactions}
-                        parentPayeeName={t.payeeName}
-                        baseCurrency={baseCurrency}
-                        indentClass={hasReorderableDay ? 'pl-[4.75rem]' : 'pl-[3.75rem]'}
-                        className="pr-2 pb-1"
-                      />
-                    )}
-                    {showAfter && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full"
-                        style={{ backgroundColor: 'var(--accent)' }}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          );
-        })}
+        {days.map((d) => renderDayGroup(d, hasReorderablePastDay))}
 
         {txs && (
           <div className="flex flex-col items-center gap-2 pt-2">

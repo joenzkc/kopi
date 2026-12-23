@@ -62,6 +62,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(Object.assign(asy
   if (url.pathname.endsWith('/schedules')) return Response.json({ data: schedules });
   if (url.pathname.endsWith('/accounts')) return Response.json({ data: [{ id: 'dbs', name: 'DBS Multiplier', closed: false, offbudget: false }] });
   if (url.pathname.endsWith('/accountgroups')) return Response.json({ data: [] });
+  if (url.pathname.endsWith('/categories')) return Response.json({ data: [] });
   if (url.pathname.endsWith('/payees')) return Response.json({ data: [{ id: 'mom-payee', name: 'Mom' }] });
   if (url.pathname.endsWith('/transactions')) {
     const account = decodeURIComponent(url.pathname.split('/').at(-2)!);
@@ -350,4 +351,16 @@ test('advanceScheduleDate handles monthly, skipWeekend, endOccurrences, on_date,
     '2026-01-31',
     '2026-01-25',
   )).toBeNull();
+});
+
+test('account transactions endpoint includes future-dated transactions', async () => {
+  const futureDate = localISODate(5);
+  transactions = [
+    { ...payment, id: 'past-tx', date: today, amount: -5000 },
+    { ...payment, id: 'future-tx', date: futureDate, amount: -12000 },
+  ];
+  const response = await app.request(`/api/accounts/dbs/transactions?since=${localISODate(-30)}`, { headers });
+  expect(response.status).toBe(200);
+  const body = await response.json() as { transactions: Array<{ id: string; date: string }> };
+  expect(body.transactions.map((t) => t.id)).toEqual(['future-tx', 'past-tx']);
 });

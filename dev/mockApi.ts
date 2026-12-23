@@ -868,6 +868,16 @@ const transactions: Array<Record<string, any>> = [
     ],
   },
   {
+    id: 'sample-future-rent', account: 'sample-bank', accountName: 'DBS Multiplier',
+    date: shiftSampleDay(2), amount: -240000, payee: 'sample-landlord', payeeName: 'Landlord',
+    category: 'sample-housing', categoryName: 'Housing', cleared: false, isTransfer: false, notes: 'Scheduled rent',
+  },
+  {
+    id: 'sample-future-fiber', account: 'sample-bank', accountName: 'DBS Multiplier',
+    date: shiftSampleDay(5), amount: -4990, payee: 'sample-isp', payeeName: 'Fiber Broadband',
+    category: 'sample-utilities', categoryName: 'Utilities', cleared: false, isTransfer: false, notes: '',
+  },
+  {
     id: 'sample-lunch', account: 'sample-bank', accountName: 'DBS Multiplier',
     date: sampleDate, amount: -39919, payee: 'sample-kopi', payeeName: 'Kopi',
     category: 'sample-food', categoryName: 'Food', cleared: true, isTransfer: false, notes: 'Team lunch',
@@ -1542,8 +1552,12 @@ function shellResponse(url: URL, init: RequestInit): Response {
       groups: accountGroups,
     });
   }
-  if (route === '/api/transactions/recent' || /^\/api\/accounts\/[^/]+\/transactions$/.test(route)) {
-    return Response.json({ transactions: transactions.filter((t) => !route.startsWith('/api/accounts/') || t.account === route.split('/')[3]) });
+  if (route === '/api/transactions/recent') {
+    return Response.json({ transactions: transactions.filter((t) => t.date <= sampleDate) });
+  }
+  if (/^\/api\/accounts\/[^/]+\/transactions$/.test(route)) {
+    const accountId = route.split('/')[3];
+    return Response.json({ transactions: transactions.filter((t) => t.account === accountId) });
   }
   if (route === '/api/inbox') return Response.json({ events: sampleInboxEvents, pendingCount: sampleInboxEvents.length });
   if (route === '/api/inbox/summary') return Response.json({ lastReceivedAt: sampleInboxEvents[0]?.received_at ?? null, lastSender: sampleInboxEvents[0]?.sender ?? null, total: sampleInboxEvents.length, pending: sampleInboxEvents.length, imported: 0, senders: [] });

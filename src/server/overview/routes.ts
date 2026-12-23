@@ -357,14 +357,14 @@ overviewRoutes.get('/budget/:month/categories/:categoryId/transactions', require
   }
 });
 
-/** One account's transactions from `since` through today, newest first (the Account page's history).
+/** One account's transactions from `since` onward (including future-dated entries), newest first.
  *  Split transactions appear once, as the parent with its full amount. */
 overviewRoutes.get('/accounts/:accountId/transactions', requireApiKeyOrSession(['budget:read', 'budget:write']), async (c) => {
   const accountId = c.req.param('accountId');
   const since = c.req.query('since') || '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return c.json({ error: 'since must look like 2026-11-01' }, 400);
-  // Actual's default end date can still be yesterday in Kopi's time zone.
-  const until = localISODate(0, new Date());
+  // Actual defaults `until_date` to today if omitted; pass a far-future bound so future-dated entries are included.
+  const until = '9999-12-31';
 
   try {
     const [accounts, payees, categories] = await Promise.all([
